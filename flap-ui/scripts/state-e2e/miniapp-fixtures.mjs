@@ -83,11 +83,13 @@ export function makeWorld(nowSeconds) {
   };
 }
 
+const DOLLAR_MINT_FEE_BPS = 10n;
 const lensOut = (w, fn, amount) => {
   const s = w.market.state;
   if (fn === "quoteMintLeverage") { const fee = (amount * 40n) / 10_000n; return [((amount - fee) * s.price) / s.nav, fee]; }
   if (fn === "quoteRedeemLeverage") { const gross = (amount * s.nav) / s.price; const fee = (gross * 40n) / 10_000n; return [gross - fee, fee]; }
-  if (fn === "quoteMintDollar") return [(amount * s.price) / E18];
+  // sUSD mint fee: the default 10 bps of the gross sUSD, rounded up as LeveragePool does (sOut is net of it).
+  if (fn === "quoteMintDollar") { const gross = (amount * s.price) / E18; const fee = (gross * DOLLAR_MINT_FEE_BPS + 9_999n) / 10_000n; return [gross - fee, fee]; }
   if (fn === "quoteRedeemDollar") return [(amount * E18) / s.price, 0n];
   if (fn === "quoteRedeemPair") return [(amount * s.dollarSupply) / s.leverageSupply, (amount * s.collateral) / s.leverageSupply, 0n, 0n];
   return [0n];
@@ -125,7 +127,7 @@ export function read(w, target, key, fn, args = []) {
     const allowed = w.lens.allowed[fn] ?? true;
     if (fn === "quoteMintLeverage") return [a, b, allowed, 0n];
     if (fn === "quoteRedeemLeverage") return [a, b, 0n, allowed, 0n];
-    if (fn === "quoteMintDollar") return [a, allowed, 0n];
+    if (fn === "quoteMintDollar") return [a, allowed, 0n, b];
     if (fn === "quoteRedeemDollar") return [a, b, 0n];
     if (fn === "quoteRedeemPair") return [a, b, c, d];
   }
@@ -252,6 +254,14 @@ function addMinOut() {
   return ((out * 9_950n) / 10_000n).toString();
 }
 
+/** Fee line the Mini App must show for a 1-bStock dollar deposit: the lens fee in sUSD and its 0.1% rate. */
+function depositFeeText() {
+  const w = makeWorld(0);
+  const [, fee] = lensOut(w, "quoteMintDollar", E18);
+  const whole = fee / E18, frac = (fee % E18).toString().padStart(18, "0").slice(0, 4).replace(/0+$/, "");
+  return `${whole}${frac ? `.${frac}` : ""} sUSD · `;
+}
+
 export const FLOWS = [
   { name: "trade-add", path: `/market/${TOKEN}`, wallet: "connected",
     steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, { click: ["action.add", -1] }, { check: 0 }, { click: "risk.continue" },
@@ -267,6 +277,11 @@ export const FLOWS = [
     setup: (w) => { w.lens.fail.add((1000n * E18).toString()); },
     steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, { fill: [AMOUNT, 0, "1000"] }, { wait: 300 }],
     expect: { disabled: [["action.add", -1]] }, noCalls: ["simulateContract", "approveErc20"] },
+  // Finding 20: a dollar deposit quotes the sUSD mint fee from the lens (amount in sUSD, rate fee / (out + fee)).
+  { name: "trade-deposit-fee", path: `/market/${TOKEN}`, wallet: "connected",
+    steps: [{ click: "tab.usd" }, { fill: [AMOUNT, 0, "1"] }, { wait: 300 }],
+    expect: { texts: ["fee.dollarMint"], raw: { present: [depositFeeText(), "0.1%"] }, enabled: [["action.deposit", -1]] },
+    noCalls: ["simulateContract"] },
   // Finding 1: a blocked action shows its reason and sends no approval.
   { name: "trade-deposit-blocked", path: `/market/${TOKEN}`, wallet: "connected",
     setup: (w) => { w.lens.allowed.quoteMintDollar = false; w.allowance = 0n; },

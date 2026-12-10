@@ -20,11 +20,11 @@
     "canOpen": { "functionName": "canOpen", "returns": "bool" },
     "blocker": { "functionName": "openBlocker", "returns": "uint256" },
     "token": { "functionName": "token", "returns": "address" },
-    "expectedToken": { "functionName": "expectedToken", "returns": "address" },
     "myLev": { "functionName": "leverageOf", "returns": "uint256", "account": true },
     "myUsd": { "functionName": "dollarOf", "returns": "uint256", "account": true },
     "myWithdrawable": { "functionName": "withdrawableOf", "returns": "uint256", "account": true },
-    "myTokens": { "functionName": "tokenClaimableOf", "returns": "uint256", "account": true }
+    "myTokens": { "functionName": "tokenClaimableOf", "returns": "uint256", "account": true },
+    "myStake": { "functionName": "stakeClaimableOf", "returns": "uint256", "account": true }
   },
   "transactions": {
     "actions": {

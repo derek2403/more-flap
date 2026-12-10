@@ -14,6 +14,7 @@ const TESTNET_CHAIN_ID = 97;
 
 const WAD = 10n ** 18n;
 const BPS = 10_000n;
+const divUp = (a: bigint, b: bigint) => (a === 0n ? 0n : (a - 1n) / b + 1n);
 const REFRESH_MS = 10_000;
 const ACTIVITY_BLOCKS = 20_000n;
 const ACTIVITY_LIMIT = 20;
@@ -32,7 +33,7 @@ interface PoolState {
   mintPriceFresh: boolean; redeemPriceFresh: boolean; priceJumpPending: boolean;
 }
 interface FeeSchedule {
-  mintStakerBps: number; mintTreasuryBps: number; redeemStakerBps: number; redeemTreasuryBps: number; dollarRedeemFeeBps: number;
+  mintStakerBps: number; mintTreasuryBps: number; redeemStakerBps: number; redeemTreasuryBps: number; dollarMintFeeBps: number; dollarRedeemFeeBps: number;
   fundingTreasuryBps: number; launchFeeBps: number; taxMoreBps: number; taxStakerBps: number; taxCushionBps: number;
   fundingAtBuy: bigint; fundingAtTarget: bigint; fundingAtSell: bigint;
 }
@@ -392,7 +393,11 @@ export default function MoreMarketVault(_props: VaultComponentProps) {
       const gross = (value * st.nav) / st.price;
       return { main: gross - (gross * BigInt(redeemFeeBps)) / BPS, reserve: 0n };
     }
-    if (action === "deposit") return { main: (value * st.price) / WAD, reserve: 0n };
+    if (action === "deposit") {
+      // The sUSD mint fee (marketInfo().fees.dollarMintFeeBps) is taken from the sUSD, rounded up, as LeveragePool does.
+      const gross = (value * st.price) / WAD;
+      return { main: gross - divUp(gross * BigInt(info.fees.dollarMintFeeBps), BPS), reserve: 0n };
+    }
     if (action === "unstake") return { main: value, reserve: 0n };
     if (action === "redeem") {
       const pay = value - (value * BigInt(info.fees.dollarRedeemFeeBps)) / BPS;
@@ -529,12 +534,16 @@ export default function MoreMarketVault(_props: VaultComponentProps) {
     if (action === "deposit") {
       const out = bigintResult((await simulateVault("depositDollar", [value, 0n])).result);
       const min = minusSlippage(out, slippageBps);
+      // The simulated output is net of the sUSD mint fee; the fee kept in the market is out x f / (1 - f).
+      const mintFeeBpsUsd = BigInt(info?.fees.dollarMintFeeBps ?? 0);
+      const mintFeeUsd = mintFeeBpsUsd > 0n && mintFeeBpsUsd < BPS ? divUp(out * mintFeeBpsUsd, BPS - mintFeeBpsUsd) : 0n;
       return {
         action, title: t("action.deposit"), fn: "depositDollar", args: [value, min],
         rows: [
           [t("review.pay"), `${fmt(value)} ${stockSymbol}`], [t("review.spender"), vault],
           [t("review.allowance"), fmt(walletState?.stockAllowance)], [t("review.receive"), `${fmt(out)} ${t("unit.stakedUsd")}`],
-          [t("review.minOut", undefined, { slip }), `${fmt(min)} ${t("unit.stakedUsd")}`], [t("review.fee"), t("fee.none")],
+          [t("review.minOut", undefined, { slip }), `${fmt(min)} ${t("unit.stakedUsd")}`],
+          [t("review.fee"), `${fmt(mintFeeUsd)} ${t("unit.usd")} · ${t("fee.dollarMint", undefined, { fee: pctBps(info?.fees.dollarMintFeeBps), symbol: tokenSymbol })}`],
         ],
       };
     }
@@ -908,7 +917,7 @@ export default function MoreMarketVault(_props: VaultComponentProps) {
                   <Button size="sm" type="button" variant={redeemSource === "wallet" ? "secondary" : "ghost"} disabled={working} onClick={() => { setRedeemSource("wallet"); setReview(null); }}>{t("redeem.fromWallet")}</Button>
                 </div>
               ) : null}
-              <p className="text-xs leading-5 text-[#9AA0A6]">{usdMode === "deposit" ? t("mech.deposit") : usdMode === "unstake" ? t("mech.unstake") : t("mech.redeem")}</p>
+              <p className="text-xs leading-5 text-[#9AA0A6]">{usdMode === "deposit" ? t("mech.deposit", undefined, { fee: pctBps(info?.fees.dollarMintFeeBps) }) : usdMode === "unstake" ? t("mech.unstake") : t("mech.redeem")}</p>
             </div>
           ) : null}
           {tab === "pair" ? <p className="text-xs leading-5 text-[#9AA0A6]">{t("mech.pair")}</p> : null}
@@ -1015,7 +1024,7 @@ export default function MoreMarketVault(_props: VaultComponentProps) {
           {info
             ? t("fee.line", undefined, {
                 mint: pctBps(mintFeeBps), staker: pctBps(info.fees.mintStakerBps), more: pctBps(info.fees.mintTreasuryBps),
-                redeem: pctBps(info.fees.dollarRedeemFeeBps), funding: pctWad(BigInt(info.fees.fundingAtTarget)),
+                dollarMint: pctBps(info.fees.dollarMintFeeBps), redeem: pctBps(info.fees.dollarRedeemFeeBps), funding: pctWad(BigInt(info.fees.fundingAtTarget)),
                 tax: taxBps === null ? "—" : pctBps(taxBps), taxMore: pctBps(info.taxMoreBps), taxStaker: pctBps(info.taxStakerBps), taxCushion: pctBps(info.taxCushionBps),
               })
             : t("state.loading")}

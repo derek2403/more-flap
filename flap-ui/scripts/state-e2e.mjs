@@ -153,6 +153,9 @@ async function checkExpect(p, expect = {}, messages) {
     const b = buttons(p, messages, item);
     if (await b.all.count() > 0) failures.push(`button "${b.key}" should be absent`);
   }
+  for (const text of expect.raw?.present ?? []) {
+    if (await visibleCount(p.getByText(text, { exact: false })) < 1) failures.push(`raw text "${text}" missing`);
+  }
   for (const text of expect.raw?.absent ?? []) {
     if (await visibleCount(p.getByText(text, { exact: false })) > 0) failures.push(`raw text "${text}" should not be shown`);
   }

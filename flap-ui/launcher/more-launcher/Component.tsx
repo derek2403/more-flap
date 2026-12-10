@@ -35,11 +35,11 @@ type Snapshot = Readonly<{
   canOpen?: boolean | null;
   blocker?: string | null;
   token?: string | null;
-  expectedToken?: string | null;
   myLev?: string | null;
   myUsd?: string | null;
   myWithdrawable?: string | null;
   myTokens?: string | null;
+  myStake?: string | null;
 }>;
 type DetailProps = {
   context: Readonly<{
@@ -304,7 +304,9 @@ export function Launcher({ context, messages, host }: DetailProps) {
   const myTokens = units(snapshot?.myTokens);
   const stock = cleanAddress(snapshot?.stock);
   const token = cleanAddress(snapshot?.token);
-  const expectedToken = cleanAddress(snapshot?.expectedToken);
+  const myStake = units(snapshot?.myStake);
+  // Staked sUSD still to claim (stakeClaimableOf); 0 once settled. Without the read, fall back to having a dollar deposit.
+  const stakeToClaim = myStake !== null ? myStake > 0n : (myUsd ?? 0n) > 0n;
 
   // The dollar side matches (L* + backingUsed) x (T - 1); backingUsed is not a Launcher read, so the page
   // shows L* x (T - 1) as a lower bound (the Mini App shows the exact preview()).
@@ -513,7 +515,7 @@ export function Launcher({ context, messages, host }: DetailProps) {
                 <button type="button" style={buttonStyle("primary")} onClick={() => go(`${APP_ROOT}/market/${token}`)}>
                   {tr(m, "trade")}<Icon path={ARROW} />
                 </button>
-                {(myUsd ?? 0n) > 0n && (
+                {stakeToClaim && (
                   <button type="button" style={{ ...buttonStyle("secondary"), borderColor: usdColor }}
                     onClick={() => go(`${APP_ROOT}/launch/${launcher}`)}>
                     {tr(m, "claimStake")}<Icon path={ARROW} />
@@ -521,7 +523,7 @@ export function Launcher({ context, messages, host }: DetailProps) {
                 )}
               </div>
             )}
-            {status === OPENED && (myUsd ?? 0n) > 0n && <p style={small}>{tr(m, "hint.claimStake")}</p>}
+            {status === OPENED && stakeToClaim && <p style={small}>{tr(m, "hint.claimStake")}</p>}
             {redirectFailed && <Notice color={warn}>{tr(m, "redirectFailed")}</Notice>}
 
             {canTransact && !review && !waiting && (
@@ -594,8 +596,7 @@ export function Launcher({ context, messages, host }: DetailProps) {
                 <Datum label={tr(m, "launcher")}><span style={{ userSelect: "all", fontSize: 13 }}>{launcher}</span></Datum>
                 <Datum label={tr(m, "factory")}><span style={{ userSelect: "all", fontSize: 13 }}>{identity.factoryAddress}</span></Datum>
                 {stock && <Datum label={tr(m, "stock")}><span style={{ userSelect: "all", fontSize: 13 }}>{stock}</span></Datum>}
-                {token ? <Datum label={tr(m, "token")}><span style={{ userSelect: "all", fontSize: 13 }}>{token}</span></Datum>
-                  : expectedToken && <Datum label={tr(m, "expectedToken")}><span style={{ userSelect: "all", fontSize: 13 }}>{expectedToken}</span></Datum>}
+                {token && <Datum label={tr(m, "token")}><span style={{ userSelect: "all", fontSize: 13 }}>{token}</span></Datum>}
               </dl>
             </details>
           </>

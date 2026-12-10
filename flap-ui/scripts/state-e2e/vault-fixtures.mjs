@@ -31,7 +31,7 @@ export function makeWorld(nowSeconds, bstock) {
     now, bstock,
     info: {
       state, band: { ...state.effBand },
-      fees: { mintStakerBps: 30, mintTreasuryBps: 10, redeemStakerBps: 30, redeemTreasuryBps: 10, dollarRedeemFeeBps: 10, fundingTreasuryBps: 1_000,
+      fees: { mintStakerBps: 30, mintTreasuryBps: 10, redeemStakerBps: 30, redeemTreasuryBps: 10, dollarMintFeeBps: 10, dollarRedeemFeeBps: 10, fundingTreasuryBps: 1_000,
         launchFeeBps: 100, taxMoreBps: 3_000, taxStakerBps: 5_000, taxCushionBps: 2_000, fundingAtBuy: 2n * E18 / 100n,
         fundingAtTarget: 8n * E18 / 100n, fundingAtSell: 15n * E18 / 100n },
       taxMoreBps: 3_000, taxStakerBps: 5_000, taxCushionBps: 2_000, circulating: 2_200n * E18, inventory: 5_000n * E18,
@@ -76,7 +76,11 @@ export function simulate(w, fn, args = []) {
   if (fn === "approve") return true;
   if (fn === "depositLeverage") return ((amount - (amount * 40n) / 10_000n) * s.price) / s.nav;
   if (fn === "redeemLeverage") { const gross = (amount * s.nav) / s.price; return gross - (gross * 40n) / 10_000n; }
-  if (fn === "depositDollar") return (amount * s.price) / E18;
+  if (fn === "depositDollar") {
+    // Net of the sUSD mint fee (dollarMintFeeBps of the gross sUSD, rounded up), as LeveragePool returns it.
+    const gross = (amount * s.price) / E18;
+    return gross - (gross * BigInt(w.info.fees.dollarMintFeeBps) + 9_999n) / 10_000n;
+  }
   if (fn === "unstake") return amount;
   if (fn === "redeemDollar" || fn === "unstakeAndRedeem") return [(amount * E18) / s.price, 0n];
   if (fn === "claimYield") return [w.account.pendingStock, w.account.pendingReward, w.account.pendingExtra];
@@ -147,6 +151,11 @@ export const FLOWS = [
       { wait: 300 }],
     calls: [["simulateContract", "approve", [VAULT, E18.toString()]], ["writeContract", "approve"], ["waitForTx"]],
     expect: { texts: ["tx.approved"] } },
+  // Finding 20: the dollar deposit review shows the sUSD mint fee from marketInfo().fees (0.18 sUSD of 180 at 0.1%).
+  { name: "deposit-review-fee", wallet: "connected",
+    steps: [{ click: "tab.usd" }, { fill: [AMOUNT, 0, "1"] }, { wait: 200 }, { click: ["action.deposit", -1] }, { wait: 300 }],
+    calls: [["simulateContract", "depositDollar", [E18.toString(), "0"]]],
+    expect: { texts: ["fee.dollarMint", "mech.deposit"], raw: { present: ["0.18 sUSD · ", "179.82"] } }, noCalls: ["writeContract"] },
   // Finding 5: paused mints or leverage at the sell line block the dollar deposit before any approval or simulation.
   { name: "deposit-mints-paused", wallet: "connected", setup: (w) => { info(w, { mintsPaused: true, mintOpen: false }); w.stockAllowance = 0n; },
     steps: [{ click: "tab.usd" }, { fill: [AMOUNT, 0, "1"] }, { wait: 200 }],

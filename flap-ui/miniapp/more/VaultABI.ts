@@ -154,7 +154,7 @@ export const stabilityPoolAbi = parseAbi([...stabilityPoolSigs.read]);
 /** MarketLens (fixed root `more-lens`): quotes at the latest price, with the gate result. */
 export const lensSigs = {
   read: [
-    "function quoteMintDollar(address pool, uint256 stockIn) view returns (uint256 sOut, bool allowed, uint256 priceAge)",
+    "function quoteMintDollar(address pool, uint256 stockIn) view returns (uint256 sOut, bool allowed, uint256 priceAge, uint256 fee)",
     "function quoteRedeemDollar(address pool, uint256 sIn) view returns (uint256 stockOut, uint256 reserveOut, uint256 priceAge)",
     "function quoteMintLeverage(address pool, uint256 stockIn) view returns (uint256 xOut, uint256 fee, bool allowed, uint256 priceAge)",
     "function quoteRedeemLeverage(address pool, uint256 xIn) view returns (uint256 stockOut, uint256 fee, uint256 deleverDebt, bool allowed, uint256 priceAge)",

@@ -14,21 +14,20 @@ import { createRequire } from "node:module";
 const LAUNCHER = "0x" + "a1".repeat(20);
 const STOCK = "0x" + "b2".repeat(20);
 const TOKEN = "0x" + "c3".repeat(16) + "00007777";
-const EXPECTED = TOKEN;
 const ACCOUNT = "0x" + "d4".repeat(20);
 const E18 = "000000000000000000";
 const DEADLINE = "1767225600"; // fixed so screenshots are stable
 
 const base = {
   stock: STOCK, tier: "20000", deadline: DEADLINE, status: "0", levTotal: "120" + E18, usdTotal: "80" + E18,
-  levMatched: "70" + E18, priceFresh: true, canOpen: false, blocker: "1", token: null, expectedToken: EXPECTED,
-  myLev: null, myUsd: null, myWithdrawable: null, myTokens: null,
+  levMatched: "70" + E18, priceFresh: true, canOpen: false, blocker: "1", token: null,
+  myLev: null, myUsd: null, myWithdrawable: null, myTokens: null, myStake: null,
 };
-const mine = { myLev: "5" + E18, myUsd: "0", myWithdrawable: "5" + E18, myTokens: "0" };
+const mine = { myLev: "5" + E18, myUsd: "0", myWithdrawable: "5" + E18, myTokens: "0", myStake: "0" };
 const guest = { account: null, chainId: null };
 const connected = { account: ACCOUNT, chainId: 97 };
 
-// expect.buttons / expect.absent / expect.texts hold i18n keys; the harness looks them up per locale.
+// expect.buttons / expect.absent / expect.texts / expect.absentTexts hold i18n keys; the harness looks them up per locale.
 export const FIXTURES = [
   { name: "escrow-guest", snapshot: base, wallet: guest,
     expect: { buttons: ["goLev", "goUsd", "wallet.connect"], absent: ["open", "abort", "withdraw", "trade"], texts: ["status.escrow", "riskUpgrade", "hint.escrow"] } },
@@ -49,9 +48,14 @@ export const FIXTURES = [
   { name: "ready-confirm-price", snapshot: { ...base, status: "2", blocker: "5" }, wallet: connected,
     expect: { buttons: ["open"], absent: ["abort"], texts: ["blocker.5", "blocker.wait"] } },
   // review fix: a dollar-side contributor after open gets a way to claim the stake
-  { name: "opened-dollar", snapshot: { ...base, status: "3", token: TOKEN, myLev: "0", myUsd: "100" + E18, myWithdrawable: "0", myTokens: "0" },
-    wallet: connected,
+  { name: "opened-dollar", snapshot: { ...base, status: "3", token: TOKEN, myLev: "0", myUsd: "100" + E18, myWithdrawable: "0", myTokens: "0",
+    myStake: "99" + E18 }, wallet: connected,
     expect: { buttons: ["trade", "claimStake"], absent: ["withdraw", "open", "abort"], texts: ["hint.claimStake"] } },
+  // review fix: once the stake is claimed (stakeClaimableOf = 0) the claim redirect and its hint are gone
+  { name: "opened-dollar-claimed", snapshot: { ...base, status: "3", token: TOKEN, myLev: "0", myUsd: "100" + E18, myWithdrawable: "0",
+    myTokens: "0", myStake: "0" }, wallet: connected,
+    expect: { buttons: ["trade"], absent: ["claimStake", "withdraw", "open", "abort"], texts: ["status.opened"],
+      absentTexts: ["hint.claimStake"] } },
   { name: "opened", snapshot: { ...base, ...mine, status: "3", token: TOKEN, myWithdrawable: "2" + E18, myTokens: "1234" + E18 },
     wallet: connected,
     expect: { buttons: ["trade", "withdraw"], absent: ["goLev", "open", "abort"], texts: ["status.opened", "hint.opened"] } },
@@ -186,6 +190,10 @@ async function runCase(browser, script, spec, viewport, messages, out) {
     for (const key of spec.expect.texts) {
       const n = await p.getByText(messages[key], { exact: false }).count();
       if (n < 1) failures.push(`text "${key}" missing`);
+    }
+    for (const key of spec.expect.absentTexts ?? []) {
+      const n = await p.getByText(messages[key], { exact: false }).count();
+      if (n !== 0) failures.push(`text "${key}" should be absent, found ${n}`);
     }
     failures.push(...await layoutProblems(p));
     await p.screenshot({ path: path.join(out, `${spec.name}-${spec.locale}-${viewport.name}.png`), fullPage: true });

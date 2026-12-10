@@ -1245,8 +1245,9 @@ function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; pus
       return { out, fee, debt, allowed, key };
     }
     if (a === "usdDeposit") {
-      const [out, allowed] = await api.lens<readonly [bigint, boolean, bigint]>("quoteMintDollar", [p, amt]);
-      return { out, allowed, key };
+      // out is net of the sUSD mint fee; fee (in sUSD) stays in the market as equity of the market token.
+      const [out, allowed, , fee] = await api.lens<readonly [bigint, boolean, bigint, bigint]>("quoteMintDollar", [p, amt]);
+      return { out, fee, allowed, key };
     }
     if (a === "usdRedeemStaked" || a === "usdRedeemWallet") {
       const [out, out2] = await api.lens<readonly [bigint, bigint, bigint]>("quoteRedeemDollar", [p, amt]);
@@ -1282,8 +1283,13 @@ function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; pus
   const balance = !m ? undefined : usesStock ? m.stockBal : usesToken ? m.tokenBal
     : action === "usdRedeemWallet" ? m.susdBal : m.staked;
   const outSymbol = action === "levAdd" ? sym : action === "usdDeposit" ? t("unit.stakedSusd") : action === "usdUnstake" ? "sUSD" : stockSym;
-  const feeKey = action === "levAdd" || action === "levReduce" ? "fee.mint"
+  const feeKey = action === "levAdd" || action === "levReduce" ? "fee.mint" : action === "usdDeposit" ? "fee.dollarMint"
     : action === "usdRedeemStaked" || action === "usdRedeemWallet" ? "fee.redeemDollar" : action === "pair" ? "fee.pair" : "fee.none";
+  // The sUSD mint fee is in sUSD; its rate comes from the lens quote (fee / (out + fee)), not a fixed number.
+  const feeSymbol = action === "usdDeposit" ? "sUSD" : stockSym;
+  const feeGross = q?.fee !== undefined ? q.out + q.fee : 0n;
+  const feeRate = feeGross > 0n ? fmtBpsPct(((q?.fee ?? 0n) * BPS + feeGross / 2n) / feeGross) : "-";
+  const feeText = t(feeKey, undefined, { rate: feeRate, symbol: sym });
   const actionKey = ACTIONS[tab].find((a) => a.id === action)?.key ?? "action.add";
 
   async function approveToken(value: bigint, account: Address) {
@@ -1389,7 +1395,7 @@ function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; pus
         <Line label={t("confirm.amount")}>{fmt(amount ?? undefined)}</Line>
         <Line label={t("confirm.receive")}>{q ? `${fmt(q.out)} ${outSymbol}${q.out2 ? ` + ${fmt(q.out2)}` : ""}` : "-"}</Line>
         <Line label={t("confirm.minOut")}>{q && action !== "usdUnstake" ? `${fmt(minus(q.out, SLIPPAGE_BPS))} ${outSymbol}` : "-"}</Line>
-        <Line label={t("confirm.fee")}>{q?.fee !== undefined ? `${fmt(q.fee)} ${stockSym} · ${t(feeKey)}` : t(feeKey)}</Line>
+        <Line label={t("confirm.fee")}>{q?.fee !== undefined ? `${fmt(q.fee)} ${feeSymbol} · ${feeText}` : feeText}</Line>
         {usesStock || usesToken ? <>
           <Line label={t("confirm.spender")}><span className="inline-flex items-center gap-1">{short(ROUTER)}<CopyButton value={ROUTER} /></span></Line>
           <Line label={t("confirm.allowance")}>{fmt(allowance)}</Line>
