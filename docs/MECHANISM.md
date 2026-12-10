@@ -230,12 +230,14 @@ The dollar side is staked from the first block, as the design requires.
 | Side excess after matching | refunded pro rata after `open()`, in bStock |
 | A side below the minimum at the deadline | everyone withdraws in kind; the creator withdraws the quote and both budgets |
 | Matched but `open()` not done by `deadline + 4 days` (covers a weekend feed pause) | as above |
-| `open()` blocked for a reason time cannot fix: creator budgets short, floor not met, pool share out of range, not matched at this price, bStock removed from the whitelist, quote or route gone, factory disabled by Flap | anyone calls `abort()`; everyone withdraws in kind at once |
+| `open()` blocked for a reason no price move can fix: bStock removed from the whitelist, quote or route gone, factory disabled by Flap, capacity cut | anyone calls `abort()`; everyone withdraws in kind at once |
+| `open()` blocked by a price-dependent check: creator budgets short, floor not met, pool share out of range, not matched at this price | no `abort()` (a one-round price dip must not end a launch for good); `open()` works again when prices recover; the creator or the Guardian may cancel; otherwise the launch fails after 4 days |
+| The bStock price moved more than the guard's step (15%) since the launch last saw it | the first `open()` only records the new price; `open()` works once a price within the step of it has held for the guard's `confirmDelay` (15 min), so one bad print cannot seed the market |
 | Mints paused or price stale | `open()` waits; if it never succeeds, the launch fails after 4 days |
 | Creator or Guardian cancels before open | as a failed launch |
 
 `withdraw()` takes no argument and is never paused. Only Flap's salt-lock fee is lost on failure. A
-contributor's bStock is locked for at most `withdrawLock + 4 days` (5 days), less when `abort()` applies.
+contributor's bStock is locked for at most `withdrawLock + 4 days` (5 days), less when `abort()` or a cancel applies.
 
 ## 4. NVDA2X supply, pool share and price parity
 
@@ -449,13 +451,16 @@ then be aborted). It never affects opened markets. Core contracts have no upgrad
 | Buy zone with no reserve | closed by sUSD mints (highest funding there) and xSTOCK redeems; xSTOCK mints wait |
 | NVDA2X pool away from NAV | vault arbitrage at NAV, about ±1.7% at 1% tax while mint and redeem are open (§4.4) |
 | Inventory exhausted | supply 4× capacity / NAV0; exhaustion only below NAV $0.125 for a full market; redeems and pool trades continue |
-| Launch half-done or trapped | `open()` is one transaction; creation minimums, fee-capped matching, creator-only top-ups and `abort()` (§3.6) |
+| Launch half-done or trapped | `open()` is one transaction; creation minimums, fee-capped matching, creator-only top-ups, `abort()` for blockers no price can fix, and a 4-day open window (§3.6) |
+| Bad oracle print at open | `open()` needs a price within the 15% step of a reference the launch saw at least 15 minutes earlier (§3.6) |
+| **Oracle latency (traders ahead of the feed)** | Vault mints and redeems and sUSD mints settle at the current feed price. A trader who sees a move before the feed updates (Nasdaq, or the bStock's DEX price) can mint or redeem at the old price and take the difference from other holders: about 2.1% of a 2x position on a 2% move the feed has not yet shown (review test: 76.08 instead of 74.40 bStock on a 10,000 NVDA2X redeem). Bounds today: the 0.4% xSTOCK fee each way, the 0.1% sUSD redeem fee (sUSD mints are free), the buy and sell lines, StabilityPool delever liquidity. The Atlas feed's heartbeat and deviation threshold are not published on chain (`roundId` stays 1; it updated 11 s before a 2026-12-10 read) and must be obtained from Atlas. **Open decision for MORE:** raise the vault mint and redeem fee above 2 × the feed's deviation threshold, add a small sUSD mint fee, or move to two-step requests settled at the next feed update |
+| Salt front-running | any wallet can take a launch's Flap salt for `SALT_LOCK_FEE` (0.005 BNB) by calling `Portal.lockSalt` first; creation then reverts and nothing is lost but the attacker's fee. The Mini App mines a new salt and retries |
 | Pauser abuse | pauser only tightens; a ceiling cut ramps at 0.05/day, so a live 2x market is never forced into a large immediate delever |
-| Timelock abuse | 24 h delay, fixed maxima, router allowlist, feed continuity, per-market frozen tax split, and the Guardian's veto |
+| Timelock abuse | 24 h delay, fixed maxima, router allowlist, feed continuity, per-market frozen tax split, and the Guardian's veto; the timelock may have no outside admin, and every loosening call reverts while the Guardian lacks its proposer or canceller role |
 | Tax dies | design income comes from funding; tax is a bonus |
 | Tax conversion sandwiching | quote price under 300 s and 0.5% slippage on mainnet; mainnet default quote USDT needs no BNB price |
 | Flap settings change (`taxDuration` bounds, quote configs, `feeRate`) | launch parameters within factory bounds; vault reads actual receipts, never assumes a share |
-| bStock issuer risk (tokenized stock) | outside MORE's control; disclosed in the UIs; `withdrawTo` lets a blacklisted wallet receive refunds elsewhere |
+| bStock issuer risk (tokenized stock) | outside MORE's control; disclosed in the UIs; `withdrawTo` lets a blacklisted wallet receive refunds elsewhere; a Treasury fee recipient the bStock refuses never blocks a mint, redeem or pair exit (the fee is parked in the pool and retried with the next fee) |
 
 ## 10. Configuration for Flap's open questions
 

@@ -422,8 +422,11 @@ Effects:
 
 12. `launcher = LibClone.deployDeterministicERC1967BeaconProxy(beacon, keccak256(abi.encode(creator, c.salt)))`.
     Mixing in `creator` means a copied `data` cannot take the honest creator's launcher address. (A
-    copier can still take the Flap salt lock, but must fund a full launch to do so; the Mini App then
-    mines a new salt, and submits through a private RPC where one is available.)
+    copier can still take the Flap salt lock, and does not need a full launch for it: any wallet can call
+    `Portal.lockSalt{value: SALT_LOCK_FEE}(salt, 0)` first, which costs it 0.005 BNB and makes the
+    creation revert (fork FT-22, review 2026-12-10). Nothing of the creator's is lost; this is known and
+    By Design for the audit. The Mini App then mines a new salt and retries, and submits through a
+    private RPC where one is available.)
 13. Pull the creator's tokens straight into the launcher with `safeTransferFrom(creator, launcher, …)`:
     bStock `backingStock + feeStock`; and the quote budget if the quote is an ERC-20 (for a bStock quote,
     one pull of `backingStock + feeStock + quoteBudget`). `creator` is the wallet that called the Portal.
@@ -664,8 +667,12 @@ cheaper than a USD-quoted one; the Mini App sizes deposits at `r = 1` plus 15%, 
 becomes a refund, and a later correction of Flap's static price cannot make the launch fail (§11.2).
 
 `openBlocker()` returns the first failing check, in this order; `canOpen() == (openBlocker() == 0)`.
-`open()` reverts with the named error. Codes 1-9 are temporary; codes 10 and above cannot be fixed by
-waiting, and `abort()` is allowed for them.
+`open()` reverts with the named error. Codes 1-9 are temporary. Codes 15-18 cannot be fixed by any price
+move, and `abort()` is allowed for them. Codes 10-14 depend on the bStock or quote price, so they can clear
+when prices move: `abort()` is not allowed for them (review 2026-12-10: a one-round dip let anyone end a
+launch for good); such a launch opens when prices allow, is cancelled by the creator or the Guardian, or
+fails at `deadline + OPEN_WINDOW`. Code 5 (added in the review): the bStock price is not yet confirmed,
+see the note under the table.
 
 | Code | Check | Error in `open()` |
 |---|---|---|
@@ -676,6 +683,7 @@ waiting, and `abort()` is allowed for them.
 | 2 | `!registry.mintsPaused` for the stock | `MintsPaused()` |
 | 3 | `P` fresh (`mintMaxAge`) | `StalePrice(age, maxAge)` |
 | 4 | quote price fresh (`maxAge`; for a bStock quote, `mintMaxAge`) | `StalePrice(age, maxAge)` |
+| 5 | `P` within the stock's `maxStepBps` of the launch's reference price, and the reference at least `confirmDelay` old | `PriceUnconfirmed(readyAt)`; `open()` itself records the price and returns instead |
 | 10 | `L* > 0`, `userX > 0`, `lev * P >= $10` (the core's `MIN_SEED_USD`) | `NotMatched()` |
 | 18 | `supply` within `[MIN_SUPPLY, MAX_SUPPLY]`, `reserve <= type(uint128).max` | `BadCapacity()` |
 | 11 | `poolToken` within `[minPoolShareBps, maxPoolShareBps]` of `supply` | `PoolShareOutOfRange(poolToken, supply)` |
@@ -686,8 +694,15 @@ waiting, and `abort()` is allowed for them.
 ```solidity
 function canOpen() external view returns (bool);
 function openBlocker() external view returns (uint256 code);
-function abort() external;   // permissionless; status Ready and openBlocker() >= 10, else NotAbortable(code); sets aborted
+function abort() external;   // permissionless; status Ready and openBlocker() in 15..18, else NotAbortable(code); sets aborted
 ```
+
+**Price confirmation (code 5, review 2026-12-10).** The launcher keeps a reference price: the first fresh
+bStock price it sees (at creation, escrow, top-ups and `open()`) and the time it saw it; a fresh price more
+than `maxStepBps` (SPEC-CORE §2) from the reference replaces it and restarts the time. `open()` needs the
+current price within `maxStepBps` of a reference at least `confirmDelay` old, the same rule as the pool's
+price-jump guard, which has no previous price to compare at the seed. When code 5 is the blocker, `open()`
+records the price and returns without opening, so the next call after `confirmDelay` can open.
 
 `LeveragePool.seed` re-checks the opening ratio, the $10 minimum, the cap and the mint pause.
 
@@ -1386,7 +1401,7 @@ error StalePrice(); error ZeroAmount(); error ExceedsExcess(); error TransferAmo
 
 ### 7.13 Permissioned functions that do not accept the Guardian (By Design)
 
-Flap's base says every permissioned vault function must also accept the Guardian `[EX]`. Three
+Flap's base says every permissioned vault function must also accept the Guardian `[EX]`. Five
 functions are restricted to a system caller and give that caller no admin power; the Guardian gains
 nothing by calling them, and allowing it would let it forge accounting. The natspec of each says so,
 and the code-audit answer is **By Design**:
@@ -1397,6 +1412,7 @@ and the code-audit answer is **By Design**:
 | `MarketLauncher.addBudgetFrom(account, kind, amount)` | the factory, for the creator | same, for creator budgets |
 | `MarketLauncherFactory.recordOpen(token)` | a launcher of this factory, once | indexes the launcher's own token |
 | `MarketVault.pairExitFor(account, …)` | the MarketRouter | burns `account`'s sUSD as operator; the router passes its own `msg.sender` as `account` |
+| `MarketVault.cycleStep(uint8)` | the vault itself | self-call only, so each `cycle()` step reverts alone; gives no admin power, and anyone (the Guardian included) runs it through `cycle()` |
 
 Every other permissioned function (`rescue`, `cancel`, whitelist, upgrades) accepts the Guardian.
 

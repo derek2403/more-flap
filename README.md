@@ -1,28 +1,60 @@
 # MORE
 
-MORE is a set of smart contracts and web front ends built on [Flap](https://flap.sh), the token launchpad on BNB Smart Chain. It uses Flap's vault framework: a token launched through MORE is paired with a MORE vault contract, and users reach that vault through a Launcher UI, a Vault UI and a Flap Mini App.
+MORE is a launchpad app on [Flap](https://flap.sh), the token launchpad on BNB Smart Chain. Anyone can
+open an isolated 1.5x or 2x market on a whitelisted tokenized stock (a "bStock", for example NVDAB).
+Each market has two sides:
 
-Status: in development. Nothing in this repository is deployed or audited.
+- **Leverage side.** The market's Flap token (for example NVDA2X) holds leveraged exposure to the stock.
+  It is launched through Flap's Pool Launch, trades in its Flap pool, and can be minted or redeemed at
+  its net asset value through the market's MORE vault.
+- **Dollar side.** MORE's sUSD, a stock-backed dollar, staked in the market's StabilityPool. Stakers
+  earn the funding the leverage side pays, the mint and redeem fees and most of the token's trading tax,
+  and they absorb deleveraging when the stock falls.
+
+A market starts as a two-sided bStock escrow (`MarketLauncher`). After the escrow period anyone can call
+`open()`, which matches the two sides at the chosen tier, seeds the market's `LeveragePool`, launches the
+token through Flap's Portal and creates its `MarketVault`, all in one transaction. Unmatched deposits are
+refunded. The rules are in [docs/SPEC.md](docs/SPEC.md) and the documents it lists. The mechanism, with
+a Chinese summary first, is in [docs/MECHANISM.md](docs/MECHANISM.md).
+
+Status: built and tested locally. **Nothing is deployed or audited**, and no transaction has been sent
+to any chain. The contract addresses in the UI sources are placeholders.
 
 ## Folder map
 
 | Path | Contents |
 | --- | --- |
-| `contracts/` | Foundry project (Solidity 0.8.26). |
-| `contracts/src/core/` | MORE core contracts. |
-| `contracts/src/launch/` | Contracts that launch a token with its vault. |
-| `contracts/src/flap/` | Flap base contracts and interfaces, copied from Flap's official example. |
-| `contracts/test/unit/` | Unit tests. |
-| `contracts/test/fork/` | Fork tests against BSC testnet and mainnet. |
-| `contracts/script/` | Foundry deployment scripts. |
-| `contracts/lib/` | Dependencies as git submodules: forge-std, OpenZeppelin Contracts, Solady. |
-| `flap-ui/miniapp/` | Flap Mini App. |
-| `flap-ui/launcher/` | Launcher UI. |
-| `flap-ui/vault/` | Vault UI. |
-| `flap-ui/scripts/` | Build and helper scripts for the UIs. |
-| `docs/` | Design notes and research. See `docs/README.md`. |
+| `contracts/` | Foundry project (Solidity 0.8.26, `cancun`, optimizer 200 runs). |
+| `contracts/src/core/` | Core market contracts: `LeveragePool`, `StabilityPool`, `DollarToken` (sUSD), `LeverageToken` (xSTOCK), `MarketToken`, `MarketRegistry`, `RiskConfig`, `Treasury`, `MarketLens`, `MoreTypes`, `MoreAuth`. |
+| `contracts/src/libraries/` | `LeverageMath`, `OracleLib`, `PoolSwapLib`, `PriceGuardLib`. The linked libraries keep `LeveragePool` under the size limit. |
+| `contracts/src/launch/` | Flap-side contracts: `MarketLauncherFactory`, `MarketLauncher` (with `LauncherOpen`, `LauncherInfo`, `LaunchMath`), `MarketVaultFactory`, `MarketVault` (with `VaultCycleLib`, `VaultBook`, `MarketVaultInfo`), `FlapConfig`, `MarketRouter`, `CloneAddress` and their interfaces. |
+| `contracts/src/interfaces/` | Core interfaces and external ones (Chainlink feed, PancakeSwap routers). |
+| `contracts/src/mocks/` | Testnet mocks: `MockBStock`, `MockFeed`, `MockSwapRouter`. |
+| `contracts/src/flap/` | Flap's base contracts and interfaces, copied unmodified from Flap's official example (commit `29334f6`; test U-X01 hash-checks them). Never edit these files. |
+| `contracts/test/unit/core/`, `contracts/test/unit/flap/` | Unit tests for the core and for the Flap side. |
+| `contracts/test/invariant/` | Invariant tests (`CoreInvariant`, `FlapInvariant`) and the core handler. |
+| `contracts/test/fork/` | Fork tests against the live BSC testnet Portal (`Launch.BSCTest.fork.t.sol` runs the shared cases in `Launch.fork.t.sol`). |
+| `contracts/test/utils/` | Fixtures, the stub Portal, mock routers and tokens used by the tests. |
+| `contracts/script/` | `DeployTestnet.s.sol` (dry run by default) and `standard-input.sh` (verification inputs). |
+| `contracts/lib/` | Git submodules: forge-std, OpenZeppelin Contracts, Solady. |
+| `flap-ui/miniapp/more/` | Flap Mini App (slug `more`): market lists, open a market, launch escrow, trading, my positions, guide. |
+| `flap-ui/launcher/` | Launcher UI package `more-launcher/` (shown on a launch's page) and `LauncherABI.json`. |
+| `flap-ui/vault/more-market/` | Vault UI (shown on a market token's page). |
+| `flap-ui/scripts/` | ABI generator (`gen-ui-abis.mjs` with `forge-abi.mjs`), the Mini App consistency check and one build script per UI target. |
+| `flap-ui/dist/` | Build output (git-ignored): ZIP packages, e2e and build reports. |
+| `docs/` | Specification, mechanism review, test plan, UI plan and research. See [docs/README.md](docs/README.md). |
+| `docs/BUILD-NOTES.md` | Each decision the build took where the specification was silent or wrong, one dated line each. |
 
-## Getting started
+## Requirements
+
+- [Foundry](https://getfoundry.sh) (`forge`, `cast`). Run every contract command in `contracts/`.
+- Node 22 and Yarn 1.22 for the UI builds.
+- For the UI builds, a checkout of Flap's official template
+  [flap-sh/flap-vault-component-template](https://github.com/flap-sh/flap-vault-component-template) on
+  `main`, after `yarn install --frozen-lockfile`. The build scripts never edit it. They work in a
+  separate clone or a git worktree, because Flap accepts only packages built from an unmodified official
+  checkout.
+- Network access to a BSC testnet RPC for the fork tests (default: the public node).
 
 ```sh
 git clone --recurse-submodules https://github.com/derek2403/more-flap.git
@@ -30,9 +62,132 @@ cd more-flap/contracts
 forge build
 ```
 
-If you cloned without `--recurse-submodules`, run `git submodule update --init --recursive` first.
+If you cloned without `--recurse-submodules`, run `git submodule update --init --recursive` first. Copy
+`.env.example` to `.env` only to use your own RPC URLs. The example lists variable names only. Never
+commit `.env`.
 
-Copy `.env.example` to `.env` and fill in the values you need. Never commit `.env`.
+## Contracts: build and test
+
+All commands run in `contracts/`.
+
+| What | Command |
+| --- | --- |
+| Build, with runtime sizes (limit 24,576 bytes) | `forge build --sizes` |
+| Unit and invariant tests | `forge test --no-match-path "test/fork/*"` |
+| Everything, including the fork suite (needs the RPC) | `forge test` |
+| Stricter fuzz and invariant runs (5,000 fuzz runs, 256 x 64 invariant) | `FOUNDRY_PROFILE=ci forge test` |
+| Fork tests against the live BSC testnet Portal | `FOUNDRY_PROFILE=fork forge test --match-path "test/fork/*"` |
+| Deployment dry run (simulation only, nothing is sent) | `forge script script/DeployTestnet.s.sol --rpc-url bsc_testnet --sender <address>` |
+| Verification inputs from a deployment run | `./script/standard-input.sh 97` |
+
+- The fork suite reads `BSC_TESTNET_RPC_URL` (default: `https://bsc-testnet-rpc.publicnode.com`). It is
+  skipped when `SKIP_FORK=true` or when the fork cannot be created.
+- `DeployTestnet.s.sol` refuses `--broadcast` unless `MORE_ALLOW_BROADCAST=true` is set. Optional:
+  `MORE_MULTISIG`, `MORE_FEE_RECIPIENT`.
+- `FlapBuild.t.sol` and `Sizes.t.sol` fail if any runtime goes above 24,000 bytes. `LeveragePool`
+  (23,854 bytes) and `MarketLauncherFactory` (22,714 bytes) are the closest.
+
+## UIs: generate ABIs, check, test and package
+
+The three UIs are built with Flap's template tooling. Their ABIs are generated from the compiled
+contracts, so run `forge build` first.
+
+```sh
+cd contracts && forge build && cd ..
+node flap-ui/scripts/gen-ui-abis.mjs           # writes the ABIs below; --check only compares
+```
+
+`gen-ui-abis.mjs` reads `contracts/out` and writes `flap-ui/launcher/LauncherABI.json`,
+`flap-ui/miniapp/more/VaultABI.ts`, the signature lists of `flap-ui/miniapp/more/manifest.json`
+(`walletContracts` allow, read and resolver entries; other fields are kept) and
+`flap-ui/vault/more-market/VaultABI.ts`. It lists only the functions each UI calls, and it fails if one
+of them is missing from the compiled ABI. Every build script below runs `gen-ui-abis.mjs --check` first.
+
+| Target | Command | Steps |
+| --- | --- | --- |
+| Launcher UI | `FLAP_TEMPLATE_DIR=<template checkout> node flap-ui/scripts/build-launcher.mjs` | ABI current, manifest reads and actions match the compiled `MarketLauncher`, `launcher:check-source`, lint, typecheck, e2e (`launcher-e2e.mjs`), `launcher:package` |
+| Mini App | `FLAP_WORK_DIR=<scratch dir> FLAP_TEMPLATE_DIR=<template checkout> bash flap-ui/scripts/build-miniapp.sh` | `gen-ui-abis --check`, `check-miniapp-abi.mjs`, `app:check`, typecheck, `app:e2e`, `app:package`, `app:verify-package` |
+| Vault UI | `node flap-ui/scripts/build-vault.mjs --work <scratch dir> --cache <template checkout>` | `gen-ui-abis --check`, `vault:register`, `vault:check`, typecheck, `vault:e2e`, `vault:package`, `vault:verify-package` |
+
+- `check-miniapp-abi.mjs` checks that `manifest.json`, `VaultABI.ts`, `Component.tsx` and `i18n.json`
+  agree: same signatures, no declared function the component never calls, every fixed address declared,
+  same i18n keys in zh and en.
+- After deployment, pass the real addresses: `MORE_LAUNCHER_FACTORY=0x…` for the Launcher UI;
+  `--factory`, `--token`, `--bstock` (and optionally `--vault`) for the Vault UI; and, for the Mini App,
+  replace the `0x…0a000N` placeholders in both `manifest.json` and `Component.tsx`. A package built with
+  placeholders is a build proof and must not be submitted.
+- Outputs go to `flap-ui/dist/`: `more-launcher-launcher.zip`, `more.zip`, `more-market.zip` and their
+  reports. See [flap-ui/README.md](flap-ui/README.md).
+
+## Latest results (2026-12-10, integration run)
+
+| Check | Result |
+| --- | --- |
+| `forge build --sizes` | compiles; every runtime under 24,576 bytes (largest: `LeveragePool` 23,854, `MarketLauncherFactory` 22,714, `MarketLauncher` 20,413) |
+| `forge test` (default profile, fork suite included) | 24 suites, 215 passed, 0 failed, 0 skipped |
+| `FOUNDRY_PROFILE=fork forge test --match-path "test/fork/*"` | 7 passed, 0 failed (FT-01, FT-05, FT-07, FT-09/10, FT-11, FT-18, FT-25) |
+| `gen-ui-abis.mjs --check` | all four generated files up to date |
+| Launcher UI build | 11 of 11 steps pass; e2e 83 of 83; `more-launcher-launcher.zip` 13,079 bytes |
+| Mini App build | 10 of 10 steps pass; `app:check` 0 blocking, 6 review warnings (`manual-review/standalone-wallet`); `app:e2e` 6 of 6; `more.zip` 45,383 bytes |
+| Vault UI build | 6 of 6 template steps pass; `vault:check` 0 blocking, 2 review warnings (`manual-review/fullscreen-layout`, `manual-review/external-contract`); `vault:e2e` 12 of 12; `more-market.zip` 30,849 bytes |
+
+The UI packages use placeholder addresses, and their e2e runs cover rendering, guest, connected,
+loading, error and wrong-network states only. No flow has run against deployed contracts.
+
+## Flap audit-and-launch checklist
+
+Flap's process, from the Flap team and Flap's docs ([docs/research/flap-pool-launch.md](docs/research/flap-pool-launch.md)
+§11, SPEC-FLAP §15.3 and §16, TEST-PLAN §8). Status as of 2026-12-10.
+
+| Step | What Flap asks | Status |
+| --- | --- | --- |
+| 0 | A Launcher Factory (mandatory) and, optionally, a Vault Factory | Done: `MarketLauncherFactory` and `MarketVaultFactory`, both built and tested. |
+| Gate | Before step 1 (TEST-PLAN §8): every contract exists and compiles under the size limit | Done. |
+| Gate | All unit and invariant tests pass | Done (208 unit and invariant tests, 14 invariant functions across two suites). |
+| Gate | Testnet fork tests FT-01 to FT-31 pass | Partly: 7 written and passing (FT-01, 05, 07, 09/10, 11, 18, 25). Not written: FT-02 to 04, 06, 08, 12 to 17, 19 to 24, 26 to 31. |
+| Gate | Mainnet fork subclasses (FT-01, 05, 06, 09, 10, 11, 25, 26, 29, 30; FM-01, FM-02 on the NVDAB V3 route) | Not started. |
+| Gate | Flap's minimum suite (vault at the expected address, non-Hub `newVault` reverts, bad data reverts before deploying, native and ERC-20 revenue credited once, outflows decrement the baseline, Guardian-only upgrade, `initializeDistribution` Hub-only) | Covered by unit tests and FT-01, FT-25; FT-23 (upgrade on a fork) not written. |
+| Gate | Documents agree with the code (U-X02 constants test) | Not written. Deviations are listed in `docs/BUILD-NOTES.md`. |
+| Gate | Finding-list template for step 4 (TP / FP / By Design), pre-filled with SPEC-FLAP §7.13 | Not prepared. |
+| 1 | Pre-audit: send source code and fork tests; fix known issues first | Not sent. Blocked on the gate rows above. |
+| 2 | Pay 600 USDT on BSC mainnet | Not done (only after the gate). Whether Pool Launch uses `VaultPortal.payAudit` is unverified. |
+| 3 | Mechanism review: how liquidity is raised, pool share, vault, tax split; floor multiplier agreed | `docs/MECHANISM.md` is ready for review. Floor multiplier not agreed (MORE proposes 0.1). |
+| 4 | Code audit: answer each finding TP / FP / By Design | Not started. |
+| 5 | Deploy and enable: post factory addresses and `standard-input.json`, identical to the audited code; Flap enables both factories | Dry run only (`DeployTestnet.s.sol`, 29 simulated transactions). After deployment: the 24 h timelock batch (quotes, routes, creator authority), then Flap's `setLauncherFactoryMultiplier` and `setVaultFactoryMultiplier`. |
+| 6 | UIs from Flap's templates | Built: Launcher UI, Mini App and Vault UI packages pass the template's checks, e2e and packaging, with placeholder addresses. Rebuild with the deployed addresses and submit the ZIPs to the Workbench. Mainnet (chain 56) bindings not added. |
+| 7 | Launch: book the first launch 1 h ahead; the auditor binds the UI and adds the Low Risk badge | Not started. |
+
+## Open questions for Flap
+
+From [docs/SPEC.md](docs/SPEC.md) (the defaults MORE uses until Flap answers are in SPEC-FLAP §12):
+
+1. Can a launch use the bStock itself as the pool quote? (Default: no; USDT on mainnet.)
+2. Is about 96% of supply as vault inventory, with a pool share near 4%, acceptable?
+3. Tax model A (Flap's commission is MORE's only share) or model B (no commission; the vault pays MORE by
+   Flap's `6 / taxRate` formula)?
+4. May the vault call MORE contracts (pool, StabilityPool, Treasury, FlapConfig, RiskConfig)?
+5. Will `taxDuration = type(uint32).max` stay accepted?
+6. Floor multiplier `m = 0.1` for both factories, and enabling both factories.
+7. Is the Guardian as proposer and canceller of MORE's timelock, instead of direct setter power over
+   MORE's core settings, acceptable for the Low Risk badge?
+8. Does Flap want a 48 h delay on its own beacon upgrades of MORE launchers and vaults?
+9. Does `graduationFloorV2` without a launcher return the vault factory's multiplier?
+10. Is a `msg.value` field accepted in a launcher data schema?
+11. Should the launcher `description()` `quoteToken` be the escrowed bStock or the pool quote?
+12. UI: full-screen Vault UI; in-host navigation from the Mini App; a resolved vault as approval spender;
+    `launcher-config-preview/v1` on chain 56; the slug `more`; an sUSD approval in the Vault UI.
+
+Raised while building (details in `docs/BUILD-NOTES.md`):
+
+13. Does the host pass launcher `data` as one ABI-encoded struct tuple (as Flap's example decodes it)?
+    MORE decodes `abi.decode(data, (LaunchConfig))`.
+14. What metadata format does the Portal expect in `meta`? The Mini App sends the image CID from
+    `sdk.uploadImage`.
+15. The salt is mined against the EIP-1167 clone init code (OpenZeppelin `Clones`), as the live Portal
+    deploys tokens; SPEC-FLAP named Solady's `LibClone`, whose init code differs. FT-01 confirms the
+    prediction on testnet. Please confirm mainnet uses the same clone.
+16. The vault's first revenue booking inside `receive()` costs about 70,000 gas (later bookings and pings
+    stay under 30,000). Is that within the tax processor's gas stipend on mainnet?
 
 ## License
 
