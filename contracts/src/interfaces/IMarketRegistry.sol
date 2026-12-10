@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {Tier, MarketParams, MarketAddresses, MarketInfo} from "../core/MoreTypes.sol";
+
+/// @notice Market factory, index and mint pause (SPEC-CORE §6).
+interface IMarketRegistry {
+    event MarketCreated(
+        uint256 indexed index,
+        address indexed stock,
+        address indexed creator,
+        Tier tier,
+        address pool,
+        address stabilityPool,
+        address dollarToken,
+        address leverageToken,
+        string label
+    );
+    event CreatorSet(address indexed account, bool allowed);
+    event CreatorAuthoritySet(address indexed authority, bool allowed);
+    event MintPauseSet(uint8 scope, address indexed target, bool paused);
+
+    error NotCreator();
+    error StockNotListed();
+    error BadParam();
+    error BadLabel();
+    error UnknownPool();
+    error TooManyAuthorities();
+
+    /// @notice Creates the four contracts of a market; the caller becomes the pool's binder.
+    function createMarket(MarketParams calldata p) external returns (MarketAddresses memory m);
+
+    /// @notice Addresses `createMarket(p)` with `p.salt == salt` would use for `creator`.
+    function predictMarket(address creator, bytes32 salt) external view returns (MarketAddresses memory);
+
+    /// @notice Allows or disallows an account to create markets. Timelock only.
+    function setCreator(address account, bool allowed) external;
+
+    /// @notice Adds or removes a creator authority (at most 4). Timelock only.
+    function setCreatorAuthority(address authority, bool allowed) external;
+
+    /// @notice True when `account` may create markets.
+    function isMarketCreator(address account) external view returns (bool);
+
+    /// @notice Pauses or unpauses every mint. Pauser, timelock or Guardian.
+    function setGlobalMintPaused(bool paused) external;
+
+    /// @notice Pauses or unpauses mints of every market on `stock`. Pauser, timelock or Guardian.
+    function setStockMintPaused(address stock, bool paused) external;
+
+    /// @notice Pauses or unpauses mints of one market. Pauser, timelock or Guardian.
+    function setMarketMintPaused(address pool, bool paused) external;
+
+    /// @notice True when mints of `pool` are paused at any scope.
+    function mintsPaused(address pool) external view returns (bool);
+
+    /// @notice Global mint pause flag.
+    function globalMintPaused() external view returns (bool);
+
+    /// @notice Per-stock mint pause flag.
+    function stockMintPaused(address stock) external view returns (bool);
+
+    /// @notice Per-market mint pause flag.
+    function marketMintPaused(address pool) external view returns (bool);
+
+    /// @notice Number of markets.
+    function marketCount() external view returns (uint256);
+
+    /// @notice Pool of market `i`.
+    function poolAt(uint256 i) external view returns (address);
+
+    /// @notice StabilityPool of market `i`.
+    function stabilityPoolAt(uint256 i) external view returns (address);
+
+    /// @notice sUSD of market `i`.
+    function dollarTokenAt(uint256 i) external view returns (address);
+
+    /// @notice xSTOCK of market `i`.
+    function leverageTokenAt(uint256 i) external view returns (address);
+
+    /// @notice Pool of the market a pool, StabilityPool or token belongs to; 0 if unknown.
+    function poolOf(address marketContract) external view returns (address);
+
+    /// @notice StabilityPool of the market a contract belongs to; 0 if unknown.
+    function stabilityPoolOf(address marketContract) external view returns (address);
+
+    /// @notice Number of markets on `stock`.
+    function stockMarketCount(address stock) external view returns (uint256);
+
+    /// @notice Pool of the `i`-th market on `stock`.
+    function stockPoolAt(address stock, uint256 i) external view returns (address);
+
+    /// @notice Index entry of market `i`.
+    function marketAt(uint256 i) external view returns (MarketInfo memory);
+}
