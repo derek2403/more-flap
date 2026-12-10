@@ -106,4 +106,37 @@ contract ReviewFixesCoreTest is CoreFixture {
         registry.setGlobalMintPaused(true);
         assertTrue(registry.globalMintPaused());
     }
+
+    /// @dev The two-way setters loosen with a raw timelock check; they too must stop while the veto is removed.
+    function test_R13_twoWayLooseningNeedsGuardianVeto() public {
+        // Tighten first (pauser), so each setter has something to loosen back.
+        vm.startPrank(multisig);
+        risk.setListed(address(stock), false);
+        risk.setCeiling(address(stock), 1.5e18);
+        risk.setMarketValueCap(address(stock), uint128(CAP / 2));
+        vm.stopPrank();
+
+        vm.startPrank(address(timelock));
+        timelock.revokeRole(timelock.PROPOSER_ROLE(), guardian);
+        vm.expectRevert(MoreAuth.GuardianVetoRemoved.selector);
+        risk.setListed(address(stock), true);
+        vm.expectRevert(MoreAuth.GuardianVetoRemoved.selector);
+        risk.setCeiling(address(stock), 2.1e18);
+        vm.expectRevert(MoreAuth.GuardianVetoRemoved.selector);
+        risk.setMarketValueCap(address(stock), uint128(CAP));
+        // Tightening by the timelock still works without the veto.
+        risk.setMarketValueCap(address(stock), uint128(CAP / 4));
+
+        timelock.grantRole(timelock.PROPOSER_ROLE(), guardian);
+        risk.setListed(address(stock), true);
+        risk.setCeiling(address(stock), 2.1e18);
+        risk.setMarketValueCap(address(stock), uint128(CAP));
+        vm.stopPrank();
+        assertTrue(risk.config(address(stock)).listed);
+        assertEq(risk.maxMarketValueUsd(address(stock)), CAP);
+        // non-timelock callers still get NotAuthorized
+        vm.prank(alice);
+        vm.expectRevert(MoreAuth.NotAuthorized.selector);
+        risk.setListed(address(stock), true);
+    }
 }

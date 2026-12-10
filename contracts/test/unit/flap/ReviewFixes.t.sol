@@ -8,6 +8,7 @@ import {LibString} from "solady/utils/LibString.sol";
 import {VaultUISchema} from "../../../src/flap/IVaultSchemas.sol";
 import {IStabilityPool} from "../../../src/interfaces/IStabilityPool.sol";
 import {VaultInit} from "../../../src/launch/interfaces/IMarketVault.sol";
+import {MoreAuth} from "../../../src/core/MoreAuth.sol";
 
 /// @notice Regression tests for the 2026-12-10 review findings on the Flap side (BUILD-NOTES "Review fixes").
 ///         Each test fails on the code before the fix and passes after it.
@@ -162,6 +163,120 @@ contract ReviewFixesLaunchTest is LaunchFixture {
         (uint256 b2,,,) = lf.minimums(address(stock), 1, 100_000e18, 1e18, address(0));
         assertLt(b1, b2, "m = 0.1 (vault factory) beats m = 0.5 (launcher factory)");
     }
+
+    // ------------------------------------------------------------------
+    // R-11 (By Design, docs only): a 0.005 BNB salt lock blocks one creation attempt; nothing of the creator's
+    // is lost and a new salt works. Pins the behaviour SPEC-FLAP §3.4 step 12 now describes.
+    // ------------------------------------------------------------------
+
+    function test_R11_saltLockFrontRunOnlyDelays() public {
+        LaunchConfig memory c = _cfg();
+        address griefer = address(0xF00D);
+        vm.deal(griefer, 0.005 ether);
+        vm.prank(griefer);
+        portal.lockSalt{value: 0.005 ether}(c.salt, 0);
+
+        stock.mint(creator, c.backingStock + c.feeStock);
+        vm.deal(creator, _value(c));
+        vm.startPrank(creator);
+        stock.approve(address(lf), type(uint256).max);
+        vm.expectRevert(StubPortal.FlapSaltLockedByAnotherUser.selector);
+        portal.newLauncher{value: _value(c)}(address(lf), abi.encode(c));
+        vm.stopPrank();
+        assertEq(stock.balanceOf(creator), c.backingStock + c.feeStock, "creator bStock untouched");
+        assertEq(creator.balance, _value(c), "creator BNB untouched");
+
+        c.salt = SALTS[1]; // the Mini App re-mines and retries
+        vm.prank(creator);
+        MarketLauncher l = MarketLauncher(payable(portal.newLauncher{value: _value(c)}(address(lf), abi.encode(c))));
+        assertTrue(lf.isLauncher(address(l)), "retry with a new salt succeeds");
+    }
+
+    // ------------------------------------------------------------------
+    // Finding 23 (launch side): a bStock freeze of the fee recipient must not block open(); the launch fee is
+    // held, accounted, and paid later by anyone through payLaunchFee().
+    // ------------------------------------------------------------------
+
+    function test_R23_frozenFeeRecipientDoesNotBlockOpen() public {
+        MarketLauncher l = _create(_cfg());
+        _escrowF2X(l, 240e18, 160e18);
+        _toDeadline(l);
+        address recv = treasury.feeRecipient();
+        vm.mockCallRevert(address(stock), abi.encodeWithSelector(stock.transfer.selector, recv), "frozen");
+        uint256 r0 = stock.balanceOf(recv);
+        _open(l);
+        assertTrue(l.opened(), "open() succeeds with the fee recipient frozen");
+        uint256 fee = l.opening().launchFee;
+        assertGt(fee, 0);
+        assertEq(l.launchFeeOwed(), fee, "fee held");
+        assertEq(stock.balanceOf(recv), r0, "nothing reached the recipient");
+        assertGe(stock.balanceOf(address(l)), l.stockAccounted(), "held fee is covered");
+
+        // the held fee is accounted: the Guardian cannot rescue it as excess
+        uint256 excess = stock.balanceOf(address(l)) - l.stockAccounted();
+        vm.prank(FLAP_GUARDIAN);
+        vm.expectRevert(MarketLauncher.ExceedsExcess.selector);
+        l.rescue(address(stock), FLAP_GUARDIAN, excess + 1);
+
+        // contributors and the creator still withdraw in full
+        _settleAll();
+        vm.prank(carol);
+        l.withdraw();
+        vm.prank(creator);
+        l.withdraw();
+        assertEq(l.launchFeeOwed(), fee, "withdrawals leave the held fee");
+
+        // still frozen: the retry reverts and keeps the fee
+        vm.expectRevert();
+        l.payLaunchFee();
+        assertEq(l.launchFeeOwed(), fee);
+
+        vm.clearMockedCalls();
+        uint256 acc = l.stockAccounted();
+        vm.prank(keeper);
+        l.payLaunchFee();
+        assertEq(stock.balanceOf(recv) - r0, fee, "paid once unfrozen");
+        assertEq(l.launchFeeOwed(), 0);
+        assertEq(l.stockAccounted(), acc - fee);
+        vm.expectRevert(MarketLauncher.NothingToWithdraw.selector);
+        l.payLaunchFee();
+    }
+
+    function test_R23_launchFeePaidAtOpenWhenNotFrozen() public {
+        address recv = treasury.feeRecipient();
+        uint256 r0 = stock.balanceOf(recv);
+        MarketLauncher l = _openF2X();
+        assertEq(stock.balanceOf(recv) - r0, l.opening().launchFee, "fee paid at open");
+        assertEq(l.launchFeeOwed(), 0);
+        vm.expectRevert(MarketLauncher.NothingToWithdraw.selector);
+        l.payLaunchFee();
+    }
+
+    // ------------------------------------------------------------------
+    // Finding 15 (launch side): turning bStock-as-quote on is a loosening, so it needs the Guardian's veto intact.
+    // ------------------------------------------------------------------
+
+    function test_R13_stockQuoteNeedsGuardianVeto() public {
+        vm.startPrank(address(timelock));
+        timelock.revokeRole(timelock.CANCELLER_ROLE(), guardian);
+        vm.expectRevert(MoreAuth.GuardianVetoRemoved.selector);
+        fc.setStockQuoteEnabled(true);
+        timelock.grantRole(timelock.CANCELLER_ROLE(), guardian);
+        fc.setStockQuoteEnabled(true);
+        assertTrue(fc.stockQuoteEnabled());
+        vm.stopPrank();
+        // turning it off (tightening) works for the pauser even without the veto
+        bytes32 canceller = timelock.CANCELLER_ROLE();
+        vm.prank(address(timelock));
+        timelock.revokeRole(canceller, guardian);
+        assertFalse(fc.guardianVetoIntact());
+        vm.prank(multisig);
+        fc.setStockQuoteEnabled(false);
+        assertFalse(fc.stockQuoteEnabled());
+        vm.prank(alice);
+        vm.expectRevert(MoreAuth.NotAuthorized.selector);
+        fc.setStockQuoteEnabled(true);
+    }
 }
 
 /// @notice Vault-side regression tests (review findings R-05, R-06, R-09, R-10, R-15).
@@ -298,6 +413,22 @@ contract ReviewFixesVaultTest is LaunchFixture {
         vm.expectRevert(MarketVault.ZeroAddress.selector);
         v.initialize(c);
         v.initialize(mv.config());
+    }
+
+    // ------------------------------------------------------------------
+    // R-12 (By Design, natspec + SPEC-FLAP §7.13): cycleStep is self-call only, the Guardian included; the
+    // Guardian (like anyone) runs the steps through cycle().
+    // ------------------------------------------------------------------
+
+    function test_R12_cycleStepSelfOnlyGuardianUsesCycle() public {
+        vm.prank(FLAP_GUARDIAN);
+        vm.expectRevert(MarketVault.NotSelf.selector);
+        mv.cycleStep(4);
+        vm.prank(alice);
+        vm.expectRevert(MarketVault.NotSelf.selector);
+        mv.cycleStep(9);
+        vm.prank(FLAP_GUARDIAN);
+        mv.cycle();
     }
 
     // ------------------------------------------------------------------
