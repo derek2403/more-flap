@@ -5,7 +5,7 @@ branch `main`). Plan: `docs/UI-PLAN.md`; template research: `docs/research/flap-
 
 | Path | Contents |
 | --- | --- |
-| `miniapp/` | Flap Mini App. |
+| `miniapp/more/` | Mini App (Flap App v2, slug `more`): `Component.tsx`, `VaultABI.ts` (ABI from the SPEC-FLAP signatures), `manifest.json`, `i18n.json` (zh, en). |
 | `launcher/more-launcher/` | Launcher UI package source: exactly `Component.tsx`, `i18n.json` (zh, en, ko), `manifest.json`. |
 | `launcher/LauncherABI.json` | MarketLauncher ABI from the SPEC-FLAP signatures (regenerate from the compiled contract later). |
 | `vault/` | Vault UI: lets users interact with a deployed MORE vault. |
@@ -27,6 +27,20 @@ The build adds a temporary git worktree next to the template checkout, stages th
 `yarn typecheck`, `scripts/launcher-e2e.mjs` (the template has no Launcher e2e) and
 `yarn launcher:package`, then writes `dist/more-launcher-launcher.zip`,
 `dist/more-launcher-launcher.report.json` and `dist/e2e/more-launcher/`.
+
+## Mini App
+
+```sh
+node flap-ui/scripts/check-miniapp-abi.mjs       # manifest, ABI, addresses and i18n agree
+# FLAP_WORK_DIR: scratch template checkout (default flap-ui/.template/main)
+# FLAP_TEMPLATE_DIR: optional installed official checkout to seed it from
+bash flap-ui/scripts/build-miniapp.sh            # app:check, typecheck, app:e2e, app:package, verify
+```
+
+The script resets its template checkout to `origin/main`, copies `miniapp/more/` to `src/vaults/more`,
+registers the preview route and runs the template's App commands. It writes `dist/more.zip` and
+`dist/more-e2e-report.json`. MORE contract addresses are placeholders until deployment (see
+`docs/BUILD-NOTES.md`); replace them in both `manifest.json` and `Component.tsx`.
 
 Any Flap template checkout used by the scripts can go in `flap-ui/.template/` (the default for
 `FLAP_TEMPLATE_DIR`), which git ignores.

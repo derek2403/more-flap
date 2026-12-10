@@ -11,6 +11,8 @@
   "scripts": {
     "launcher:abi": "node scripts/launcher-abi.mjs",
     "build:launcher": "node scripts/build-launcher.mjs",
-    "build:vault": "node scripts/build-vault.mjs"
+    "build:vault": "node scripts/build-vault.mjs",
+    "check:miniapp": "node scripts/check-miniapp-abi.mjs",
+    "build:miniapp": "bash scripts/build-miniapp.sh"
   }
 }

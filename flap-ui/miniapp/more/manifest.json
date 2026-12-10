@@ -1,0 +1,216 @@
+{
+  "schemaVersion": 2,
+  "mode": "mini-app",
+  "appModel": "standalone",
+  "slug": "more",
+  "artifactId": "vaultui_more_01M9FEFFWD0BMRNQKWBT8QPD70",
+  "name": "MORE",
+  "displayTitle": {
+    "zh": "MORE 杠杆股票",
+    "en": "MORE Leveraged Stocks"
+  },
+  "match": {
+    "bindings": []
+  },
+  "i18n": [
+    "zh",
+    "en"
+  ],
+  "walletChains": [
+    97
+  ],
+  "walletContracts": [
+    {
+      "id": "flap-portal",
+      "chainId": 97,
+      "address": "0x000042108465206185A077Edc3F3fd2b49060000",
+      "allow": [
+        "function newLauncher(address launcherFactory, bytes data) payable returns (address launcher)"
+      ],
+      "read": [
+        "function SALT_LOCK_FEE() view returns (uint256)",
+        "function launchQuoteConfig(uint8 kind, address quoteToken) view returns (bool enabled, uint256 quotePriceUsd)"
+      ],
+      "maxValueWei": "100000000000000000000"
+    },
+    {
+      "id": "more-launch-factory",
+      "chainId": 97,
+      "address": "0x00000000000000000000000000000000000a0001",
+      "allow": [
+        "function escrow(address launcher, uint8 side, uint256 amount)",
+        "function topUp(address launcher, uint8 kind, uint256 amount) payable"
+      ],
+      "read": [
+        "function stockCount() view returns (uint256)",
+        "function stockAt(uint256 i) view returns (address)",
+        "function isWhitelisted(address stock) view returns (bool)",
+        "function launcherCount() view returns (uint256)",
+        "function launcherAt(uint256 i) view returns (address)",
+        "function tokenAt(uint256 i) view returns (address)",
+        "function vaultAt(uint256 i) view returns (address)",
+        "function poolAt(uint256 i) view returns (address)",
+        "function launcherOfToken(address token) view returns (address)",
+        "function predictToken(bytes32 salt) view returns (address)",
+        "function predictLauncher(address creator, bytes32 salt) view returns (address)",
+        "function tokenImpl() view returns (address)",
+        "function minimums(address stock, uint8 tier, uint256 capacityUsd, uint256 initialNav, address quoteToken) view returns (uint256 backing, uint256 quote, uint256 fee, uint256 totalSupply)"
+      ],
+      "maxValueWei": "100000000000000000000",
+      "erc20Approval": {
+        "allowlist": [
+          "0x00000000000000000000000000000000000a0006",
+          "0x190C989D5665a0e404B444b53CAE9AbCfb600157"
+        ],
+        "maxApprovalWei": "100000000000000000000000"
+      },
+      "resolvedContracts": [
+        {
+          "id": "launcher",
+          "resolver": "function launcherAt(uint256 i) view returns (address)",
+          "allow": [
+            "function open()",
+            "function abort()",
+            "function withdraw()",
+            "function withdrawTo(address to)",
+            "function withdrawEscrow(uint8 side, uint256 amount)",
+            "function settle(address account)"
+          ],
+          "read": [
+            "function stock() view returns (address)",
+            "function tierBps() view returns (uint256)",
+            "function deadline() view returns (uint256)",
+            "function status() view returns (uint256)",
+            "function leverageTotal() view returns (uint256)",
+            "function dollarTotal() view returns (uint256)",
+            "function matchedLeverage() view returns (uint256)",
+            "function matchedDollar() view returns (uint256)",
+            "function priceFresh() view returns (bool)",
+            "function canOpen() view returns (bool)",
+            "function openBlocker() view returns (uint256)",
+            "function token() view returns (address)",
+            "function expectedToken() view returns (address)",
+            "function leverageOf(address account) view returns (uint256)",
+            "function dollarOf(address account) view returns (uint256)",
+            "function withdrawableOf(address account) view returns (uint256)",
+            "function tokenClaimableOf(address account) view returns (uint256)",
+            "function stakeClaimableOf(address account) view returns (uint256)",
+            "function creatorBudgets() view returns (uint256 backing, uint256 fee, uint256 quote)",
+            "function withdrawLock() view returns (uint256)",
+            "function creator() view returns (address)",
+            "function quoteToken() view returns (address)",
+            "function capacityUsd() view returns (uint256)",
+            "function initialNav() view returns (uint256)",
+            "function description() view returns (string)",
+            "function preview() view returns ((uint256 blocker, bool priceFresh, uint256 price, uint256 matchedLeverage, uint256 matchedDollar, uint256 backingUsed, uint256 poolToken, uint256 totalSupply, uint256 poolQuote, uint256 launchFee, bool meetsFloor, uint256 quoteUsdWad, uint256 floorUsdWad, uint16 multiplierBps))"
+          ]
+        },
+        {
+          "id": "market-token",
+          "resolver": "function tokenAt(uint256 i) view returns (address)",
+          "allow": [
+            "function approve(address spender, uint256 amount) returns (bool)"
+          ],
+          "read": [
+            "function allowance(address owner, address spender) view returns (uint256)"
+          ],
+          "approvalSpenders": [
+            "0x00000000000000000000000000000000000a0002"
+          ],
+          "maxApprovalWei": "100000000000000000000000000"
+        },
+        {
+          "id": "vault",
+          "resolver": "function vaultAt(uint256 i) view returns (address)",
+          "allow": [
+            "function unstake(uint256 amount) returns (uint256 withdrawn)",
+            "function redeemDollar(uint256 sIn, uint256 minStockOut, uint256 minReserveOut) returns (uint256 stockOut, uint256 reserveOut)",
+            "function unstakeAndRedeem(uint256 amount, uint256 minStockOut, uint256 minReserveOut) returns (uint256 stockOut, uint256 reserveOut)",
+            "function claimYield() returns (uint256 stockOut, uint256 rewardOut, uint256 extraOut)",
+            "function cycle()",
+            "function cover() returns (uint256 donated, uint256 retired)",
+            "function sync()"
+          ],
+          "read": [
+            "function inventory() view returns (uint256)",
+            "function circulating() view returns (uint256)",
+            "function taxSplit() view returns (uint16 more, uint16 staker, uint16 cushion)",
+            "function dollarToken() view returns (address)",
+            "function stabilityPool() view returns (address)"
+          ]
+        },
+        {
+          "id": "pool",
+          "resolver": "function poolAt(uint256 i) view returns (address)",
+          "allow": [
+            "function rebalance() returns (uint256 levBefore, uint256 levAfter)",
+            "function accrue()",
+            "function pokePrice()"
+          ],
+          "read": [
+            "function state() view returns ((uint256 price, uint256 priceUpdatedAt, uint256 collateral, uint256 reserveBalance, uint256 dollarSupply, uint256 leverageSupply, uint256 valueUsd, int256 equityUsd, uint256 nav, uint256 leverage, uint256 backing, uint256 fundingRate, uint8 zone, (uint64 buy, uint64 target, uint64 sell) effBand, bool mintPriceFresh, bool redeemPriceFresh, bool priceJumpPending))"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "more-router",
+      "chainId": 97,
+      "address": "0x00000000000000000000000000000000000a0002",
+      "allow": [
+        "function depositLeverage(address vault, uint256 stockIn, uint256 minOut) returns (uint256 tokenOut)",
+        "function depositDollar(address vault, uint256 stockIn, uint256 minSOut) returns (uint256 sOut)",
+        "function redeemLeverage(address vault, uint256 tokenIn, uint256 minStockOut) returns (uint256 stockOut)",
+        "function pairExit(address vault, uint256 tokenIn, uint256 minStockOut, uint256 minReserveOut) returns (uint256 sBurned, uint256 stockOut, uint256 reserveOut)"
+      ],
+      "erc20Approval": {
+        "allowlist": [
+          "0x00000000000000000000000000000000000a0006"
+        ],
+        "maxApprovalWei": "100000000000000000000000"
+      }
+    },
+    {
+      "id": "more-registry",
+      "chainId": 97,
+      "address": "0x00000000000000000000000000000000000a0003",
+      "read": [
+        "function mintsPaused(address pool) view returns (bool)"
+      ],
+      "resolvedContracts": [
+        {
+          "id": "stability-pool",
+          "resolver": "function stabilityPoolOf(address marketContract) view returns (address)",
+          "read": [
+            "function depositOf(address account) view returns (uint256)",
+            "function pendingOf(address account) view returns (uint256 stock, uint256 reward, uint256 extra)"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "more-lens",
+      "chainId": 97,
+      "address": "0x00000000000000000000000000000000000a0004",
+      "read": [
+        "function quoteMintDollar(address pool, uint256 stockIn) view returns (uint256 sOut, bool allowed, uint256 priceAge)",
+        "function quoteRedeemDollar(address pool, uint256 sIn) view returns (uint256 stockOut, uint256 reserveOut, uint256 priceAge)",
+        "function quoteMintLeverage(address pool, uint256 stockIn) view returns (uint256 xOut, uint256 fee, bool allowed, uint256 priceAge)",
+        "function quoteRedeemLeverage(address pool, uint256 xIn) view returns (uint256 stockOut, uint256 fee, uint256 deleverDebt, bool allowed, uint256 priceAge)",
+        "function quoteRedeemPair(address pool, uint256 xIn) view returns (uint256 sIn, uint256 stockOut, uint256 reserveOut, uint256 fee)",
+        "function maxMintDollar(address pool) view returns (uint256 stockIn)",
+        "function maxMintLeverage(address pool) view returns (uint256 stockIn)"
+      ]
+    },
+    {
+      "id": "more-flap-config",
+      "chainId": 97,
+      "address": "0x00000000000000000000000000000000000a0005",
+      "read": [
+        "function isQuoteSupported(address quote) view returns (bool)",
+        "function hasRoute(address quote, address stock) view returns (bool)",
+        "function quoteUsd(address quote, address stock) view returns (uint256 usdWad, uint256 updatedAt)"
+      ]
+    }
+  ]
+}
