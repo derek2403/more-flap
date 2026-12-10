@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 2,
+  "kind": "launcher-ui",
+  "artifactId": "more-launcher",
+  "name": "MORE Launch",
+  "chainId": 97,
+  "factoryAddress": "0x1111111111111111111111111111111111111111",
+  "configContract": "launcher-config-preview/v1",
+  "surfaces": ["launcher-config", "launcher-ui"],
+  "entry": "Component.tsx",
+  "reads": {
+    "stock": { "functionName": "stock", "returns": "address" },
+    "tier": { "functionName": "tierBps", "returns": "uint256" },
+    "deadline": { "functionName": "deadline", "returns": "uint256" },
+    "status": { "functionName": "status", "returns": "uint256" },
+    "levTotal": { "functionName": "leverageTotal", "returns": "uint256" },
+    "usdTotal": { "functionName": "dollarTotal", "returns": "uint256" },
+    "levMatched": { "functionName": "matchedLeverage", "returns": "uint256" },
+    "priceFresh": { "functionName": "priceFresh", "returns": "bool" },
+    "canOpen": { "functionName": "canOpen", "returns": "bool" },
+    "blocker": { "functionName": "openBlocker", "returns": "uint256" },
+    "token": { "functionName": "token", "returns": "address" },
+    "expectedToken": { "functionName": "expectedToken", "returns": "address" },
+    "myLev": { "functionName": "leverageOf", "returns": "uint256", "account": true },
+    "myUsd": { "functionName": "dollarOf", "returns": "uint256", "account": true },
+    "myWithdrawable": { "functionName": "withdrawableOf", "returns": "uint256", "account": true },
+    "myTokens": { "functionName": "tokenClaimableOf", "returns": "uint256", "account": true }
+  },
+  "transactions": {
+    "actions": {
+      "open": "nonpayable",
+      "abort": "nonpayable",
+      "withdraw": "nonpayable"
+    }
+  }
+}
