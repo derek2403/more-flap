@@ -47,7 +47,7 @@ no Launcher e2e) and `yarn launcher:package`, and writes `dist/more-launcher-lau
 node flap-ui/scripts/check-miniapp-abi.mjs       # manifest, ABI, component calls, addresses and i18n agree
 # FLAP_WORK_DIR: scratch template checkout (default flap-ui/.template/main)
 # FLAP_TEMPLATE_DIR: optional installed official checkout to seed it from
-bash flap-ui/scripts/build-miniapp.sh            # gen-ui-abis --check, app:check, typecheck, app:e2e, app:package, verify
+bash flap-ui/scripts/build-miniapp.sh            # gen-ui-abis --check, app:check, typecheck, app:e2e, state e2e, app:package, verify
 ```
 
 The script resets its template checkout to `origin/main`, copies `miniapp/more/` to `src/vaults/more`,
@@ -63,10 +63,26 @@ node flap-ui/scripts/build-vault.mjs --work <scratch checkout> --cache <installe
 ```
 
 The script runs `gen-ui-abis --check`, resets its own template clone to `origin/main`, copies the four
-files to `src/vaults/more-market` and runs `vault:register`, `vault:check`, `typecheck`, `vault:e2e`,
+files to `src/vaults/more-market` and runs `vault:register`, `vault:check`, `typecheck`, `vault:e2e`, the state e2e,
 `vault:package` and `vault:verify-package`. It writes `dist/more-market.zip`,
 `dist/more-market.qa-report.json` and `dist/more-market.build.json`. Without the address options the
 package is a preview build (`previewBuild: true`) and must not be submitted.
+
+## Data-state e2e (Mini App and Vault UI)
+
+```sh
+node flap-ui/scripts/state-e2e.mjs --target miniapp|vault --work <installed template checkout> [--only <name>]
+```
+
+`yarn app:e2e` and `yarn vault:e2e` read the live chain; until MORE is deployed they render only the
+read-failed screen. `scripts/state-e2e.mjs` renders the real `Component.tsx` inside the template's own runtime
+contexts (`src/sdk/runtimeStore.tsx`), UI components and Tailwind config, with a mock SDK whose reads come from
+`scripts/state-e2e/<target>-fixtures.mjs`. It checks each state (loading, empty, read failed, populated, stale or
+missing price, paused mints, inventory used up, wrong network, …) on PC, iPad and H5 in zh and on H5 in en, and
+runs the flows (trade, approval and review, blocked actions, caps, revert messages) on H5, recording every host
+call. It applies the template's layout rules (`scripts/vault-e2e-layout.mjs`) and fails on any console error.
+Nothing is written inside the template. `build-miniapp.sh` and `build-vault.mjs` run it after the template e2e;
+reports and screenshots go to `dist/e2e/more-states/` and `dist/e2e/more-market-states/`.
 
 Any Flap template checkout used by the scripts can go in `flap-ui/.template/` (the default for
 `FLAP_TEMPLATE_DIR`), which git ignores.

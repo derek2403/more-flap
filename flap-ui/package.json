@@ -14,6 +14,7 @@
     "build:launcher": "node scripts/build-launcher.mjs",
     "build:vault": "node scripts/build-vault.mjs",
     "check:miniapp": "node scripts/check-miniapp-abi.mjs",
-    "build:miniapp": "bash scripts/build-miniapp.sh"
+    "build:miniapp": "bash scripts/build-miniapp.sh",
+    "e2e:states": "node scripts/state-e2e.mjs"
   }
 }

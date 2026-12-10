@@ -1070,6 +1070,10 @@ function LaunchPage({ sdk, api, t, locale, push, launcher, initialSide }: {
   }
 
   const myEscrow = side === 0 ? m?.lev ?? 0n : m?.usd ?? 0n;
+  // manifest.json caps: the host rejects an approval above 1e23 or a value above 100 BNB (review fix, as in the create form).
+  const escrowCap = amount !== null && amount > MAX_APPROVAL ? t("cap.approval") : null;
+  const topCap = topAmount === null ? null : kind === 2 && native ? (topAmount > MAX_VALUE_WEI ? t("cap.value") : null)
+    : topAmount > MAX_APPROVAL ? t("cap.approval") : null;
   const canWithdraw = Boolean(m && (m.withdrawable > 0n || m.tokens > 0n));
   return <div className="space-y-4">
     <BackLink t={t} push={push} />
@@ -1137,7 +1141,8 @@ function LaunchPage({ sdk, api, t, locale, push, launcher, initialSide }: {
         <Line label={t("confirm.spender")}><span className="inline-flex items-center gap-1">{short(FACTORY)}<CopyButton value={FACTORY} /></span></Line>
         <Line label={t("confirm.allowance")}>{fmt(stockAllowance.data)}</Line>
       </div>
-      <Button className="w-full" disabled={tx.busy || !canSign(sdk) || amount === null || amount < MIN_ESCROW} loading={tx.busy} onClick={() => { void escrow(); }}>
+      {escrowCap ? <Alert tone="warning">{escrowCap}</Alert> : null}
+      <Button className="w-full" disabled={tx.busy || !canSign(sdk) || amount === null || amount < MIN_ESCROW || Boolean(escrowCap)} loading={tx.busy} onClick={() => { void escrow(); }}>
         {stockAllowance.data !== undefined && amount !== null && stockAllowance.data < amount
           ? t("action.approve", undefined, { amount: fmt(amount), symbol: stockSym }) : t("action.escrow")}
       </Button>
@@ -1154,7 +1159,8 @@ function LaunchPage({ sdk, api, t, locale, push, launcher, initialSide }: {
       </select>
       <Input inputMode="decimal" value={topText} onChange={(e) => setTopText(e.target.value)} placeholder="0.0" aria-label={t("launch.topUp")} />
       {kind === 2 && !native ? <Line label={t("confirm.allowance")}>{fmt(quoteAllowance.data, x.quoteDecimals)} {x.quoteSymbol}</Line> : null}
-      <Button className="w-full" variant="secondary" disabled={tx.busy || !canSign(sdk) || topAmount === null || topAmount === 0n} onClick={() => { void topUp(); }}>{t("launch.topUp")}</Button>
+      {topCap ? <Alert tone="warning">{topCap}</Alert> : null}
+      <Button className="w-full" variant="secondary" disabled={tx.busy || !canSign(sdk) || topAmount === null || topAmount === 0n || Boolean(topCap)} onClick={() => { void topUp(); }}>{t("launch.topUp")}</Button>
     </CardContent></Card> : null}
 
     {row.status === St.Opened ? <Card><CardContent className="space-y-2 pt-5">

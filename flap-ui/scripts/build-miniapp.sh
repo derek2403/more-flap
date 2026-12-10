@@ -11,6 +11,7 @@
 #   yarn app:check <app>      Flap's source checker (blocking rules and review findings)
 #   yarn typecheck            tsc --noEmit over the template, including the app
 #   yarn app:e2e <app>        Playwright: PC, iPad and H5, guest and connected (six checks)
+#   state-e2e.mjs             data states and flows against a mock host (flap-ui/dist/e2e/<app>-states)
 #   yarn app:package <app>    freshness check against origin/main, then dist/<app>.zip
 #   yarn app:verify-package   ZIP format and hashes
 #
@@ -104,6 +105,10 @@ in_work() { (cd "$WORK" && "$@"); }
 step "yarn app:check $APP" in_work yarn --silent app:check "$APP"
 step "yarn typecheck" in_work yarn --silent typecheck
 step "yarn app:e2e $APP" in_work yarn --silent app:e2e "$APP"
+# The template e2e reads the live chain, where MORE is not deployed yet, so it renders the read-failed screen
+# only. state-e2e.mjs renders the data states and flows against a mock host (template runtime, UI and CSS).
+step "state e2e (mock host: data states and flows)" node "$HERE/state-e2e.mjs" --target miniapp --work "$WORK" \
+  --source "$WORK/src/vaults/$APP" --out "$OUT/e2e/$APP-states"
 step "yarn app:package $APP" in_work yarn --silent app:package "$APP"
 step "yarn app:verify-package dist/$APP.zip" in_work yarn --silent app:verify-package "dist/$APP.zip"
 

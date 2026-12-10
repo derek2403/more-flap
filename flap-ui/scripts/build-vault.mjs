@@ -11,6 +11,7 @@
 //   yarn vault:check more-market
 //   yarn typecheck
 //   yarn vault:e2e more-market --chain .. --factory .. --token .. [--vault ..]
+//   state-e2e.mjs --target vault          (data states and flows against a mock host; see that script)
 //   yarn vault:package more-market
 //   yarn vault:verify-package dist/more-market.zip
 //
@@ -163,14 +164,18 @@ const steps = [
   ["check", ["vault:check", TARGET]],
   ["typecheck", ["typecheck"]],
   ["e2e", ["vault:e2e", TARGET, "--chain", CHAIN_ID, "--factory", addresses.factory, "--token", addresses.token, ...(addresses.vault ? ["--vault", addresses.vault] : [])]],
+  // The template e2e reads the live chain (MORE is not deployed yet); this renders the data states and flows.
+  ["states", [path.join(scriptDir, "state-e2e.mjs"), "--target", "vault", "--work", workDir, "--source", targetDir,
+    "--out", path.join(distDir, "e2e", `${TARGET}-states`)], process.execPath],
   ["package", ["vault:package", TARGET]],
   ["verify", ["vault:verify-package", path.join("dist", `${TARGET}.zip`)]],
 ];
 const results = [];
-for (const [name, yarnArgs] of steps) {
+for (const [name, stepArgs, cmd = "yarn"] of steps) {
   const started = Date.now();
-  const result = run("yarn", yarnArgs, { cwd: workDir });
-  results.push({ step: name, command: `yarn ${yarnArgs.join(" ")}`, exitCode: result.status, seconds: Math.round((Date.now() - started) / 1000) });
+  const result = run(cmd, stepArgs, { cwd: workDir });
+  const label = cmd === "yarn" ? `yarn ${stepArgs.join(" ")}` : `node ${path.relative(uiRoot, stepArgs[0])} --target vault`;
+  results.push({ step: name, command: label, exitCode: result.status, seconds: Math.round((Date.now() - started) / 1000) });
   if (result.status !== 0) break;
 }
 

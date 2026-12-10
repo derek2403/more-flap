@@ -281,7 +281,9 @@
     "stat.priceAgeMin": "价格 {m} 分钟前",
     "stat.priceAgeH": "价格 {h} 小时前",
     "create.err.value": "支付金额超过 100 BNB 上限，请降低容量或报价预算",
-    "create.err.approval": "授权金额超过上限（1e23），请降低金额"
+    "create.err.approval": "授权金额超过上限（1e23），请降低金额",
+    "cap.value": "金额超过 100 BNB 的单笔支付上限，请降低金额",
+    "cap.approval": "金额超过授权上限（1e23），请降低金额"
   },
   "en": {
     "app.brand": "MORE",
@@ -565,6 +567,8 @@
     "stat.priceAgeMin": "Price {m} min ago",
     "stat.priceAgeH": "Price {h} h ago",
     "create.err.value": "Payment above the 100 BNB cap; lower the capacity or quote budget",
-    "create.err.approval": "Approval above the 1e23 cap; lower the amounts"
+    "create.err.approval": "Approval above the 1e23 cap; lower the amounts",
+    "cap.value": "Amount above the 100 BNB payment cap; lower it",
+    "cap.approval": "Amount above the 1e23 approval cap; lower it"
   }
 }
