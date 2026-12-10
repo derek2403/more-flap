@@ -1,0 +1,235 @@
+{
+  "chainId": 97,
+  "network": "BSC testnet",
+  "deployedAt": "2026-12-10",
+  "deployer": "0xCcFbc2c07B5EB353E190f82394a7899647505e51",
+  "multisig": "0xCcFbc2c07B5EB353E190f82394a7899647505e51 (testnet: the deployer)",
+  "feeRecipient": "0xCcFbc2c07B5EB353E190f82394a7899647505e51",
+  "flap": {
+    "portal": "0x000042108465206185A077Edc3F3fd2b49060000",
+    "guardian": "0x00004d58290854c5E9880F4b5B1993c6Ad8b0000",
+    "tokenImpl": "0x7777c57ff7dc441c1715b2e36fa581c48B782222"
+  },
+  "core": {
+    "timelock": "0xF8D90F8F67c0a0cfA314D57D24a90F8F4580eB47",
+    "treasury": "0xCb0ac32A4D72A7A74D095C4b672d0FDf951e7ef6",
+    "riskConfig": "0x6Af29319107b739702a798978389893B2deC451c",
+    "registry": "0x52C65d7318611d459E995127090C31bDa9DE6726",
+    "lens": "0x83aB192aDf64376296fba00BF58Ee4B72126fe3d",
+    "templates": {
+      "leveragePool": "0x55a77e0023021615bE3c26f805813C32fE2A96A3",
+      "stabilityPool": "0x890d93598DE35c13A3c3332377118f27e4cE40F3",
+      "dollarToken": "0x441F37C30CE46382e0e8E6CF53285DA82b6f483f",
+      "leverageToken": "0xC486e1eFf22c074ba759273fA92cB937db01c2a8"
+    }
+  },
+  "launch": {
+    "flapConfig": "0x43C347561FFFA9F8b0107AAcAA150F3df43465f4",
+    "launcherFactory": "0x0780EEc2795eBd5969B27205E89141877A6100C0",
+    "vaultFactory": "0x955C7a284Aa0091029668E2b283e622Cb10822F4",
+    "router": "0x0e0669a9120a13194C0DAA8c3E0539376EedF9a9",
+    "launcherBeacon": "0x9Cb4211aFd7f6B8333B2Db9D019e21B0C70F8315",
+    "vaultBeacon": "0x5526854199DBFda8A94d29dCf856eDb5CE0c77c8",
+    "impls": {
+      "marketLauncher": "0x74e847a9652513a9fa36CC4684363cae523d2769",
+      "marketVault": "0x4ad02d1a5F784C97CC2AaAbE8df2Aa51D4717E70"
+    }
+  },
+  "mocks": {
+    "bStock_mNVDAB": "0x01AD118aB67f6C47c6DdAc8B2f570E4788567aB7",
+    "feed_NVDAB_USD": "0x20671d93e12674455Ec433cFA542701072d38031",
+    "swapRouter": "0x407baCC461a4D541ecEFf043Fe20C9a6979049ec"
+  },
+  "setupBatch": {
+    "scheduleTx": "0xa68e8cb2e374d9abc41b0258dd898e013aecc9248f1e86fef7ce489370f624f8",
+    "readyAt": "2026-12-11T15:04Z",
+    "salt": "keccak256('MORE testnet setup v1')",
+    "contents": "FlapConfig quotes (BNB, testnet USD) and routes to mNVDAB; MarketRegistry.setCreatorAuthority(launcherFactory)"
+  },
+  "allContracts": {
+    "LaunchMath": [
+      {
+        "address": "0x636362dfa670a40d8c02f35b695ba54402cacb90",
+        "tx": "0xd2b73adf3900b4e034b93c916cccf39ff0f54c22c09142848db4e8697596259b"
+      }
+    ],
+    "VaultCycleLib": [
+      {
+        "address": "0x89329a848334977379710db655f80772ea6fa685",
+        "tx": "0x1bf3b975892769c20773161b34beaebf1dbbe722e991cae0d5667e1676305c36"
+      }
+    ],
+    "PriceGuardLib": [
+      {
+        "address": "0xf40c768c008114f04ada4201b07f07bd63ef0d34",
+        "tx": "0x25ed82b5cba0c0f7510062d4438a2f8c29e34cd5995e2441af450b92fffeb6b4"
+      }
+    ],
+    "PoolSwapLib": [
+      {
+        "address": "0x6e6a38fd73b7d1ac3e5a8d4e7bff8d843c60e8eb",
+        "tx": "0x670bdab895f746ef3df49a5992cbeeac7018f55dba4019b3676e5205ca415f90"
+      }
+    ],
+    "MarketVaultSchema": [
+      {
+        "address": "0xd4d87f3c5c906e55d87e1d513447560e6aaf8f48",
+        "tx": "0xf1b81d1ac403863a3277a6205d87c9f5b71f0bb449f7b94ee97f9bc568b1548f"
+      }
+    ],
+    "MarketVaultInfo": [
+      {
+        "address": "0x0818e98430ac10834cfb970cf427dc7826226631",
+        "tx": "0x4e79a869fd2def0b63f6831d3ec49b25150b7f4b0d595d523a896efa2c50134d"
+      }
+    ],
+    "LeverageMath": [
+      {
+        "address": "0xecc164bf0f1cb76da211de4e93ceebf59dd06309",
+        "tx": "0xca15c9ffaefac98adac13569a713b086b5f7ab7b12a86f05c98e294ca4122097"
+      }
+    ],
+    "LauncherInfo": [
+      {
+        "address": "0x77ffc30098d66e5b844e8e1c463cf26521393314",
+        "tx": "0x66e2099f38afc7d900373e25a227ca92f03ff2692556f6776d27a0558f36a3a0"
+      }
+    ],
+    "LauncherOpen": [
+      {
+        "address": "0x940d1fd853b9477443c0106dfdb3e9898b4a450e",
+        "tx": "0xd05d2c3e2ac66b146a9e18975178cea8b8ebc845589dcc2446b5379bc7491d34"
+      }
+    ],
+    "TimelockController": [
+      {
+        "address": "0xf8d90f8f67c0a0cfa314d57d24a90f8f4580eb47",
+        "tx": "0x9d50dd193d6ea59a12c338422b9770a69c400ffb1ccfa03dd8e9e9c91836ea76"
+      },
+      {
+        "address": "0xf8d90f8f67c0a0cfa314d57d24a90f8f4580eb47",
+        "tx": "0xa68e8cb2e374d9abc41b0258dd898e013aecc9248f1e86fef7ce489370f624f8"
+      }
+    ],
+    "Treasury": [
+      {
+        "address": "0xcb0ac32a4d72a7a74d095c4b672d0fdf951e7ef6",
+        "tx": "0xe6e6fb93616b4bf72d170620b2c948a6ac8b6183dcecd8687a888def14a83d2c"
+      }
+    ],
+    "MockBStock": [
+      {
+        "address": "0x01ad118ab67f6c47c6ddac8b2f570e4788567ab7",
+        "tx": "0x99c8bea722530692ad9079d4074b50484c1b9d628240cfc9f3a5d064002e83c7"
+      },
+      {
+        "address": "0x01ad118ab67f6c47c6ddac8b2f570e4788567ab7",
+        "tx": "0x619156a33f6ed4fbd0918749471c7475e148e5dd46531382157ae7a439050d4b"
+      }
+    ],
+    "MockFeed": [
+      {
+        "address": "0x20671d93e12674455ec433cfa542701072d38031",
+        "tx": "0xd0505aaef0a93698a181f9d635cf740261ab2f4775b7693161e72cb56cb978f6"
+      }
+    ],
+    "MockSwapRouter": [
+      {
+        "address": "0x407bacc461a4d541eceff043fe20c9a6979049ec",
+        "tx": "0x4010420ffb93dba5b45f71088c8b6523aff2e76b0d5cf7e4c1c914feaacf6a14"
+      },
+      {
+        "address": "0x407bacc461a4d541eceff043fe20c9a6979049ec",
+        "tx": "0x8faee8308094192a5b0a21393679a8dbafb757fce342614fb5438ec8b359f375"
+      }
+    ],
+    "RiskConfig": [
+      {
+        "address": "0x6af29319107b739702a798978389893b2dec451c",
+        "tx": "0xbf1573e32b4589c5149e4fe462d7056a54e7666c776f8c96b17e3287b8e7f3fb"
+      }
+    ],
+    "LeveragePool": [
+      {
+        "address": "0x55a77e0023021615be3c26f805813c32fe2a96a3",
+        "tx": "0xb1155e55046b00153e3e45802435f50dcd7e14397f1f918c4be0443d257b9ef0"
+      }
+    ],
+    "StabilityPool": [
+      {
+        "address": "0x890d93598de35c13a3c3332377118f27e4ce40f3",
+        "tx": "0x582922d116e2180c3dfab6f34dbdace1f034aaf17d93bc1b6c9c5fb3d36aa709"
+      }
+    ],
+    "DollarToken": [
+      {
+        "address": "0x441f37c30ce46382e0e8e6cf53285da82b6f483f",
+        "tx": "0x87b7095145af35592401ff1436ac28dd33a3d153d1be38b00cbce06162705a64"
+      }
+    ],
+    "MarketRegistry": [
+      {
+        "address": "0x52c65d7318611d459e995127090c31bda9de6726",
+        "tx": "0x0cfd4a7d9cdd07abe72b64c6edbbcf99b8d2618dd4468d350af85c16a813b8a3"
+      }
+    ],
+    "MarketLens": [
+      {
+        "address": "0x83ab192adf64376296fba00bf58ee4b72126fe3d",
+        "tx": "0x8ae8df1f9536a6b140541f1362b16a004fa3d67d13866aab69ef79effc08c1ec"
+      }
+    ],
+    "FlapConfig": [
+      {
+        "address": "0x43c347561fffa9f8b0107aacaa150f3df43465f4",
+        "tx": "0xfa5930892b17ed4649f828d239a3b0087aae5da895c2e33651833cf41d0f87c6"
+      }
+    ],
+    "MarketLauncher": [
+      {
+        "address": "0x74e847a9652513a9fa36cc4684363cae523d2769",
+        "tx": "0x3e593570ba16fabe86370584591c8cb8ed8d5bfb8c351d37ef08a67cfcc87387"
+      }
+    ],
+    "MarketVault": [
+      {
+        "address": "0x4ad02d1a5f784c97cc2aaabe8df2aa51d4717e70",
+        "tx": "0x8cf72287eff4ad61f31e7eb2d324e57884cc27fdd6fd6db6564ec053fe0fad55"
+      }
+    ],
+    "MarketVaultFactory": [
+      {
+        "address": "0x955c7a284aa0091029668e2b283e622cb10822f4",
+        "tx": "0xfab55dbc69eca2d33c67f75d93518d3c17e66d40e96c7ce2ff6d603a67e0f989"
+      }
+    ],
+    "MarketLauncherFactory": [
+      {
+        "address": "0x0780eec2795ebd5969b27205e89141877a6100c0",
+        "tx": "0x1f40338208de4d18c8f35d9f965bf2c5c6e4c4fe7fcbc92b6e97a818833f245a"
+      }
+    ],
+    "MarketRouter": [
+      {
+        "address": "0x0e0669a9120a13194c0daa8c3e0539376eedf9a9",
+        "tx": "0xd54f26ea2ca8ea0efc4e8d92d2765874289a05e7edf59a25b4050893eb9ce7e9"
+      }
+    ],
+    "UpgradeableBeacon": [
+      {
+        "address": "0x5526854199dbfda8a94d29dcf856edb5ce0c77c8",
+        "tx": "0xfab55dbc69eca2d33c67f75d93518d3c17e66d40e96c7ce2ff6d603a67e0f989"
+      },
+      {
+        "address": "0x9cb4211afd7f6b8333b2db9d019e21b0c70f8315",
+        "tx": "0x1f40338208de4d18c8f35d9f965bf2c5c6e4c4fe7fcbc92b6e97a818833f245a"
+      }
+    ],
+    "LeverageToken": [
+      {
+        "address": "0xc486e1eff22c074ba759273fa92cb937db01c2a8",
+        "tx": "0xc86666f4c640f84bca3bf9feb4eaf0452b91b75c6af1d4ea7ae8d5d147e90f23"
+      }
+    ]
+  }
+}
