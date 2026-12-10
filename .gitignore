@@ -21,3 +21,4 @@ flap-ui/.template/
 .DS_Store
 .idea/
 .vscode/
+contracts/standard-input/
