@@ -1,0 +1,62 @@
+# Foundry configuration for the MORE contracts.
+# Docs: https://book.getfoundry.sh/reference/config/
+
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["lib"]
+cache_path = "cache"
+
+solc_version = "0.8.26"
+# BSC supports Cancun opcodes (PUSH0, MCOPY, TSTORE/TLOAD) since the
+# Tycho/Haber hard forks, so cancun is safe on both testnet and mainnet.
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 200
+# Leave via_ir off unless a contract hits "stack too deep".
+via_ir = false
+bytecode_hash = "none"
+cbor_metadata = true
+
+fs_permissions = [{ access = "read", path = "./" }]
+
+[profile.default.fuzz]
+runs = 256
+
+[profile.default.invariant]
+runs = 64
+depth = 32
+fail_on_revert = false
+
+[profile.ci]
+# Stricter runs for CI. Select with FOUNDRY_PROFILE=ci.
+verbosity = 3
+
+[profile.ci.fuzz]
+runs = 5000
+
+[profile.ci.invariant]
+runs = 256
+depth = 64
+
+[profile.fork]
+# Fork tests against BSC. Select with FOUNDRY_PROFILE=fork and run only
+# test/fork, for example: FOUNDRY_PROFILE=fork forge test --match-path "test/fork/*"
+verbosity = 3
+
+[profile.fork.fuzz]
+runs = 32
+
+[rpc_endpoints]
+bsc_testnet = "https://bsc-testnet-rpc.publicnode.com"
+bsc = "https://bsc-rpc.publicnode.com"
+
+[fmt]
+line_length = 120
+tab_width = 4
+bracket_spacing = false
+int_types = "long"
+quote_style = "double"
+number_underscore = "thousands"

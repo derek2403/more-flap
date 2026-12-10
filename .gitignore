@@ -1,0 +1,23 @@
+# Foundry
+out/
+cache/
+broadcast/
+coverage/
+lcov.info
+*.lcov
+
+# Node
+node_modules/
+dist/
+
+# Flap template checkout used by flap-ui scripts
+flap-ui/.template/
+
+# Environment files (keep .env.example)
+.env*
+!.env.example
+
+# OS and editor
+.DS_Store
+.idea/
+.vscode/
