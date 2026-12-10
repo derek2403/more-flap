@@ -1,8 +1,8 @@
 "use client";
 // MORE Mini App (Flap App v2): markets, open a market, launch escrow, trading, my positions, guide.
 // Screens, calls and copy follow docs/UI-PLAN.md §0-§2 and §5-§6. Contract signatures are in
-// ./VaultABI (from docs/SPEC-FLAP.md). Every write is simulate, write, wait for a successful receipt,
-// then refetch; approvals are always for the exact amount of the action.
+// ./VaultABI, generated from the compiled contracts by flap-ui/scripts/gen-ui-abis.mjs. Every write is
+// simulate, write, wait for a successful receipt, then refetch; approvals are always for the exact amount of the action.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   concat, decodeErrorResult, encodeAbiParameters, formatUnits, isAddress, keccak256, parseUnits, toFunctionSelector, toHex,
@@ -12,7 +12,7 @@ import { erc20Abi, getTxErrorKind, useFlapSdk, useMiniAppRouter, type FlapChainS
 import { Alert, Button, Card, CardContent, CardHeader, CardTitle, CopyButton, Countdown, Input, StatusBadge } from "@/src/ui";
 import { ChevronDown, ChevronUp, RefreshCw, Search, Wallet } from "lucide-react";
 import {
-  errorsAbi, errorsAbiNoArgs, factoryAbi, flapConfigAbi, launchConfigParams, launcherAbi, lensAbi, poolAbi, portalAbi,
+  errorsAbi, factoryAbi, flapConfigAbi, launchConfigParams, launcherAbi, lensAbi, poolAbi, portalAbi,
   registryAbi, routerAbi, stabilityPoolAbi, vaultAbi,
 } from "./VaultABI";
 
@@ -37,6 +37,9 @@ const SLIPPAGE_BPS = 50n; // 0.5% default
 const LIST_LIMIT = 50n; // newest launches read for the lists (no indexer)
 const SCAN_LIMIT = 500n; // newest launches searched to find a launcher's index
 const REFRESH_MS = 15_000;
+/** manifest.json caps: Portal `maxValueWei` and the factory's `erc20Approval` maximum. */
+const MAX_VALUE_WEI = 100n * 10n ** 18n;
+const MAX_APPROVAL = 10n ** 23n;
 const MIN_ESCROW = 10n ** 15n;
 const WINDOWS = [14_400, 43_200, 86_400, 172_800, 259_200, 604_800, 1_209_600];
 const TAXES = [100, 200, 300];
@@ -152,15 +155,18 @@ const ERROR_KEYS: Record<string, string> = {
   QuoteNotAllowed: "err.quoteNotAllowed", NoRoute: "err.quoteNotAllowed", BackingTooSmall: "err.budgetTooSmall",
   QuoteBudgetShort: "err.budgetTooSmall", FeeBudgetShort: "err.budgetTooSmall", CapacityTooSmall: "err.budgetTooSmall",
   FloorNotMet: "err.floorNotMet", NotCreator: "err.notCreator", NothingToWithdraw: "err.nothingToWithdraw",
-  MarketClosed: "err.marketClosed",
+  MarketClosed: "err.marketClosed", WrongStatus: "err.wrongStatus", BelowMinimum: "err.belowMinimum",
+  Undercollateralized: "err.undercollateralized", NoEquity: "err.noEquity", TaxedTransfer: "err.taxedTransfer",
+  UnknownVault: "err.unknownVault", WithdrawNotReady: "err.withdrawNotReady", BadSalt: "err.salt",
+  PriceUnconfirmed: "err.priceUnconfirmed", FactoryNotEnabled: "err.factoryNotEnabled",
 };
 const BLOCKER_KEYS: Record<string, string> = {
-  "1": "blocker.1", "2": "blocker.2", "3": "blocker.3", "4": "blocker.4", "10": "blocker.10", "11": "blocker.11",
+  "1": "blocker.1", "2": "blocker.2", "3": "blocker.3", "4": "blocker.4", "5": "blocker.5", "10": "blocker.10", "11": "blocker.11",
   "12": "blocker.12", "13": "blocker.13", "14": "blocker.14", "15": "blocker.15", "16": "blocker.16", "17": "blocker.17",
   "18": "blocker.18",
 };
 const ERROR_SELECTORS = new Map<string, string>(
-  [...errorsAbi, ...errorsAbiNoArgs].map((e) => [toFunctionSelector(`${e.name}(${e.inputs.map((i) => i.type).join(",")})`), e.name]),
+  errorsAbi.map((e) => [toFunctionSelector(`${e.name}(${e.inputs.map((i) => i.type).join(",")})`), e.name]),
 );
 
 /** Finds revert data anywhere in a viem error chain and returns the custom error name, if known. */
@@ -189,7 +195,11 @@ function revertName(error: unknown): string | undefined {
 /** Errors the UI raises itself before or after a transaction. */
 const LOCAL_ERRORS: Record<string, string> = {
   balance: "err.balance", salt: "err.salt", allowance: "err.allowance", reverted: "err.reverted", "salt-not-found": "err.salt",
+  blocked: "gate.blocked", quote: "err.quote",
 };
+/** openBlocker() codes that allow abort(): no price move can fix them (review fix). */
+const ABORTABLE = [15n, 16n, 17n, 18n];
+const PRICE_UNCONFIRMED = 5n;
 
 function explain(error: unknown, t: T): { rejected: boolean; message: string } {
   if (getTxErrorKind(error) === "userRejected") return { rejected: true, message: t("tx.rejected") };
@@ -197,13 +207,23 @@ function explain(error: unknown, t: T): { rejected: boolean; message: string } {
   if (local) return { rejected: false, message: t("tx.failed", undefined, { reason: t(local) }) };
   const name = revertName(error);
   const key = name ? ERROR_KEYS[name] : undefined;
-  return { rejected: false, message: t("tx.failed", undefined, { reason: key ? t(key) : name ?? t("err.other") }) };
+  return { rejected: false, message: t("tx.failed", undefined, { reason: key ? t(key) : t("err.other") }) };
 }
 
 function blockerText(code: bigint | undefined, t: T) {
   if (code === undefined || code === 0n) return "";
   const key = BLOCKER_KEYS[code.toString()];
-  return key ? t(key) : t("blocker.other", undefined, { code: code.toString() });
+  const text = key ? t(key) : t("blocker.other", undefined, { code: code.toString() });
+  return code >= 10n && !ABORTABLE.includes(code) ? `${text} · ${t("blocker.waitPrice")}` : text;
+}
+
+/** "price 12 s / 5 min / 3 h ago", or "no price" when the feed was never read (priceUpdatedAt 0). */
+function priceAgeText(updatedAt: bigint | undefined, t: T) {
+  if (updatedAt === undefined || updatedAt === 0n) return t("stat.priceNever");
+  const age = nowSec() - updatedAt;
+  if (age < 120n) return t("stat.priceAge", undefined, { s: (age < 0n ? 0n : age).toString() });
+  if (age < 7200n) return t("stat.priceAgeMin", undefined, { m: (age / 60n).toString() });
+  return t("stat.priceAgeH", undefined, { h: (age / 3600n).toString() });
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -635,8 +655,7 @@ function LaunchCard({ row, t, locale, onOpen }: { row: LaunchRow; t: T; locale: 
 
 function MarketCard({ row, t, onOpen }: { row: LaunchRow; t: T; onOpen: () => void }) {
   const s = row.state;
-  const mintOpen = Boolean(s && s.mintPriceFresh && !s.priceJumpPending && !row.mintsPaused);
-  const age = s ? nowSec() - s.priceUpdatedAt : undefined;
+  const mintOpen = Boolean(s && s.mintPriceFresh && !s.priceJumpPending && !row.mintsPaused && s.leverage >= s.effBand.buy);
   return <button type="button" onClick={onOpen} className="w-full min-w-0 rounded-md border border-white/10 bg-black/50 p-4 text-left hover:border-[#D0FF00]/60">
     <div className="flex flex-wrap items-center gap-2">
       <span className="break-all text-base font-semibold">{row.symbol || row.stockSymbol}</span>
@@ -652,7 +671,7 @@ function MarketCard({ row, t, onOpen }: { row: LaunchRow; t: T; onOpen: () => vo
       <Stat label={t("stat.leverage")} value={fmtLev(s.leverage)} sub={t("card.target", undefined, { lev: fmtLev(s.effBand.target) })} />
       <Stat label={t("stat.backing")} value={fmtPct(s.backing, 1)} />
       <Stat label={t("stat.funding")} value={fmtPct(s.fundingRate)} />
-      <Stat label={t("stat.price")} value={fmtUsd(s.price)} sub={age !== undefined ? t("stat.priceAge", undefined, { s: age.toString() }) : undefined} />
+      <Stat label={t("stat.price")} value={fmtUsd(s.price)} sub={priceAgeText(s.priceUpdatedAt, t)} />
     </div> : null}
   </button>;
 }
@@ -827,6 +846,8 @@ function Create({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (path: 
   if (mins.data && quoteBudget !== null && quoteBudget < mins.data.quote) problems.push(t("create.err.below", undefined, { item: t("cost.poolQuote") }));
   if (mins.data && feeStock !== null && feeStock < mins.data.fee) problems.push(t("create.err.below", undefined, { item: t("cost.launchFee") }));
   if (backing === null || quoteBudget === null || feeStock === null) problems.push(t("create.err.amount"));
+  if (value !== undefined && value > MAX_VALUE_WEI) problems.push(t("create.err.value"));
+  if ((backing ?? 0n) + (feeStock ?? 0n) > MAX_APPROVAL || (!native && (quoteBudget ?? 0n) > MAX_APPROVAL)) problems.push(t("create.err.approval"));
 
   async function upload(file: File | undefined) {
     if (!file) return;
@@ -844,10 +865,18 @@ function Create({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (path: 
       if (stockBal < backing + feeStock || nativeBal < value) throw new Error("balance");
       if (!native && (await sdk.readErc20Balance(quote)) < quoteBudget) throw new Error("balance");
       const impl = await api.factory<Address>("tokenImpl");
-      setMining(0);
-      const seed = keccak256(toHex(`${account}:${Date.now()}:${Math.random()}`));
-      const salt = await mineSalt(seed, impl, (n) => setMining(n));
+      // Any wallet can lock a Flap salt for SALT_LOCK_FEE before us (SPEC-FLAP §3.4 step 12): mine again while
+      // the mined salt is already locked. Each Create press mines a fresh salt, so a front-run only costs a retry.
+      let salt: Hex | undefined;
+      for (let attempt = 0; attempt < 3 && !salt; attempt++) {
+        setMining(0);
+        const seed = keccak256(toHex(`${account}:${Date.now()}:${Math.random()}:${attempt}`));
+        const mined = await mineSalt(seed, impl, (n) => setMining(n));
+        const [locker] = await api.portal<readonly [Address, number, boolean]>("getSaltLock", [mined]);
+        if (/^0x0{40}$/i.test(locker)) salt = mined;
+      }
       setMining(null);
+      if (!salt) throw new Error("salt");
       const predicted = await api.factory<Address>("predictToken", [salt]);
       if (!predicted.toLowerCase().endsWith("7777")) throw new Error("salt");
       launcher = await api.factory<Address>("predictLauncher", [account, salt]);
@@ -856,7 +885,7 @@ function Create({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (path: 
       // abi.encode(LaunchConfig) (SPEC-FLAP §2.1); the escrow period is the struct's `window` field.
       const data = encodeAbiParameters(launchConfigParams, [{
         stock, tier, name: name.trim(), symbol, meta, salt, quoteToken: quote, quoteBudget, backingStock: backing, feeStock,
-        capacityUsd, initialNav, taxBps, escrowPeriod: period,
+        capacityUsd, initialNav, taxBps, window: period,
       }]);
       await tx.send({ address: PORTAL, abi: portalAbi, functionName: "newLauncher", args: [FACTORY, data], value });
     }, () => { if (launcher) push(`/launch/${launcher}`); });
@@ -1092,8 +1121,8 @@ function LaunchPage({ sdk, api, t, locale, push, launcher, initialSide }: {
     {row.status === St.Ready ? <Card><CardContent className="space-y-3 pt-5">
       {x.canOpen ? <p className="text-sm">{t("launch.canOpen")}</p> : <Alert tone="warning">{blockerText(row.blocker, t)}</Alert>}
       <div className="flex flex-wrap gap-2">
-        <Button disabled={!x.canOpen || tx.busy || !canSign(sdk)} loading={tx.busy} onClick={() => { void launcherCall("open"); }}>{t("action.open")}</Button>
-        {row.blocker >= 10n ? <Button variant="destructive" disabled={tx.busy || !canSign(sdk)} onClick={() => { void launcherCall("abort"); }}>{t("action.abort")}</Button> : null}
+        <Button disabled={!(x.canOpen || row.blocker === PRICE_UNCONFIRMED) || tx.busy || !canSign(sdk)} loading={tx.busy} onClick={() => { void launcherCall("open"); }}>{t("action.open")}</Button>
+        {ABORTABLE.includes(row.blocker) ? <Button variant="destructive" disabled={tx.busy || !canSign(sdk)} onClick={() => { void launcherCall("abort"); }}>{t("action.abort")}</Button> : null}
       </div>
     </CardContent></Card> : null}
 
@@ -1174,7 +1203,8 @@ const ADVANCE: { target: "pool" | "vault"; fn: string; key: string }[] = [
   { target: "pool", fn: "pokePrice", key: "adv.pokePrice" }, { target: "vault", fn: "cycle", key: "adv.cycle" },
   { target: "vault", fn: "cover", key: "adv.cover" }, { target: "vault", fn: "sync", key: "adv.sync" },
 ];
-interface Quote { out: bigint; out2?: bigint; fee?: bigint; allowed: boolean; debt?: bigint; sNeeded?: bigint }
+/** A lens quote, tagged with the input it was made for so a stale quote is never used (review fix). */
+interface Quote { out: bigint; out2?: bigint; fee?: bigint; allowed: boolean; debt?: bigint; sNeeded?: bigint; key: string }
 
 function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; push: (path: string) => void; token: Address }) {
   const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
@@ -1195,31 +1225,37 @@ function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; pus
     const h = await sdk.resolveContract("market-token", [index]);
     return api.at<bigint>(h, erc20Abi, "allowance", [me, ROUTER]);
   }, [me, index, tx.tx.phase]);
+  const quoteKey = (a: Action, amt: bigint | null) => `${pool ?? ""}:${a}:${amt?.toString() ?? ""}`;
+  /** Quotes `a` for `amt` at the latest price (MarketLens), tagged with its input. */
+  async function getQuote(a: Action, amt: bigint): Promise<Quote> {
+    const p = pool as Address;
+    const key = quoteKey(a, amt);
+    if (a === "levAdd") {
+      const [out, fee, allowed] = await api.lens<readonly [bigint, bigint, boolean, bigint]>("quoteMintLeverage", [p, amt]);
+      return { out, fee, allowed, key };
+    }
+    if (a === "levReduce") {
+      const [out, fee, debt, allowed] = await api.lens<readonly [bigint, bigint, bigint, boolean, bigint]>("quoteRedeemLeverage", [p, amt]);
+      return { out, fee, debt, allowed, key };
+    }
+    if (a === "usdDeposit") {
+      const [out, allowed] = await api.lens<readonly [bigint, boolean, bigint]>("quoteMintDollar", [p, amt]);
+      return { out, allowed, key };
+    }
+    if (a === "usdRedeemStaked" || a === "usdRedeemWallet") {
+      const [out, out2] = await api.lens<readonly [bigint, bigint, bigint]>("quoteRedeemDollar", [p, amt]);
+      return { out, out2, allowed: Boolean(d.data?.row.state?.redeemPriceFresh) && out + out2 > 0n, key };
+    }
+    if (a === "pair") {
+      const [sNeeded, out, out2, fee] = await api.lens<readonly [bigint, bigint, bigint, bigint]>("quoteRedeemPair", [p, amt]);
+      const m = d.data?.me;
+      return { out, out2, fee, sNeeded, allowed: !m || m.susdBal + m.staked >= sNeeded, key };
+    }
+    return { out: amt, allowed: true, key };
+  }
   const quote = useLoad<Quote | undefined>(async () => {
     if (!pool || amount === null || amount === 0n) return undefined;
-    const st = d.data?.row.state;
-    if (action === "levAdd") {
-      const [out, fee, allowed] = await api.lens<readonly [bigint, bigint, boolean, bigint]>("quoteMintLeverage", [pool, amount]);
-      return { out, fee, allowed };
-    }
-    if (action === "levReduce") {
-      const [out, fee, debt, allowed] = await api.lens<readonly [bigint, bigint, bigint, boolean, bigint]>("quoteRedeemLeverage", [pool, amount]);
-      return { out, fee, debt, allowed };
-    }
-    if (action === "usdDeposit") {
-      const [out, allowed] = await api.lens<readonly [bigint, boolean, bigint]>("quoteMintDollar", [pool, amount]);
-      return { out, allowed };
-    }
-    if (action === "usdRedeemStaked" || action === "usdRedeemWallet") {
-      const [out, out2] = await api.lens<readonly [bigint, bigint, bigint]>("quoteRedeemDollar", [pool, amount]);
-      return { out, out2, allowed: Boolean(st?.redeemPriceFresh) && out + out2 > 0n };
-    }
-    if (action === "pair") {
-      const [sNeeded, out, out2, fee] = await api.lens<readonly [bigint, bigint, bigint, bigint]>("quoteRedeemPair", [pool, amount]);
-      const m = d.data?.me;
-      return { out, out2, fee, sNeeded, allowed: !m || m.susdBal + m.staked >= sNeeded };
-    }
-    return { out: amount, allowed: true };
+    return getQuote(action, amount);
   }, [pool, action, amount?.toString(), tx.tx.phase]);
 
   if (d.error && !d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><LoadError error={d.error} onRetry={d.reload} t={t} /></div>;
@@ -1227,10 +1263,11 @@ function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; pus
   const x = d.data, row = x.row, s = row.state!, m = x.me;
   const sym = row.symbol || t("launch.marketToken");
   const stockSym = row.stockSymbol;
-  const mintOpen = s.mintPriceFresh && !s.priceJumpPending && !row.mintsPaused;
+  // Vault mints also need inventory left and leverage at or above the buy line (MarketVault marketInfo().mintOpen).
+  const mintOpen = s.mintPriceFresh && !s.priceJumpPending && !row.mintsPaused && x.inventory > 0n && s.leverage >= s.effBand.buy;
   const redeemOpen = s.mintPriceFresh && !s.priceJumpPending;
-  const age = nowSec() - s.priceUpdatedAt;
-  const q = quote.data;
+  // Only a finished quote made for exactly this action and amount is used (review fix).
+  const q = quote.data && !quote.loading && !quote.error && quote.data.key === quoteKey(action, amount) ? quote.data : undefined;
   const usesStock = action === "levAdd" || action === "usdDeposit";
   const usesToken = action === "levReduce" || action === "pair";
   const allowance = usesStock ? stockAllowance.data : usesToken ? tokenAllowance.data : undefined;
@@ -1262,10 +1299,15 @@ function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; pus
     const account = sdk.wallet.address;
     if (!account || amount === null || amount === 0n) return;
     if (action === "levAdd" && !riskAck) { setRiskOpen(true); return; }
-    const outMin = q ? minus(q.out, SLIPPAGE_BPS) : 0n;
-    const out2Min = q?.out2 !== undefined ? minus(q.out2, SLIPPAGE_BPS) : 0n;
+    if (action === "levAdd" && !mintOpen) return;
     await tx.run(async () => {
       if (balance !== undefined && amount > balance) throw new Error("balance");
+      // Re-quote this exact action and amount right before any approval or write; the minimum comes from it.
+      const fresh = pool ? await getQuote(action, amount) : undefined;
+      if (!fresh) throw new Error("quote");
+      if (!fresh.allowed) throw new Error("blocked");
+      const outMin = minus(fresh.out, SLIPPAGE_BPS);
+      const out2Min = fresh.out2 !== undefined ? minus(fresh.out2, SLIPPAGE_BPS) : 0n;
       if (action === "levAdd" || action === "usdDeposit") {
         await tx.approveFixed("more-router", row.stock, amount, account);
         await tx.send({ address: ROUTER, abi: routerAbi, functionName: action === "levAdd" ? "depositLeverage" : "depositDollar", args: [x.vault, amount, outMin] });
@@ -1283,7 +1325,7 @@ function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; pus
     }, () => { setAmountText(""); d.reload(); });
   }
 
-  const gate = !q ? null : q.allowed ? null
+  const gate = action === "levAdd" && !mintOpen ? t("stat.mintClosed") : !q ? null : q.allowed ? null
     : action === "levAdd" || action === "usdDeposit" ? (mintOpen ? t("gate.blocked") : t("stat.mintClosed"))
     : action === "levReduce" ? (q.debt && q.debt > 0n ? t("hint.delever") : redeemOpen ? t("gate.blocked") : t("stat.redeemWaiting"))
     : action === "pair" ? t("hint.pairSusd", undefined, { amount: fmt(q.sNeeded) }) : t("stat.redeemWaiting");
@@ -1300,7 +1342,7 @@ function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; pus
       {!redeemOpen ? <Alert tone="warning">{t("stat.redeemWaiting")}</Alert> : null}
       {s.priceJumpPending ? <Alert tone="warning">{t("stat.priceJump")}</Alert> : null}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label={t("stat.price")} value={fmtUsd(s.price)} sub={t("stat.priceAge", undefined, { s: age.toString() })} />
+        <Stat label={t("stat.price")} value={fmtUsd(s.price)} sub={priceAgeText(s.priceUpdatedAt, t)} />
         <Stat label={t("stat.nav")} value={fmtUsd(s.nav)} />
         <Stat label={t("stat.backing")} value={fmtPct(s.backing, 1)} />
         <Stat label={t("stat.funding")} value={fmtPct(s.fundingRate)} />
@@ -1348,7 +1390,7 @@ function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; pus
         </> : null}
       </div>
       {gate ? <Alert tone="warning">{gate}</Alert> : null}
-      <Button className="w-full" disabled={tx.busy || !canSign(sdk) || amount === null || amount === 0n || !q} loading={tx.busy} onClick={() => { void act(); }}>
+      <Button className="w-full" disabled={tx.busy || !canSign(sdk) || amount === null || amount === 0n || !q || Boolean(gate)} loading={tx.busy} onClick={() => { void act(); }}>
         {needsApproval && amount !== null ? t("action.approve", undefined, { amount: fmt(amount), symbol: inSymbol }) : t(actionKey)}
       </Button>
     </CardContent></Card> : null}

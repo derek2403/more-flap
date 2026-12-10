@@ -40,8 +40,18 @@ export const FIXTURES = [
     expect: { buttons: ["open"], absent: ["abort", "goLev", "withdraw"], texts: ["status.ready", "openBy"] } },
   { name: "ready-stale-price", snapshot: { ...base, status: "2", priceFresh: false, blocker: "3" }, wallet: connected,
     expect: { buttons: [], absent: ["open", "abort"], texts: ["blocker.3", "blocker.wait", "price.stale"] } },
-  { name: "ready-abort", snapshot: { ...base, status: "2", blocker: "12" }, wallet: connected,
-    expect: { buttons: ["abort"], absent: ["open"], texts: ["blocker.12"] } },
+  { name: "ready-abort", snapshot: { ...base, status: "2", blocker: "15" }, wallet: connected,
+    expect: { buttons: ["abort"], absent: ["open"], texts: ["blocker.15"] } },
+  // review fix: price-dependent blockers (10-14) wait; no abort
+  { name: "ready-price-wait", snapshot: { ...base, status: "2", blocker: "12" }, wallet: connected,
+    expect: { buttons: [], absent: ["open", "abort"], texts: ["blocker.12", "blocker.waitPrice"] } },
+  // review fix: blocker 5 (price not yet confirmed) keeps Open, which records the price
+  { name: "ready-confirm-price", snapshot: { ...base, status: "2", blocker: "5" }, wallet: connected,
+    expect: { buttons: ["open"], absent: ["abort"], texts: ["blocker.5", "blocker.wait"] } },
+  // review fix: a dollar-side contributor after open gets a way to claim the stake
+  { name: "opened-dollar", snapshot: { ...base, status: "3", token: TOKEN, myLev: "0", myUsd: "100" + E18, myWithdrawable: "0", myTokens: "0" },
+    wallet: connected,
+    expect: { buttons: ["trade", "claimStake"], absent: ["withdraw", "open", "abort"], texts: ["hint.claimStake"] } },
   { name: "opened", snapshot: { ...base, ...mine, status: "3", token: TOKEN, myWithdrawable: "2" + E18, myTokens: "1234" + E18 },
     wallet: connected,
     expect: { buttons: ["trade", "withdraw"], absent: ["goLev", "open", "abort"], texts: ["status.opened", "hint.opened"] } },

@@ -39,10 +39,10 @@ interface FeeSchedule {
 interface MarketInfo {
   state: PoolState; band: Band; fees: FeeSchedule; taxMoreBps: number; taxStakerBps: number; taxCushionBps: number;
   circulating: bigint; inventory: bigint; navAtExhaustion: bigint; cushionStaked: bigint; cushionPendingStock: bigint;
-  priceAge: bigint; mintOpen: boolean; redeemOpen: boolean;
+  priceAge: bigint; mintOpen: boolean; redeemOpen: boolean; mintsPaused: boolean;
 }
 interface AccountInfo {
-  tokenBalance: bigint; stakedDollar: bigint; liquidDollar: bigint; pendingStock: bigint; pendingReward: bigint; pendingExtra: bigint;
+  tokenBalance: bigint; staked: bigint; liquidDollar: bigint; pendingStock: bigint; pendingReward: bigint; pendingExtra: bigint;
   operatorBlocked: boolean; valueUsd: bigint;
 }
 interface MarketAddresses { stock: Hex; pool: Hex; stabilityPool: Hex; dollarToken: Hex; quoteToken: Hex }
@@ -355,7 +355,8 @@ export default function MoreMarketVault(_props: VaultComponentProps) {
   const costWad = st ? (st.fundingRate * borrowWad) / WAD : null;
   const costPer1000 = costWad === null ? null : costWad * 1000n;
   const taxBps = host.taxInfo?.buyTaxRate ?? host.tokenInfo?.taxRate ?? null;
-  const priceAgeSeconds = info ? info.priceAge : null;
+  // priceAge is type(uint256).max when the feed was never read (priceUpdatedAt == 0): shown as "—".
+  const priceAgeSeconds = info && info.state.priceUpdatedAt !== 0n && info.priceAge < 10n ** 12n ? info.priceAge : null;
 
   const currentAction: ActionId =
     tab === "lev" ? (levMode === "add" ? "add" : "reduce") : tab === "usd" ? usdMode : tab === "yield" ? "claim" : tab === "pair" ? "pair" : "cycle";
@@ -370,10 +371,10 @@ export default function MoreMarketVault(_props: VaultComponentProps) {
     if (action === "add" || action === "deposit") return walletState?.stockBalance ?? 0n;
     if (!account) return 0n;
     if (action === "reduce" || action === "close") return account.tokenBalance;
-    if (action === "unstake") return account.stakedDollar;
-    if (action === "redeem") return redeemSource === "staked" ? account.stakedDollar : account.liquidDollar;
+    if (action === "unstake") return account.staked;
+    if (action === "redeem") return redeemSource === "staked" ? account.staked : account.liquidDollar;
     if (action === "pair") {
-      const dollars = account.liquidDollar + account.stakedDollar;
+      const dollars = account.liquidDollar + account.staked;
       const byDollar = st && st.dollarSupply > 0n ? (dollars * st.leverageSupply) / st.dollarSupply : account.tokenBalance;
       return byDollar < account.tokenBalance ? byDollar : account.tokenBalance;
     }
@@ -440,11 +441,13 @@ export default function MoreMarketVault(_props: VaultComponentProps) {
       if (blocked) return t("gate.operatorBlocked");
       if (st.priceJumpPending) return t("stat.priceJump");
       if (!st.mintPriceFresh) return t("gate.priceStale");
+      if (info.mintsPaused) return t("err.MintsPaused");
+      if (st.leverage >= st.effBand.sell) return t("err.LeverageTooHigh");
     }
     if ((action === "unstake" || action === "redeem" || action === "claim" || action === "pair") && blocked) return t("gate.operatorBlocked");
     if (action === "redeem" && !st.redeemPriceFresh) return t("gate.redeemStale");
     if (action === "claim" && pendingTotal === 0n) return t("gate.nothingToClaim");
-    if (action === "pair" && account && dollarNeeded(value) > account.liquidDollar + account.stakedDollar) return t("gate.pairDollarShort");
+    if (action === "pair" && account && dollarNeeded(value) > account.liquidDollar + account.staked) return t("gate.pairDollarShort");
     return null;
   }
 
@@ -722,7 +725,7 @@ export default function MoreMarketVault(_props: VaultComponentProps) {
   const zoneTone = !st ? undefined : st.zone === 0 ? "good" : "warn";
   const ageText =
     priceAgeSeconds === null
-      ? "—"
+      ? info ? t("stat.priceNever") : "—"
       : priceAgeSeconds < 120n
         ? t("stat.priceAge", undefined, { s: priceAgeSeconds.toString() })
         : priceAgeSeconds < 7_200n
@@ -847,7 +850,7 @@ export default function MoreMarketVault(_props: VaultComponentProps) {
             {!connected ? <p className="text-sm text-[#9AA0A6]">{t("wallet.connectToSee")}</p> : null}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <Stat label={tokenSymbol} value={fmt(account?.tokenBalance)} hint={account ? t("pos.value", undefined, { v: usd(account.valueUsd) }) : undefined} />
-              <Stat label={t("pos.staked")} value={fmt(account?.stakedDollar, 2)} hint={t("unit.stakedUsd")} />
+              <Stat label={t("pos.staked")} value={fmt(account?.staked, 2)} hint={t("unit.stakedUsd")} />
               <Stat label={t("pos.wallet")} value={fmt(account?.liquidDollar, 2)} hint={t("unit.usd")} />
               <Stat label={t("pos.pendingStock")} value={fmt(account?.pendingStock)} hint={stockSymbol} tone={account && account.pendingStock > 0n ? "good" : undefined} />
               <Stat label={t("pos.pendingReward")} value={fmt(account?.pendingReward, 2)} hint={t("unit.usd")} tone={account && account.pendingReward > 0n ? "good" : undefined} />

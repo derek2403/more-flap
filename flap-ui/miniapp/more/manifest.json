@@ -29,7 +29,8 @@
       ],
       "read": [
         "function SALT_LOCK_FEE() view returns (uint256)",
-        "function launchQuoteConfig(uint8 kind, address quoteToken) view returns (bool enabled, uint256 quotePriceUsd)"
+        "function launchQuoteConfig(uint8 kind, address quoteToken) view returns (bool enabled, uint256 quotePriceUsd)",
+        "function getSaltLock(bytes32 salt) view returns (address locker, uint8 launchKind, bool isUsed)"
       ],
       "maxValueWei": "100000000000000000000"
     },
@@ -44,13 +45,10 @@
       "read": [
         "function stockCount() view returns (uint256)",
         "function stockAt(uint256 i) view returns (address)",
-        "function isWhitelisted(address stock) view returns (bool)",
         "function launcherCount() view returns (uint256)",
         "function launcherAt(uint256 i) view returns (address)",
         "function tokenAt(uint256 i) view returns (address)",
-        "function vaultAt(uint256 i) view returns (address)",
-        "function poolAt(uint256 i) view returns (address)",
-        "function launcherOfToken(address token) view returns (address)",
+        "function launcherOfToken(address) view returns (address)",
         "function predictToken(bytes32 salt) view returns (address)",
         "function predictLauncher(address creator, bytes32 salt) view returns (address)",
         "function tokenImpl() view returns (address)",
@@ -90,9 +88,9 @@
             "function openBlocker() view returns (uint256)",
             "function token() view returns (address)",
             "function expectedToken() view returns (address)",
-            "function leverageOf(address account) view returns (uint256)",
-            "function dollarOf(address account) view returns (uint256)",
-            "function withdrawableOf(address account) view returns (uint256)",
+            "function leverageOf(address) view returns (uint256)",
+            "function dollarOf(address) view returns (uint256)",
+            "function withdrawableOf(address account) view returns (uint256 out)",
             "function tokenClaimableOf(address account) view returns (uint256)",
             "function stakeClaimableOf(address account) view returns (uint256)",
             "function creatorBudgets() view returns (uint256 backing, uint256 fee, uint256 quote)",
@@ -127,16 +125,15 @@
             "function redeemDollar(uint256 sIn, uint256 minStockOut, uint256 minReserveOut) returns (uint256 stockOut, uint256 reserveOut)",
             "function unstakeAndRedeem(uint256 amount, uint256 minStockOut, uint256 minReserveOut) returns (uint256 stockOut, uint256 reserveOut)",
             "function claimYield() returns (uint256 stockOut, uint256 rewardOut, uint256 extraOut)",
-            "function cycle()",
+            "function cycle() returns ((uint256 booked, uint256 split, uint256 paidMore, uint256 quoteIn, uint256 stockOut, uint256 stakerQuotePaid, uint256 stakerSusd, uint256 cushionSusd, uint256 covered, uint16 skippedMask) r)",
             "function cover() returns (uint256 donated, uint256 retired)",
             "function sync()"
           ],
           "read": [
             "function inventory() view returns (uint256)",
             "function circulating() view returns (uint256)",
-            "function taxSplit() view returns (uint16 more, uint16 staker, uint16 cushion)",
-            "function dollarToken() view returns (address)",
-            "function stabilityPool() view returns (address)"
+            "function taxSplit() view returns (uint16 more, uint16 staker, uint16 cushion_)",
+            "function dollarToken() view returns (address)"
           ]
         },
         {
@@ -148,7 +145,7 @@
             "function pokePrice()"
           ],
           "read": [
-            "function state() view returns ((uint256 price, uint256 priceUpdatedAt, uint256 collateral, uint256 reserveBalance, uint256 dollarSupply, uint256 leverageSupply, uint256 valueUsd, int256 equityUsd, uint256 nav, uint256 leverage, uint256 backing, uint256 fundingRate, uint8 zone, (uint64 buy, uint64 target, uint64 sell) effBand, bool mintPriceFresh, bool redeemPriceFresh, bool priceJumpPending))"
+            "function state() view returns ((uint256 price, uint256 priceUpdatedAt, uint256 collateral, uint256 reserveBalance, uint256 dollarSupply, uint256 leverageSupply, uint256 valueUsd, int256 equityUsd, uint256 nav, uint256 leverage, uint256 backing, uint256 fundingRate, uint8 zone, (uint64 buy, uint64 target, uint64 sell) effBand, bool mintPriceFresh, bool redeemPriceFresh, bool priceJumpPending) s)"
           ]
         }
       ]
@@ -182,8 +179,8 @@
           "id": "stability-pool",
           "resolver": "function stabilityPoolOf(address marketContract) view returns (address)",
           "read": [
-            "function depositOf(address account) view returns (uint256)",
-            "function pendingOf(address account) view returns (uint256 stock, uint256 reward, uint256 extra)"
+            "function depositOf(address account) view returns (uint256 compounded)",
+            "function pendingOf(address account) view returns (uint256 stock_, uint256 reward, uint256 extra)"
           ]
         }
       ]
@@ -197,9 +194,7 @@
         "function quoteRedeemDollar(address pool, uint256 sIn) view returns (uint256 stockOut, uint256 reserveOut, uint256 priceAge)",
         "function quoteMintLeverage(address pool, uint256 stockIn) view returns (uint256 xOut, uint256 fee, bool allowed, uint256 priceAge)",
         "function quoteRedeemLeverage(address pool, uint256 xIn) view returns (uint256 stockOut, uint256 fee, uint256 deleverDebt, bool allowed, uint256 priceAge)",
-        "function quoteRedeemPair(address pool, uint256 xIn) view returns (uint256 sIn, uint256 stockOut, uint256 reserveOut, uint256 fee)",
-        "function maxMintDollar(address pool) view returns (uint256 stockIn)",
-        "function maxMintLeverage(address pool) view returns (uint256 stockIn)"
+        "function quoteRedeemPair(address pool, uint256 xIn) view returns (uint256 sIn, uint256 stockOut, uint256 reserveOut, uint256 fee)"
       ]
     },
     {

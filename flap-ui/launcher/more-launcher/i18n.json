@@ -94,7 +94,11 @@
     "config.body": "需要存入 bStock，请在 MORE 小程序中创建",
     "config.go": "去 MORE 小程序",
     "unit.stock": "bStock",
-    "unit.token": "枚"
+    "unit.token": "枚",
+    "blocker.5": "价格确认中：点「开盘」记录当前价格，约 15 分钟后再点一次",
+    "blocker.waitPrice": "可能随价格恢复；创建者可取消，否则开盘期结束后可全额取回",
+    "claimStake": "领取质押 sUSD",
+    "hint.claimStake": "稳定方的已质押 sUSD 在 MORE 中领取（结算）"
   },
   "en": {
     "title": "MORE leveraged market launch",
@@ -191,7 +195,11 @@
     "config.body": "Creating needs a bStock deposit; continue in the MORE app",
     "config.go": "Continue in the MORE app",
     "unit.stock": "bStock",
-    "unit.token": "tokens"
+    "unit.token": "tokens",
+    "blocker.5": "Price being confirmed: press Open to record it, then again in about 15 min",
+    "blocker.waitPrice": "May clear as prices move; the creator can cancel, or everyone withdraws in full after the open window",
+    "claimStake": "Claim staked sUSD",
+    "hint.claimStake": "Dollar side: claim (settle) your staked sUSD in MORE"
   },
   "ko": {
     "title": "MORE 레버리지 시장 발행",
@@ -288,6 +296,10 @@
     "config.body": "bStock 예치가 필요합니다. MORE 앱에서 계속하세요",
     "config.go": "MORE 앱에서 계속",
     "unit.stock": "bStock",
-    "unit.token": "개"
+    "unit.token": "개",
+    "blocker.5": "가격 확인 중: 개장을 눌러 가격을 기록하고 약 15분 후 다시 누르세요",
+    "blocker.waitPrice": "가격이 회복되면 풀릴 수 있습니다. 생성자가 취소하거나 개장 기간이 끝나면 전액 인출됩니다",
+    "claimStake": "스테이킹된 sUSD 받기",
+    "hint.claimStake": "달러 측: MORE에서 스테이킹된 sUSD를 정산해 받으세요"
   }
 }

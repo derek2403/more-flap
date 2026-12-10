@@ -1,946 +1,1946 @@
 {
   "contract": "MarketLauncher",
-  "source": "docs/SPEC-FLAP.md §2.1, §4 (spec signatures, not compiled output)",
+  "source": "contracts/out/MarketLauncher.sol/MarketLauncher.json, plus the errors of its linked libraries (LauncherOpen, LauncherInfo, LaunchMath)",
+  "generatedBy": "flap-ui/scripts/gen-ui-abis.mjs",
   "abi": [
     {
-      "name": "deposit",
-      "type": "function",
-      "stateMutability": "nonpayable",
-      "inputs": [
-        {
-          "type": "uint8",
-          "name": "side"
-        },
-        {
-          "type": "uint256",
-          "name": "amount"
-        }
-      ],
-      "outputs": []
-    },
-    {
-      "name": "depositFrom",
-      "type": "function",
-      "stateMutability": "nonpayable",
-      "inputs": [
-        {
-          "type": "address",
-          "name": "account"
-        },
-        {
-          "type": "uint8",
-          "name": "side"
-        },
-        {
-          "type": "uint256",
-          "name": "amount"
-        }
-      ],
-      "outputs": []
-    },
-    {
-      "name": "withdrawEscrow",
-      "type": "function",
-      "stateMutability": "nonpayable",
-      "inputs": [
-        {
-          "type": "uint8",
-          "name": "side"
-        },
-        {
-          "type": "uint256",
-          "name": "amount"
-        }
-      ],
-      "outputs": []
-    },
-    {
-      "name": "addBacking",
-      "type": "function",
-      "stateMutability": "nonpayable",
-      "inputs": [
-        {
-          "type": "uint256",
-          "name": "amount"
-        }
-      ],
-      "outputs": []
-    },
-    {
-      "name": "addFeeBudget",
-      "type": "function",
-      "stateMutability": "nonpayable",
-      "inputs": [
-        {
-          "type": "uint256",
-          "name": "amount"
-        }
-      ],
-      "outputs": []
-    },
-    {
-      "name": "addQuoteBudget",
-      "type": "function",
-      "stateMutability": "payable",
-      "inputs": [
-        {
-          "type": "uint256",
-          "name": "amount"
-        }
-      ],
-      "outputs": []
-    },
-    {
-      "name": "addBudgetFrom",
-      "type": "function",
-      "stateMutability": "payable",
-      "inputs": [
-        {
-          "type": "address",
-          "name": "account"
-        },
-        {
-          "type": "uint8",
-          "name": "kind"
-        },
-        {
-          "type": "uint256",
-          "name": "amount"
-        }
-      ],
-      "outputs": []
-    },
-    {
-      "name": "cancel",
-      "type": "function",
-      "stateMutability": "nonpayable",
+      "type": "constructor",
       "inputs": [],
-      "outputs": []
+      "stateMutability": "nonpayable"
     },
     {
-      "name": "canOpen",
       "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "bool"
-        }
-      ]
-    },
-    {
-      "name": "openBlocker",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256",
-          "name": "code"
-        }
-      ]
-    },
-    {
       "name": "abort",
-      "type": "function",
-      "stateMutability": "nonpayable",
       "inputs": [],
-      "outputs": []
+      "outputs": [],
+      "stateMutability": "nonpayable"
     },
     {
-      "name": "open",
       "type": "function",
-      "stateMutability": "nonpayable",
-      "inputs": [],
-      "outputs": []
-    },
-    {
-      "name": "settle",
-      "type": "function",
-      "stateMutability": "nonpayable",
+      "name": "addBacking",
       "inputs": [
         {
+          "name": "amount",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "addBudgetFrom",
+      "inputs": [
+        {
+          "name": "account",
           "type": "address",
-          "name": "account"
+          "internalType": "address"
+        },
+        {
+          "name": "kind",
+          "type": "uint8",
+          "internalType": "uint8"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
-      "outputs": []
+      "outputs": [],
+      "stateMutability": "payable"
     },
     {
-      "name": "settleMany",
       "type": "function",
-      "stateMutability": "nonpayable",
+      "name": "addFeeBudget",
       "inputs": [
         {
-          "type": "address[]",
-          "name": "accounts"
+          "name": "amount",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
-      "outputs": []
+      "outputs": [],
+      "stateMutability": "nonpayable"
     },
     {
-      "name": "withdraw",
       "type": "function",
-      "stateMutability": "nonpayable",
-      "inputs": [],
-      "outputs": []
-    },
-    {
-      "name": "withdrawTo",
-      "type": "function",
-      "stateMutability": "nonpayable",
+      "name": "addQuoteBudget",
       "inputs": [
         {
-          "type": "address",
-          "name": "to"
+          "name": "amount",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
-      "outputs": []
+      "outputs": [],
+      "stateMutability": "payable"
     },
     {
-      "name": "stock",
       "type": "function",
-      "stateMutability": "view",
+      "name": "backingStock",
       "inputs": [],
       "outputs": [
         {
-          "type": "address"
-        }
-      ]
-    },
-    {
-      "name": "tierBps",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "deadline",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "status",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "leverageTotal",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "dollarTotal",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "matchedLeverage",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "priceFresh",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "bool"
-        }
-      ]
-    },
-    {
-      "name": "token",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "address"
-        }
-      ]
-    },
-    {
-      "name": "expectedToken",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "address"
-        }
-      ]
-    },
-    {
-      "name": "leverageOf",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [
-        {
-          "type": "address",
-          "name": "account"
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
         }
       ],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
+      "stateMutability": "view"
     },
     {
-      "name": "dollarOf",
       "type": "function",
-      "stateMutability": "view",
-      "inputs": [
-        {
-          "type": "address",
-          "name": "account"
-        }
-      ],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "withdrawableOf",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [
-        {
-          "type": "address",
-          "name": "account"
-        }
-      ],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "tokenClaimableOf",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [
-        {
-          "type": "address",
-          "name": "account"
-        }
-      ],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "preview",
-      "type": "function",
-      "stateMutability": "view",
+      "name": "backingUsed",
       "inputs": [],
       "outputs": [
         {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "canOpen",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "cancel",
+      "inputs": [],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "capacityUsd",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "config",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
           "type": "tuple",
+          "internalType": "struct LaunchCfg",
           "components": [
             {
-              "type": "uint256",
-              "name": "blocker"
+              "name": "hub",
+              "type": "address",
+              "internalType": "address"
             },
             {
-              "type": "bool",
-              "name": "priceFresh"
+              "name": "factory",
+              "type": "address",
+              "internalType": "address"
             },
             {
-              "type": "uint256",
-              "name": "price"
+              "name": "creator",
+              "type": "address",
+              "internalType": "address"
             },
             {
-              "type": "uint256",
-              "name": "matchedLeverage"
+              "name": "stock",
+              "type": "address",
+              "internalType": "address"
             },
             {
-              "type": "uint256",
-              "name": "matchedDollar"
+              "name": "quoteToken",
+              "type": "address",
+              "internalType": "address"
             },
             {
-              "type": "uint256",
-              "name": "backingUsed"
+              "name": "quoteDecimals",
+              "type": "uint8",
+              "internalType": "uint8"
             },
             {
-              "type": "uint256",
-              "name": "poolToken"
+              "name": "tier",
+              "type": "uint8",
+              "internalType": "enum Tier"
             },
             {
-              "type": "uint256",
-              "name": "totalSupply"
-            },
-            {
-              "type": "uint256",
-              "name": "poolQuote"
-            },
-            {
-              "type": "uint256",
-              "name": "launchFee"
-            },
-            {
-              "type": "bool",
-              "name": "meetsFloor"
-            },
-            {
-              "type": "uint256",
-              "name": "quoteUsdWad"
-            },
-            {
-              "type": "uint256",
-              "name": "floorUsdWad"
-            },
-            {
+              "name": "taxBps",
               "type": "uint16",
-              "name": "multiplierBps"
+              "internalType": "uint16"
+            },
+            {
+              "name": "launchFeeBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "createdAt",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "deadline",
+              "type": "uint64",
+              "internalType": "uint64"
+            },
+            {
+              "name": "withdrawLock",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "salt",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "capacityUsd",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "initialNav",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "priceAtCreation",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "poolTokenRatio",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "internalType": "string"
+            },
+            {
+              "name": "symbol",
+              "type": "string",
+              "internalType": "string"
+            },
+            {
+              "name": "meta",
+              "type": "string",
+              "internalType": "string"
+            },
+            {
+              "name": "s",
+              "type": "tuple",
+              "internalType": "struct LauncherSettings",
+              "components": [
+                {
+                  "name": "registry",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "riskConfig",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "treasury",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "flapConfig",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "vaultFactory",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "tokenImpl",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "guardian",
+                  "type": "address",
+                  "internalType": "address"
+                },
+                {
+                  "name": "taxDuration",
+                  "type": "uint32",
+                  "internalType": "uint32"
+                },
+                {
+                  "name": "minPoolShareBps",
+                  "type": "uint16",
+                  "internalType": "uint16"
+                },
+                {
+                  "name": "maxPoolShareBps",
+                  "type": "uint16",
+                  "internalType": "uint16"
+                },
+                {
+                  "name": "supplyMultiple",
+                  "type": "uint8",
+                  "internalType": "uint8"
+                },
+                {
+                  "name": "commissionOn",
+                  "type": "bool",
+                  "internalType": "bool"
+                }
+              ]
             }
           ]
         }
-      ]
+      ],
+      "stateMutability": "view"
     },
     {
-      "name": "stakeClaimableOf",
       "type": "function",
-      "stateMutability": "view",
-      "inputs": [
-        {
-          "type": "address",
-          "name": "account"
-        }
-      ],
+      "name": "creator",
+      "inputs": [],
       "outputs": [
         {
-          "type": "uint256"
+          "name": "",
+          "type": "address",
+          "internalType": "address"
         }
-      ]
+      ],
+      "stateMutability": "view"
     },
     {
+      "type": "function",
       "name": "creatorBudgets",
-      "type": "function",
-      "stateMutability": "view",
       "inputs": [],
       "outputs": [
         {
+          "name": "backing",
           "type": "uint256",
-          "name": "backing"
+          "internalType": "uint256"
         },
         {
+          "name": "fee",
           "type": "uint256",
-          "name": "fee"
+          "internalType": "uint256"
         },
         {
+          "name": "quote",
           "type": "uint256",
-          "name": "quote"
-        }
-      ]
-    },
-    {
-      "name": "withdrawLock",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "opened",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "bool"
-        }
-      ]
-    },
-    {
-      "name": "backingStock",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "backingUsed",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "matchedDollar",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "uint256"
-        }
-      ]
-    },
-    {
-      "name": "description",
-      "type": "function",
-      "stateMutability": "view",
-      "inputs": [],
-      "outputs": [
-        {
-          "type": "string"
-        }
-      ]
-    },
-    {
-      "name": "rescue",
-      "type": "function",
-      "stateMutability": "nonpayable",
-      "inputs": [
-        {
-          "type": "address",
-          "name": "token"
-        },
-        {
-          "type": "address",
-          "name": "to"
-        },
-        {
-          "type": "uint256",
-          "name": "amount"
+          "internalType": "uint256"
         }
       ],
-      "outputs": []
+      "stateMutability": "view"
     },
     {
-      "name": "Escrowed",
-      "type": "event",
-      "inputs": [
+      "type": "function",
+      "name": "creatorRefunds",
+      "inputs": [],
+      "outputs": [
         {
-          "type": "address",
-          "name": "account",
-          "indexed": true
+          "name": "stockRefund",
+          "type": "uint256",
+          "internalType": "uint256"
         },
         {
+          "name": "quoteRefund",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "deadline",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "deposit",
+      "inputs": [
+        {
+          "name": "side",
           "type": "uint8",
-          "name": "side"
+          "internalType": "uint8"
         },
         {
+          "name": "amount",
           "type": "uint256",
-          "name": "amount"
+          "internalType": "uint256"
         }
-      ]
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
     },
     {
-      "name": "EscrowWithdrawn",
-      "type": "event",
+      "type": "function",
+      "name": "depositFrom",
       "inputs": [
         {
-          "type": "address",
           "name": "account",
-          "indexed": true
+          "type": "address",
+          "internalType": "address"
         },
         {
+          "name": "side",
           "type": "uint8",
-          "name": "side"
+          "internalType": "uint8"
         },
         {
+          "name": "amount",
           "type": "uint256",
-          "name": "amount"
+          "internalType": "uint256"
         }
-      ]
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
     },
     {
-      "name": "BudgetAdded",
-      "type": "event",
-      "inputs": [
+      "type": "function",
+      "name": "description",
+      "inputs": [],
+      "outputs": [
         {
-          "type": "address",
-          "name": "creator",
-          "indexed": true
-        },
-        {
-          "type": "uint8",
-          "name": "kind"
-        },
-        {
-          "type": "uint256",
-          "name": "amount"
+          "name": "",
+          "type": "string",
+          "internalType": "string"
         }
-      ]
+      ],
+      "stateMutability": "view"
     },
     {
-      "name": "Cancelled",
-      "type": "event",
+      "type": "function",
+      "name": "dollarOf",
       "inputs": [
         {
+          "name": "",
           "type": "address",
-          "name": "by",
-          "indexed": true
+          "internalType": "address"
         }
-      ]
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
     },
     {
-      "name": "Aborted",
-      "type": "event",
-      "inputs": [
+      "type": "function",
+      "name": "dollarTotal",
+      "inputs": [],
+      "outputs": [
         {
-          "type": "address",
-          "name": "by",
-          "indexed": true
-        },
-        {
+          "name": "",
           "type": "uint256",
-          "name": "code"
+          "internalType": "uint256"
         }
-      ]
+      ],
+      "stateMutability": "view"
     },
     {
-      "name": "Opened",
-      "type": "event",
-      "inputs": [
+      "type": "function",
+      "name": "expectedToken",
+      "inputs": [],
+      "outputs": [
         {
+          "name": "",
           "type": "address",
-          "name": "token",
-          "indexed": true
-        },
-        {
-          "type": "address",
-          "name": "vault",
-          "indexed": true
-        },
-        {
-          "type": "address",
-          "name": "pool"
-        },
-        {
-          "type": "address",
-          "name": "flapPool"
-        },
-        {
-          "type": "uint256",
-          "name": "price"
-        },
-        {
-          "type": "uint256",
-          "name": "matchedLeverage"
-        },
-        {
-          "type": "uint256",
-          "name": "matchedDollar"
-        },
-        {
-          "type": "uint256",
-          "name": "backingUsed"
-        },
-        {
-          "type": "uint256",
-          "name": "poolToken"
-        },
-        {
-          "type": "uint256",
-          "name": "poolQuote"
-        },
-        {
-          "type": "uint256",
-          "name": "xOut"
-        },
-        {
-          "type": "uint256",
-          "name": "sOut"
-        },
-        {
-          "type": "uint256",
-          "name": "launchFee"
+          "internalType": "address"
         }
-      ]
+      ],
+      "stateMutability": "view"
     },
     {
-      "name": "Settled",
-      "type": "event",
-      "inputs": [
+      "type": "function",
+      "name": "factory",
+      "inputs": [],
+      "outputs": [
         {
+          "name": "",
           "type": "address",
-          "name": "account",
-          "indexed": true
-        },
-        {
-          "type": "uint256",
-          "name": "tokenOut"
-        },
-        {
-          "type": "uint256",
-          "name": "stakeMoved"
+          "internalType": "address"
         }
-      ]
+      ],
+      "stateMutability": "view"
     },
     {
-      "name": "Refunded",
-      "type": "event",
+      "type": "function",
+      "name": "initialNav",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "initialize",
       "inputs": [
         {
+          "name": "hub_",
           "type": "address",
-          "name": "account",
-          "indexed": true
+          "internalType": "address"
         },
         {
+          "name": "creator_",
           "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "lc",
+          "type": "tuple",
+          "internalType": "struct LaunchConfig",
+          "components": [
+            {
+              "name": "stock",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "tier",
+              "type": "uint8",
+              "internalType": "enum Tier"
+            },
+            {
+              "name": "name",
+              "type": "string",
+              "internalType": "string"
+            },
+            {
+              "name": "symbol",
+              "type": "string",
+              "internalType": "string"
+            },
+            {
+              "name": "meta",
+              "type": "string",
+              "internalType": "string"
+            },
+            {
+              "name": "salt",
+              "type": "bytes32",
+              "internalType": "bytes32"
+            },
+            {
+              "name": "quoteToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "quoteBudget",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "backingStock",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "feeStock",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "capacityUsd",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "initialNav",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "taxBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "window",
+              "type": "uint32",
+              "internalType": "uint32"
+            }
+          ]
+        },
+        {
+          "name": "launchFeeBps",
+          "type": "uint16",
+          "internalType": "uint16"
+        },
+        {
+          "name": "priceAtCreation",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "poolTokenRatio",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "payable"
+    },
+    {
+      "type": "function",
+      "name": "launching",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "leverageOf",
+      "inputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "leverageTotal",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "market",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "pool_",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "stabilityPool_",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "dollarToken_",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "leverageToken_",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
+          "name": "vault_",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "matchedDollar",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "matchedLeverage",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "open",
+      "inputs": [],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "openBlocker",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "opened",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "opening",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "tuple",
+          "internalType": "struct Opening",
+          "components": [
+            {
+              "name": "token",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "flapPool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "vault",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "stabilityPool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "dollarToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "leverageToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "commissionReceiver",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "taxMoreBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "taxStakerBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "taxCushionBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "openPrice",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "matchedLeverage",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "matchedDollar",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "backingUsed",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "totalSupply",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "poolToken",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "poolQuote",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "xOut",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "userX",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "launchFee",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "sOut",
+              "type": "uint256",
+              "internalType": "uint256"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "openingTerms",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "t",
+          "type": "tuple",
+          "internalType": "struct OpeningTerms",
+          "components": [
+            {
+              "name": "pool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "stabilityPool",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "dollarToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "leverageToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "stock",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "quoteToken",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "totalSupply",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "poolToken",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "xOut",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "userX",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "taxBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "taxDuration",
+              "type": "uint32",
+              "internalType": "uint32"
+            },
+            {
+              "name": "commissionReceiver",
+              "type": "address",
+              "internalType": "address"
+            },
+            {
+              "name": "taxMoreBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "taxStakerBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            },
+            {
+              "name": "taxCushionBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "pool",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "pots",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "tuple",
+          "internalType": "struct Pots",
+          "components": [
+            {
+              "name": "levWeight",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "levTokenLeft",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "levRefundWeight",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "levRefundLeft",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "dolWeight",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "dolRefundWeight",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "dolRefundLeft",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "creatorStockRefund",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "creatorQuoteRefund",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "creatorDone",
+              "type": "bool",
+              "internalType": "bool"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "preview",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "tuple",
+          "internalType": "struct OpenPreview",
+          "components": [
+            {
+              "name": "blocker",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "priceFresh",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "price",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "matchedLeverage",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "matchedDollar",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "backingUsed",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "poolToken",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "totalSupply",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "poolQuote",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "launchFee",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "meetsFloor",
+              "type": "bool",
+              "internalType": "bool"
+            },
+            {
+              "name": "quoteUsdWad",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "floorUsdWad",
+              "type": "uint256",
+              "internalType": "uint256"
+            },
+            {
+              "name": "multiplierBps",
+              "type": "uint16",
+              "internalType": "uint16"
+            }
+          ]
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "priceFresh",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "priceReference",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "price",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "readyAt",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "quoteToken",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "refundDone",
+      "inputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "rescue",
+      "inputs": [
+        {
+          "name": "asset",
+          "type": "address",
+          "internalType": "address"
+        },
+        {
           "name": "to",
-          "indexed": true
+          "type": "address",
+          "internalType": "address"
         },
         {
+          "name": "amount",
           "type": "uint256",
-          "name": "stock"
-        },
-        {
-          "type": "uint256",
-          "name": "quote"
+          "internalType": "uint256"
         }
-      ]
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
     },
     {
-      "name": "NotFactory",
+      "type": "function",
+      "name": "settle",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "settleMany",
+      "inputs": [
+        {
+          "name": "accounts",
+          "type": "address[]",
+          "internalType": "address[]"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "stakeClaimableOf",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "stakeDone",
+      "inputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "status",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "stock",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "stockAccounted",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "tierBps",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "token",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "tokenClaimableOf",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "tokenDone",
+      "inputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "",
+          "type": "bool",
+          "internalType": "bool"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "vault",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "withdraw",
+      "inputs": [],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "withdrawEscrow",
+      "inputs": [
+        {
+          "name": "side",
+          "type": "uint8",
+          "internalType": "uint8"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "withdrawLock",
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "function",
+      "name": "withdrawTo",
+      "inputs": [
+        {
+          "name": "to",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [],
+      "stateMutability": "nonpayable"
+    },
+    {
+      "type": "function",
+      "name": "withdrawableOf",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "internalType": "address"
+        }
+      ],
+      "outputs": [
+        {
+          "name": "out",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ],
+      "stateMutability": "view"
+    },
+    {
+      "type": "event",
+      "name": "Aborted",
+      "inputs": [
+        {
+          "name": "by",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "code",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "BudgetAdded",
+      "inputs": [
+        {
+          "name": "creator",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "kind",
+          "type": "uint8",
+          "indexed": false,
+          "internalType": "uint8"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Cancelled",
+      "inputs": [
+        {
+          "name": "by",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "EscrowWithdrawn",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "side",
+          "type": "uint8",
+          "indexed": false,
+          "internalType": "uint8"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Escrowed",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "side",
+          "type": "uint8",
+          "indexed": false,
+          "internalType": "uint8"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Initialized",
+      "inputs": [
+        {
+          "name": "version",
+          "type": "uint64",
+          "indexed": false,
+          "internalType": "uint64"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Refunded",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "stock",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "quote",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Rescued",
+      "inputs": [
+        {
+          "name": "token",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "to",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "amount",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
+      "type": "event",
+      "name": "Settled",
+      "inputs": [
+        {
+          "name": "account",
+          "type": "address",
+          "indexed": true,
+          "internalType": "address"
+        },
+        {
+          "name": "tokenOut",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        },
+        {
+          "name": "stakeMoved",
+          "type": "uint256",
+          "indexed": false,
+          "internalType": "uint256"
+        }
+      ],
+      "anonymous": false
+    },
+    {
       "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "NotCreator",
-      "type": "error",
-      "inputs": []
-    },
-    {
       "name": "BadSide",
-      "type": "error",
       "inputs": []
     },
     {
-      "name": "ZeroAmount",
       "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "BelowMinimum",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "WrongStatus",
-      "type": "error",
-      "inputs": [
-        {
-          "type": "uint8",
-          "name": "status"
-        }
-      ]
-    },
-    {
-      "name": "NotReady",
-      "type": "error",
-      "inputs": [
-        {
-          "type": "uint8",
-          "name": "status"
-        }
-      ]
-    },
-    {
-      "name": "StockNotAllowed",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "StalePrice",
-      "type": "error",
-      "inputs": [
-        {
-          "type": "uint256",
-          "name": "age"
-        },
-        {
-          "type": "uint256",
-          "name": "maxAge"
-        }
-      ]
-    },
-    {
-      "name": "NotMatched",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "PoolShareOutOfRange",
-      "type": "error",
-      "inputs": [
-        {
-          "type": "uint256",
-          "name": "poolToken"
-        },
-        {
-          "type": "uint256",
-          "name": "totalSupply"
-        }
-      ]
-    },
-    {
-      "name": "BadCapacity",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "QuoteBudgetShort",
-      "type": "error",
-      "inputs": [
-        {
-          "type": "uint256",
-          "name": "needed"
-        },
-        {
-          "type": "uint256",
-          "name": "have"
-        }
-      ]
-    },
-    {
-      "name": "FeeBudgetShort",
-      "type": "error",
-      "inputs": [
-        {
-          "type": "uint256",
-          "name": "needed"
-        },
-        {
-          "type": "uint256",
-          "name": "have"
-        }
-      ]
-    },
-    {
-      "name": "QuoteNotAllowed",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "NoRoute",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "FactoryNotEnabled",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "MintsPaused",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "FloorNotMet",
-      "type": "error",
-      "inputs": [
-        {
-          "type": "uint256",
-          "name": "quoteUsdWad"
-        },
-        {
-          "type": "uint256",
-          "name": "floorUsdWad"
-        }
-      ]
-    },
-    {
-      "name": "NotAbortable",
-      "type": "error",
-      "inputs": [
-        {
-          "type": "uint256",
-          "name": "code"
-        }
-      ]
-    },
-    {
-      "name": "SeedMismatch",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "LaunchMismatch",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "NotLaunching",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "NothingToWithdraw",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "TransferAmountMismatch",
-      "type": "error",
-      "inputs": []
-    },
-    {
-      "name": "ExceedsExcess",
-      "type": "error",
-      "inputs": []
-    },
-    {
       "name": "BadValue",
+      "inputs": []
+    },
+    {
       "type": "error",
+      "name": "BelowMinimum",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ExceedsExcess",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "InvalidInitialization",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotAbortable",
+      "inputs": [
+        {
+          "name": "code",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "NotCreator",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotFactory",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotGuardian",
+      "inputs": [
+        {
+          "name": "caller",
+          "type": "address",
+          "internalType": "address"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "NotHub",
+      "inputs": [
+        {
+          "name": "caller",
+          "type": "address",
+          "internalType": "address"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "NotInitializing",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotLaunching",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NothingToWithdraw",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "Reentrancy",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TooMany",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "TransferAmountMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "WrongStatus",
+      "inputs": [
+        {
+          "name": "status",
+          "type": "uint8",
+          "internalType": "uint8"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "ZeroAddress",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "ZeroAmount",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "LaunchMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "SeedMismatch",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "BadCapacity",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "FactoryNotEnabled",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "FeeBudgetShort",
+      "inputs": [
+        {
+          "name": "needed",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "have",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "FloorNotMet",
+      "inputs": [
+        {
+          "name": "quoteUsdWad",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "floorUsdWad",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "MintsPaused",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NoRoute",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotMatched",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "NotReady",
+      "inputs": [
+        {
+          "name": "status",
+          "type": "uint8",
+          "internalType": "uint8"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "PoolShareOutOfRange",
+      "inputs": [
+        {
+          "name": "poolToken",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "totalSupply",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "PriceUnconfirmed",
+      "inputs": [
+        {
+          "name": "readyAt",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "QuoteBudgetShort",
+      "inputs": [
+        {
+          "name": "needed",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "have",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "QuoteNotAllowed",
+      "inputs": []
+    },
+    {
+      "type": "error",
+      "name": "StalePrice",
+      "inputs": [
+        {
+          "name": "age",
+          "type": "uint256",
+          "internalType": "uint256"
+        },
+        {
+          "name": "maxAge",
+          "type": "uint256",
+          "internalType": "uint256"
+        }
+      ]
+    },
+    {
+      "type": "error",
+      "name": "StockNotAllowed",
       "inputs": []
     }
   ]

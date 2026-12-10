@@ -61,8 +61,11 @@ const APP_ROOT = "/apps/more";
 const BPS = 10_000n;
 const WAD = 10n ** 18n;
 const OPEN_WINDOW = 4n * 86_400n; // SPEC-FLAP §2.2
-const ABORTABLE_FROM = 10n; // openBlocker() codes >= 10 cannot be fixed by waiting (§4.6)
-const BLOCKER_CODES = ["1", "2", "3", "4", "10", "11", "12", "13", "14", "15", "16", "17", "18"];
+// openBlocker() codes that allow abort(): whitelist, quote or route, factory disabled, capacity (no price move
+// can fix them). Price-dependent codes 10-14 wait for prices, a creator cancel or the end of the open window.
+const ABORTABLE = [15n, 16n, 17n, 18n];
+const PRICE_UNCONFIRMED = 5n; // open() records the price and opens on a later call (review fix)
+const BLOCKER_CODES = ["1", "2", "3", "4", "5", "10", "11", "12", "13", "14", "15", "16", "17", "18"];
 const STATUS_KEYS = ["status.escrow", "status.locked", "status.ready", "status.opened", "status.failed"];
 const ESCROW = 0, LOCKED = 1, READY = 2, OPENED = 3, FAILED = 4;
 const addressPattern = /^0x(?!0{40}$)[0-9a-f]{40}$/;
@@ -322,8 +325,8 @@ export function Launcher({ context, messages, host }: DetailProps) {
   const hasEscrow = (myLev ?? 0n) > 0n || (myUsd ?? 0n) > 0n;
   const hasClaim = (myWithdrawable ?? 0n) > 0n || (myTokens ?? 0n) > 0n;
   const allowed: Record<Action, boolean> = {
-    open: snapshot?.canOpen === true && status === READY,
-    abort: status === READY && blocker !== null && blocker >= ABORTABLE_FROM,
+    open: status === READY && (snapshot?.canOpen === true || blocker === PRICE_UNCONFIRMED),
+    abort: status === READY && blocker !== null && ABORTABLE.includes(blocker),
     withdraw: account !== null && ((status === ESCROW && (hasEscrow || hasClaim))
       || ((status === OPENED || status === FAILED) && hasClaim)),
   };
@@ -469,8 +472,9 @@ export function Launcher({ context, messages, host }: DetailProps) {
             </ul>
 
             {status === READY && blocker !== null && blocker > 0n && (
-              <Notice color={blocker >= ABORTABLE_FROM ? bad : warn}>
-                {blockerText(blocker, m)}{blocker < ABORTABLE_FROM ? ` · ${tr(m, "blocker.wait")}` : ""}
+              <Notice color={ABORTABLE.includes(blocker) ? bad : warn}>
+                {blockerText(blocker, m)}
+                {ABORTABLE.includes(blocker) ? "" : ` · ${tr(m, blocker >= 10n ? "blocker.waitPrice" : "blocker.wait")}`}
               </Notice>
             )}
             {status === LOCKED && <Notice color={warn}>{tr(m, "hint.locked")}</Notice>}
@@ -509,8 +513,15 @@ export function Launcher({ context, messages, host }: DetailProps) {
                 <button type="button" style={buttonStyle("primary")} onClick={() => go(`${APP_ROOT}/market/${token}`)}>
                   {tr(m, "trade")}<Icon path={ARROW} />
                 </button>
+                {(myUsd ?? 0n) > 0n && (
+                  <button type="button" style={{ ...buttonStyle("secondary"), borderColor: usdColor }}
+                    onClick={() => go(`${APP_ROOT}/launch/${launcher}`)}>
+                    {tr(m, "claimStake")}<Icon path={ARROW} />
+                  </button>
+                )}
               </div>
             )}
+            {status === OPENED && (myUsd ?? 0n) > 0n && <p style={small}>{tr(m, "hint.claimStake")}</p>}
             {redirectFailed && <Notice color={warn}>{tr(m, "redirectFailed")}</Notice>}
 
             {canTransact && !review && !waiting && (

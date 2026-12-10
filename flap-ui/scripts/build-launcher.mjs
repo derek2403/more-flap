@@ -19,7 +19,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { buildLauncherAbi, ABI_FILE } from "./launcher-abi.mjs";
+import { buildLauncherAbi, OUTPUTS } from "./gen-ui-abis.mjs";
+
+const ABI_FILE = OUTPUTS.launcherAbi;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const uiRoot = path.resolve(here, "..");
@@ -69,7 +71,7 @@ function finish(extra = {}) {
   process.exit(ok ? 0 : 1);
 }
 
-/** Every manifest read and action must exist in the spec ABI with the shape the Launcher host requires. */
+/** Every manifest read and action must exist in the compiled ABI with the shape the Launcher host requires. */
 function checkManifestAgainstAbi(manifest, abi) {
   const problems = [];
   const fns = abi.filter((x) => x.type === "function");
@@ -106,9 +108,9 @@ function main(args) {
   if (!record("template-unmodified", !!head && dirty === "", { message: dirty ? `modified tooling:\n${dirty}` : `${branch} @ ${head.slice(0, 7)}` })) finish({ template: templateInfo });
 
   // 1. ABI file is current and the manifest matches it.
-  const abiText = buildLauncherAbi(template);
+  const abiText = buildLauncherAbi();
   const abiCurrent = fs.existsSync(ABI_FILE) && fs.readFileSync(ABI_FILE, "utf8") === abiText;
-  record("abi-current", abiCurrent, { message: abiCurrent ? path.relative(uiRoot, ABI_FILE) : "LauncherABI.json is out of date: run node flap-ui/scripts/launcher-abi.mjs --template <dir>" });
+  record("abi-current", abiCurrent, { message: abiCurrent ? path.relative(uiRoot, ABI_FILE) : "LauncherABI.json is out of date: run forge build, then node flap-ui/scripts/gen-ui-abis.mjs" });
   const manifest = JSON.parse(fs.readFileSync(path.join(source, "manifest.json"), "utf8"));
   const problems = checkManifestAgainstAbi(manifest, JSON.parse(abiText).abi);
   record("manifest-matches-abi", problems.length === 0, { message: problems.join("; ") || `${Object.keys(manifest.reads).length} reads, ${Object.keys(manifest.transactions.actions).length} actions` });

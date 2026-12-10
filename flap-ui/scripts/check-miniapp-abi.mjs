@@ -4,6 +4,7 @@
 // 1. Every signature in manifest.json walletContracts (allow, read, resolvers) is also in VaultABI.ts,
 //    and every function signature in VaultABI.ts is declared in the manifest. Standard ERC-20 calls go
 //    through the SDK's erc20Abi and are exempt.
+// 1b. Every allow/read function declared in the manifest is named by Component.tsx (no unused permission).
 // 2. Every fixed address constant in Component.tsx is declared in the manifest, and every fixed
 //    walletContracts root is used by Component.tsx.
 // 3. i18n.json has the same keys in every locale, and every key the component names exists.
@@ -45,6 +46,18 @@ for (const s of manifestSigs) {
   if (!abiSigs.has(s) && !ERC20_EXEMPT.has(s)) errors.push(`manifest signature not in VaultABI.ts: ${s}`);
 }
 for (const s of abiSigs) if (!manifestSigs.has(s)) errors.push(`VaultABI.ts signature not declared in manifest.json: ${s}`);
+
+// ---- 1b. no unused permission: every declared allow/read function is named by Component.tsx ----------
+const literals = new Set([...component.matchAll(/"([A-Za-z_][A-Za-z0-9_]*)"/g)].map((m) => m[1]));
+for (const root of manifest.walletContracts ?? []) {
+  const lists = [[root.id, root.allow, root.read], ...(root.resolvedContracts ?? []).map((r) => [`${root.id}/${r.id}`, r.allow, r.read])];
+  for (const [where, allow = [], read = []] of lists) {
+    for (const s of [...allow, ...read]) {
+      const name = /^function\s+(\w+)\s*\(/.exec(s)?.[1];
+      if (name && !literals.has(name)) errors.push(`${where} declares ${name}() but Component.tsx never calls it`);
+    }
+  }
+}
 
 // ---- 2. addresses ----------------------------------------------------------------------------
 const declared = new Set();

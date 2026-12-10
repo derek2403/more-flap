@@ -6,6 +6,7 @@
 // script keeps a separate checkout outside the source tree, resets it to origin/main, copies the four files
 // in, and runs the template's commands there:
 //
+//   gen-ui-abis.mjs --check              (VaultABI.ts equals the compiled MarketVault ABI)
 //   yarn vault:register more-market      (local preview route, the template's own tool)
 //   yarn vault:check more-market
 //   yarn typecheck
@@ -89,6 +90,10 @@ const placeholdersUsed = Object.keys(PLACEHOLDERS).filter((key) => addresses[key
 
 for (const file of SOURCE_FILES) {
   if (!fs.existsSync(path.join(sourceDir, file))) fail(`missing source file ${path.join(sourceDir, file)}`);
+}
+// VaultABI.ts must equal what gen-ui-abis.mjs generates from the compiled contracts (contracts/out).
+if (spawnSync(process.execPath, [path.join(scriptDir, "gen-ui-abis.mjs"), "--check"], { stdio: "inherit" }).status !== 0) {
+  fail("generated ABIs are out of date: run forge build in contracts/, then node flap-ui/scripts/gen-ui-abis.mjs");
 }
 // The work checkout is reset and cleaned; refuse anything that could be this repository's own tree.
 const repoRoot = path.resolve(uiRoot, "..");

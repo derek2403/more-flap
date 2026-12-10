@@ -9,7 +9,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "launcher:abi": "node scripts/launcher-abi.mjs",
+    "abis": "node scripts/gen-ui-abis.mjs",
+    "abis:check": "node scripts/gen-ui-abis.mjs --check",
     "build:launcher": "node scripts/build-launcher.mjs",
     "build:vault": "node scripts/build-vault.mjs",
     "check:miniapp": "node scripts/check-miniapp-abi.mjs",

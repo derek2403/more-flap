@@ -181,7 +181,8 @@
     "err.ZeroAmount": "数量为 0",
     "err.TaxedTransfer": "转账数量不符",
     "err.TransferAmountMismatch": "转账数量不符",
-    "err.BadPrice": "价格无效"
+    "err.BadPrice": "价格无效",
+    "stat.priceNever": "暂无价格"
   },
   "en": {
     "title": "{symbol} leveraged market",
@@ -365,6 +366,7 @@
     "err.ZeroAmount": "Amount is zero",
     "err.TaxedTransfer": "Transfer amount mismatch",
     "err.TransferAmountMismatch": "Transfer amount mismatch",
-    "err.BadPrice": "Invalid price"
+    "err.BadPrice": "Invalid price",
+    "stat.priceNever": "No price yet"
   }
 }

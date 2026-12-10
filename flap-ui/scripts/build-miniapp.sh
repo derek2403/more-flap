@@ -6,6 +6,7 @@
 # keeps that checkout outside the source tree, copies flap-ui/miniapp/<app> into it, and runs the
 # template's own commands for this target:
 #
+#   gen-ui-abis.mjs --check   VaultABI.ts and manifest signatures equal the compiled contracts
 #   check-miniapp-abi.mjs     manifest <-> VaultABI.ts <-> Component.tsx <-> i18n.json consistency
 #   yarn app:check <app>      Flap's source checker (blocking rules and review findings)
 #   yarn typecheck            tsc --noEmit over the template, including the app
@@ -54,6 +55,7 @@ for f in Component.tsx VaultABI.ts manifest.json i18n.json; do
   [[ -f "$SRC/$f" ]] || { echo "missing $SRC/$f" >&2; exit 1; }
 done
 
+step "ABIs and manifest signatures match contracts/out (gen-ui-abis --check)" node "$HERE/gen-ui-abis.mjs" --check
 step "source consistency (check-miniapp-abi)" node "$HERE/check-miniapp-abi.mjs" "$SRC"
 
 prepare_checkout() {
