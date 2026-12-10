@@ -9,7 +9,7 @@ import { vaultAbi } from "./VaultABI";
 
 // The one bStock this release accepts on BSC testnet. It is declared in manifest.json
 // match.bindings[].externalContracts; the build script replaces it with the deployed mNVDAB.
-const BSTOCK_TESTNET = "0x000000000000000000000000000000000000b570";
+const BSTOCK_TESTNET = "0x01AD118aB67f6C47c6DdAc8B2f570E4788567aB7";
 const TESTNET_CHAIN_ID = 97;
 
 const WAD = 10n ** 18n;

@@ -37,7 +37,7 @@
     {
       "id": "more-launch-factory",
       "chainId": 97,
-      "address": "0x00000000000000000000000000000000000a0001",
+      "address": "0x0780EEc2795eBd5969B27205E89141877A6100C0",
       "allow": [
         "function escrow(address launcher, uint8 side, uint256 amount)",
         "function topUp(address launcher, uint8 kind, uint256 amount) payable"
@@ -57,7 +57,7 @@
       "maxValueWei": "100000000000000000000",
       "erc20Approval": {
         "allowlist": [
-          "0x00000000000000000000000000000000000a0006",
+          "0x01AD118aB67f6C47c6DdAc8B2f570E4788567aB7",
           "0x190C989D5665a0e404B444b53CAE9AbCfb600157"
         ],
         "maxApprovalWei": "100000000000000000000000"
@@ -113,7 +113,7 @@
             "function allowance(address owner, address spender) view returns (uint256)"
           ],
           "approvalSpenders": [
-            "0x00000000000000000000000000000000000a0002"
+            "0x0e0669a9120a13194C0DAA8c3E0539376EedF9a9"
           ],
           "maxApprovalWei": "100000000000000000000000000"
         },
@@ -153,7 +153,7 @@
     {
       "id": "more-router",
       "chainId": 97,
-      "address": "0x00000000000000000000000000000000000a0002",
+      "address": "0x0e0669a9120a13194C0DAA8c3E0539376EedF9a9",
       "allow": [
         "function depositLeverage(address vault, uint256 stockIn, uint256 minOut) returns (uint256 tokenOut)",
         "function depositDollar(address vault, uint256 stockIn, uint256 minSOut) returns (uint256 sOut)",
@@ -162,7 +162,7 @@
       ],
       "erc20Approval": {
         "allowlist": [
-          "0x00000000000000000000000000000000000a0006"
+          "0x01AD118aB67f6C47c6DdAc8B2f570E4788567aB7"
         ],
         "maxApprovalWei": "100000000000000000000000"
       }
@@ -170,7 +170,7 @@
     {
       "id": "more-registry",
       "chainId": 97,
-      "address": "0x00000000000000000000000000000000000a0003",
+      "address": "0x52C65d7318611d459E995127090C31bDa9DE6726",
       "read": [
         "function mintsPaused(address pool) view returns (bool)"
       ],
@@ -188,7 +188,7 @@
     {
       "id": "more-lens",
       "chainId": 97,
-      "address": "0x00000000000000000000000000000000000a0004",
+      "address": "0x83aB192aDf64376296fba00BF58Ee4B72126fe3d",
       "read": [
         "function quoteMintDollar(address pool, uint256 stockIn) view returns (uint256 sOut, bool allowed, uint256 priceAge, uint256 fee)",
         "function quoteRedeemDollar(address pool, uint256 sIn) view returns (uint256 stockOut, uint256 reserveOut, uint256 priceAge)",
@@ -200,7 +200,7 @@
     {
       "id": "more-flap-config",
       "chainId": 97,
-      "address": "0x00000000000000000000000000000000000a0005",
+      "address": "0x43C347561FFFA9F8b0107AAcAA150F3df43465f4",
       "read": [
         "function isQuoteSupported(address quote) view returns (bool)",
         "function hasRoute(address quote, address stock) view returns (bool)",

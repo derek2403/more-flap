@@ -6,13 +6,13 @@
     "bindings": [
       {
         "chainId": 97,
-        "factoryAddress": "0xb89113e16c78989b7bccf5d0e13e99bf2c58dc32",
+        "factoryAddress": "0x955C7a284Aa0091029668E2b283e622Cb10822F4",
         "tokenAddresses": [
           "0xf8ac72e7adefbce6ff22d9a9238512933e247777"
         ],
         "externalContracts": [
           {
-            "address": "0x000000000000000000000000000000000000b570",
+            "address": "0x01AD118aB67f6C47c6DdAc8B2f570E4788567aB7",
             "label": "bStock mNVDAB"
           }
         ]

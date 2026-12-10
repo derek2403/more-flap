@@ -19,14 +19,14 @@ import {
 // ---------------------------------------------------------------------------------------------
 // Fixed contracts (BSC testnet, chain 97). Each address is declared in manifest.json walletContracts;
 // flap-ui/scripts/check-miniapp-abi.mjs checks that the two lists match. MORE addresses are
-// placeholders until deployment (docs/BUILD-NOTES.md).
+// the BSC testnet deployment of 2026-12-10 (deployments/97.json).
 // ---------------------------------------------------------------------------------------------
 const PORTAL = "0x000042108465206185A077Edc3F3fd2b49060000" as const;
-const FACTORY = "0x00000000000000000000000000000000000a0001" as const;
-const ROUTER = "0x00000000000000000000000000000000000a0002" as const;
-const REGISTRY = "0x00000000000000000000000000000000000a0003" as const;
-const LENS = "0x00000000000000000000000000000000000a0004" as const;
-const FLAP_CONFIG = "0x00000000000000000000000000000000000a0005" as const;
+const FACTORY = "0x0780EEc2795eBd5969B27205E89141877A6100C0" as const;
+const ROUTER = "0x0e0669a9120a13194C0DAA8c3E0539376EedF9a9" as const;
+const REGISTRY = "0x52C65d7318611d459E995127090C31bDa9DE6726" as const;
+const LENS = "0x83aB192aDf64376296fba00BF58Ee4B72126fe3d" as const;
+const FLAP_CONFIG = "0x43C347561FFFA9F8b0107AAcAA150F3df43465f4" as const;
 /** Testnet "USD" pool quote (Portal-enabled, $1). */
 const USD_QUOTE = "0x190C989D5665a0e404B444b53CAE9AbCfb600157" as const;
 const NATIVE: Address = zeroAddress;

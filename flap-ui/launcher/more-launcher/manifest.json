@@ -4,7 +4,7 @@
   "artifactId": "more-launcher",
   "name": "MORE Launch",
   "chainId": 97,
-  "factoryAddress": "0x1111111111111111111111111111111111111111",
+  "factoryAddress": "0x0780EEc2795eBd5969B27205E89141877A6100C0",
   "configContract": "launcher-config-preview/v1",
   "surfaces": ["launcher-config", "launcher-ui"],
   "entry": "Component.tsx",
