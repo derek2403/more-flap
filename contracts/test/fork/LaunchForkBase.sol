@@ -114,10 +114,15 @@ abstract contract LaunchForkBase is Test {
         IPortal(PORTAL).setCreationPaused(true);
         _pinBnb(450e8);
         _deployCore();
-        _deployFlap();
+        _deployFlap(true);
+        _enableFactories(10_000);
+    }
+
+    /// @dev Flap's role: enables both factories at `multBps`.
+    function _enableFactories(uint16 multBps) internal {
         vm.startPrank(admin);
-        IPortal(PORTAL).setLauncherFactoryMultiplier(address(lf), 10_000, true);
-        IPortal(PORTAL).setVaultFactoryMultiplier(address(vf), 10_000, true);
+        IPortal(PORTAL).setLauncherFactoryMultiplier(address(lf), multBps, true);
+        IPortal(PORTAL).setVaultFactoryMultiplier(address(vf), multBps, true);
         vm.stopPrank();
     }
 
@@ -149,28 +154,31 @@ abstract contract LaunchForkBase is Test {
         );
     }
 
-    function _deployFlap() internal {
-        swap = new MockSwapRouter(wbnb, bnbUsd, address(this));
-        swap.setStock(address(stock), address(feed), 0);
-        stock.mint(address(swap), 1_000_000e18);
-        address[] memory routers = new address[](1);
-        routers[0] = address(swap);
-        fc = new FlapConfig(address(timelock), guardian, multisig, address(risk), wbnb, routers);
-        vm.startPrank(address(timelock));
-        fc.setQuote(address(0), bnbUsd, 7200, 3600);
-        fc.setRoute(address(0), address(stock), _route(wbnb));
-        if (_usdQuote() != address(0)) {
-            fc.setQuote(_usdQuote(), address(0), 7200, 3600);
-            fc.setRoute(_usdQuote(), address(stock), _route(_usdQuote()));
+    /// @dev Deploys FlapConfig (once), MarketVaultFactory (with `dock`), MarketLauncherFactory and MarketRouter.
+    function _deployFlap(bool dock) internal {
+        if (address(fc) == address(0)) {
+            swap = new MockSwapRouter(wbnb, bnbUsd, address(this));
+            swap.setStock(address(stock), address(feed), 0);
+            stock.mint(address(swap), 1_000_000e18);
+            address[] memory routers = new address[](1);
+            routers[0] = address(swap);
+            fc = new FlapConfig(address(timelock), guardian, multisig, address(risk), wbnb, routers);
+            vm.startPrank(address(timelock));
+            fc.setQuote(address(0), bnbUsd, 7200, 3600);
+            fc.setRoute(address(0), address(stock), _route(wbnb));
+            if (_usdQuote() != address(0)) {
+                fc.setQuote(_usdQuote(), address(0), 7200, 3600);
+                fc.setRoute(_usdQuote(), address(stock), _route(_usdQuote()));
+            }
+            vm.stopPrank();
         }
-        vm.stopPrank();
 
         address launcherImpl = address(new MarketLauncher());
         address vaultImpl = address(new MarketVault());
         uint256 n = vm.getNonce(address(this));
         address lfAddr = vm.computeCreateAddress(address(this), n + 1);
         address routerAddr = vm.computeCreateAddress(address(this), n + 2);
-        vf = new MarketVaultFactory(lfAddr, vaultImpl, address(fc), routerAddr, wbnb, true, 0);
+        vf = new MarketVaultFactory(lfAddr, vaultImpl, address(fc), routerAddr, wbnb, dock, 0);
         address[] memory stocks = new address[](1);
         stocks[0] = address(stock);
         lf = new MarketLauncherFactory(

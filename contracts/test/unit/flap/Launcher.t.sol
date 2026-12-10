@@ -126,7 +126,8 @@ contract LauncherTest is LaunchFixture {
         _withdrawAllInKind(l);
     }
 
-    function test_UL22_quoteShortfall_abort() public {
+    /// @dev Review fix: a quote shortfall from a BNB dip is not abortable; the launch opens once BNB recovers.
+    function test_UL22_quoteShortfall_notAbortable() public {
         MarketLauncher l = _create(_cfg());
         _escrowF2X(l, 240e18, 160e18);
         vm.warp(l.deadline() + 1);
@@ -137,11 +138,18 @@ contract LauncherTest is LaunchFixture {
         assertGt(need, have);
         vm.expectRevert(abi.encodeWithSelector(LauncherInfo.QuoteBudgetShort.selector, need, have));
         l.open();
+        vm.expectRevert(abi.encodeWithSelector(MarketLauncher.NotAbortable.selector, 12));
         l.abort();
-        _withdrawAllInKind(l);
+        vm.warp(block.timestamp + 60);
+        _price(P130);
+        bnbFeed.pushPrice(450e8); // a minute later BNB is back
+        assertEq(l.openBlocker(), 0, "openable again");
+        _open(l);
+        assertTrue(l.opened());
     }
 
-    function test_UL23_floorNotMet_abort() public {
+    /// @dev Review fix: a floor shortfall is not abortable; the creator (or the Guardian) can cancel instead.
+    function test_UL23_floorNotMet_cancel() public {
         MarketLauncher l = _create(_cfg());
         _escrowF2X(l, 240e18, 160e18);
         _toDeadline(l);
@@ -149,11 +157,15 @@ contract LauncherTest is LaunchFixture {
         assertEq(l.openBlocker(), 14, "floor");
         vm.expectPartialRevert(LauncherInfo.FloorNotMet.selector);
         l.open();
+        vm.expectRevert(abi.encodeWithSelector(MarketLauncher.NotAbortable.selector, 14));
         l.abort();
+        vm.prank(creator);
+        l.cancel();
         _withdrawAllInKind(l);
     }
 
-    function test_UL24_poolShare_abort() public {
+    /// @dev Review fix: a pool-share blocker is not abortable; the launch fails at `deadline + OPEN_WINDOW`.
+    function test_UL24_poolShare_failsAtWindowEnd() public {
         _deployFlap(true, 0, 500, 0); // max pool share 5%
         MarketLauncher l = _create(_cfg());
         _escrowF2X(l, 240e18, 160e18);
@@ -162,7 +174,10 @@ contract LauncherTest is LaunchFixture {
         assertEq(l.openBlocker(), 11, "pool share");
         vm.expectPartialRevert(LauncherInfo.PoolShareOutOfRange.selector);
         l.open();
+        vm.expectRevert(abi.encodeWithSelector(MarketLauncher.NotAbortable.selector, 11));
         l.abort();
+        vm.warp(l.deadline() + OPEN_WINDOW + 1);
+        assertEq(l.status(), 4, "Failed after the open window");
         _withdrawAllInKind(l);
     }
 

@@ -38,7 +38,8 @@ interface ITaxBalances {
     function commissionQuoteBalance() external view returns (uint256);
 }
 
-/// @notice Fork scenarios against the live Flap Portal (TEST-PLAN FT-01, FT-05, FT-07, FT-09, FT-10, FT-11, FT-18).
+/// @notice Fork scenarios against the live Flap Portal (TEST-PLAN FT-01, FT-05, FT-07, FT-09, FT-10, FT-11, FT-18,
+///         FT-25); the remaining scenarios are in `LaunchMore.fork.t.sol`.
 abstract contract LaunchForkTest is LaunchForkBase {
     bytes32 internal constant LAUNCHER_CREATED = keccak256("FlapNewLauncherCreated(address,address,address,string)");
     bytes32 internal constant LAUNCHED = keccak256("FlapDirectLaunched(address,uint8,address,bytes32,bytes)");
@@ -161,6 +162,7 @@ abstract contract LaunchForkTest is LaunchForkBase {
         vm.recordLogs();
         vm.prank(keeper);
         l.open();
+        uint256 launchTime = block.timestamp;
         Vm.Log[] memory openLogs = vm.getRecordedLogs();
         (address p, address s,,, address v) = l.market();
         pool = LeveragePool(p);
@@ -168,6 +170,9 @@ abstract contract LaunchForkTest is LaunchForkBase {
         vault = MarketVault(payable(v));
         token = l.token();
         assertEq(token, expected, "token = expectedToken");
+        assertEq(
+            IFlapTaxToken(token).taxExpirationTime(), launchTime + type(uint32).max, "taxExpirationTime = permanent"
+        );
         _ft01CheckLaunch(openLogs);
         _ft01CheckNumbers(l);
         _ft01Settle(l);

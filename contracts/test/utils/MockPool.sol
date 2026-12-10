@@ -13,6 +13,7 @@ contract MockPool {
     IStabilityPool public sp;
     IMarketToken public dollar;
     uint256 public accrueCalls;
+    uint64 public lastAccrual; // always 0: the StabilityPool calls accrue() every time
     mapping(address => bool) public blocked;
 
     constructor(address riskConfig_, address stock_, address operator_) {

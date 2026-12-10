@@ -151,13 +151,13 @@ contract VaultTest is LaunchFixture {
         assertTrue(_has(d, "Tax 1% buy and sell"), "tax");
         assertTrue(_has(d, "0% to MORE, 80% to sUSD stakers"), "split");
         assertTrue(_has(d, "20% to the market cushion"), "cushion");
-        assertTrue(_has(d, "Mint and redeem fee 0.4% each way: 0.3% to stakers, 0.1% to MORE"), "fees");
+        assertTrue(_has(d, "Mint fee 0.4%: 0.3% to stakers, 0.1% to MORE (0x"), "fees");
         assertTrue(_has(d, "Flap commission to MORE ("), "commission receiver");
         assertTrue(_has(d, "6% of the remainder"), "commission 6%");
         assertTrue(_has(d, "which the Flap Guardian can cancel"), "guardian veto");
         VaultUISchema memory s = mv.vaultUISchema();
         assertEq(s.vaultType, "MoreMarketVault");
-        assertEq(s.methods.length, 13);
+        assertEq(s.methods.length, 14);
         bool hasSync;
         for (uint256 i; i < s.methods.length; ++i) {
             if (keccak256(bytes(s.methods[i].name)) == keccak256("sync")) hasSync = true;

@@ -34,8 +34,12 @@ contract StubTaxToken is ERC20 {
         _s = s;
         taxProcessor = proc;
         mainPool = pool_;
+        taxExpirationTime = block.timestamp + type(uint32).max;
         _mint(to, supply);
     }
+
+    /// @dev Flap: launch time + taxDuration (the factory passes type(uint32).max).
+    uint256 public taxExpirationTime;
 
     function name() public view override returns (string memory) {
         return _n;
@@ -215,8 +219,8 @@ contract StubPortal {
         return creationPaused ? 1 : 0;
     }
 
+    /// @dev Like the live Portal (fork FT-19, 2026-12-10): no enablement check here; the launch itself checks.
     function newLauncher(address factory, bytes calldata data) external payable returns (address launcher) {
-        if (!_lf[factory].enabled) revert LauncherFactoryNotEnabled();
         launcher = ILauncherFactory(factory).newLauncher{value: msg.value}(msg.sender, data);
         launcherFactoryOf[launcher] = factory;
         string memory d;
@@ -247,6 +251,10 @@ contract StubPortal {
 
     function launcherFactoryMultiplier(address f) external view returns (bool, uint16) {
         return (_lf[f].enabled, _lf[f].mult);
+    }
+
+    function vaultFactoryMultiplier(address f) external view returns (bool, uint16) {
+        return (_vf[f].enabled, _vf[f].enabled ? _vf[f].mult : 10_000);
     }
 
     function getLaunchVault(address token) external view returns (address, address) {

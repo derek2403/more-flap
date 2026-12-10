@@ -213,6 +213,11 @@ contract LauncherOpenTest is LaunchFixture {
         _escrow(l, carol, SIDE_DOLLAR, 800e18);
         _toDeadline(l);
         _price(100e18); // P falls, so the capacity allows more than the fee budget pays for
+        assertEq(l.openBlocker(), 5, "a 23% move must be confirmed first");
+        l.open(); // records $100 as the reference
+        assertFalse(l.opened());
+        vm.warp(block.timestamp + 900);
+        _refresh();
         assertEq(l.openBlocker(), 0, "opens");
         _open(l);
         Opening memory o = l.opening();
@@ -231,8 +236,11 @@ contract LauncherOpenTest is LaunchFixture {
         assertEq(l.openBlocker(), 10, "NotMatched");
         vm.expectRevert(LauncherInfo.NotMatched.selector);
         l.open();
-        l.abort();
-        assertEq(l.status(), 4, "aborted -> Failed");
+        vm.expectRevert(abi.encodeWithSelector(MarketLauncher.NotAbortable.selector, 10));
+        l.abort(); // price-dependent: no abort (review fix)
+        vm.prank(creator);
+        l.cancel();
+        assertEq(l.status(), 4, "cancelled -> Failed");
     }
 
     function test_UL07_exactRatioNoRefund() public {
