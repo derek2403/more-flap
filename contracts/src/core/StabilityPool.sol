@@ -137,6 +137,15 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
     }
 
     /// @inheritdoc IStabilityPool
+    /// @dev Review fix: lets the MarketVault queue a delayed withdrawal for its user, so `unstake` and the
+    ///      vault's pair exit stay usable when the timelock sets a withdrawal delay.
+    function requestWithdrawFor(address account, uint256 amount) external {
+        _poolAccrue();
+        if (!ILeveragePool(pool).isOperatorFor(msg.sender, account)) revert NotOperator();
+        _request(account, amount);
+    }
+
+    /// @inheritdoc IStabilityPool
     function withdraw(uint256 amount, address to) external returns (uint256 withdrawn) {
         _poolAccrue();
         withdrawn = _withdraw(msg.sender, to, amount);
@@ -293,8 +302,11 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
 
     /// @dev Accrues the pool's funding before any deposit change, so each interval's funding goes only
     ///      to those staked during it. Runs before this contract's reentrancy guard is taken.
+    ///      Skipped when the pool already accrued in this block (funding for a zero interval is zero), which keeps
+    ///      batched launcher settlement cheap (review fix: FT-24 `settleMany` gas).
     function _poolAccrue() internal {
-        ILeveragePool(pool).accrue();
+        ILeveragePool p = ILeveragePool(pool);
+        if (p.lastAccrual() < block.timestamp) p.accrue();
     }
 
     function _deposit(address account, uint256 amount) internal nonReentrant {
@@ -426,9 +438,26 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
         if (r > rem) r = rem;
     }
 
+    /// @dev Adds `amount` to stream `a`. While a period is running, the finish moves to the amount-weighted
+    ///      average of the current finish and `now + REWARD_PERIOD`, so a dust top-up barely moves it and cannot
+    ///      keep restarting the stream (review fix); the new amount still streams over about REWARD_PERIOD.
     function _addStream(uint8 a, uint256 amount) internal {
         _release();
-        _restart(a, _streams[a], amount);
+        Stream storage st = _streams[a];
+        uint256 rem = st.remaining;
+        uint256 finish = st.periodFinish;
+        if (rem == 0 || finish <= block.timestamp || st.queued > 0) {
+            _restart(a, st, amount);
+            return;
+        }
+        uint256 total = rem + amount;
+        uint256 left = (rem * (finish - block.timestamp) + amount * REWARD_PERIOD) / total;
+        if (left == 0) left = 1;
+        st.remaining = total;
+        st.rate = total.fullMulDiv(WAD, left);
+        st.periodFinish = uint64(block.timestamp + left);
+        st.lastUpdate = uint64(block.timestamp);
+        emit StreamAdded(a, msg.sender, amount, st.rate, st.periodFinish);
     }
 
     /// @dev Restarts a stream over REWARD_PERIOD with `amount` plus everything unreleased and queued.

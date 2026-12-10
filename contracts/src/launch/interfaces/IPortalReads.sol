@@ -55,6 +55,9 @@ interface IPortalReads {
     /// @notice Whether a launcher factory is enabled and its floor multiplier.
     function launcherFactoryMultiplier(address factory) external view returns (bool enabled, uint16 multiplierBps);
 
+    /// @notice Whether a vault factory is enabled and its floor multiplier (checked on both chains, 2026-12-10).
+    function vaultFactoryMultiplier(address factory) external view returns (bool enabled, uint16 multiplierBps);
+
     /// @notice Portal release, e.g. "v1.3.0".
     function version() external view returns (string memory);
 }

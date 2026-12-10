@@ -17,6 +17,7 @@ import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 import {VaultBook} from "./VaultBook.sol";
 import {VaultCycleLib} from "./VaultCycleLib.sol";
 import {MarketVaultInfo} from "./MarketVaultInfo.sol";
+import {MarketVaultSchema} from "./MarketVaultSchema.sol";
 import {IFlapTaxToken} from "./interfaces/IFlapTaxToken.sol";
 import {ITaxProcessor} from "./interfaces/ITaxProcessor.sol";
 import {
@@ -62,14 +63,25 @@ contract MarketVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentra
     error ExceedsExcess();
     error TransferAmountMismatch();
     error ZeroAddress();
+    error BadInit();
 
     constructor() {
         _disableInitializers();
     }
 
     /// @inheritdoc IMarketVault
-    /// @dev By the vault factory inside `newVault`, once.
+    /// @dev By the vault factory inside `newVault`, once. Re-checks the factory's invariants (review fix): every
+    ///      contract address set, the tax split sums to 100%, and the launcher's share fits the reserve.
     function initialize(VaultInit calldata v) external initializer {
+        if (
+            v.taxToken == address(0) || v.launcher == address(0) || v.stock == address(0) || v.wbnb == address(0)
+                || v.pool == address(0) || v.stabilityPool == address(0) || v.dollarToken == address(0)
+                || v.leverageToken == address(0) || v.registry == address(0) || v.riskConfig == address(0)
+                || v.treasury == address(0) || v.flapConfig == address(0) || v.router == address(0)
+        ) revert ZeroAddress();
+        if (uint256(v.taxMoreBps) + v.taxStakerBps + v.taxCushionBps != 10_000 || v.userX > v.reserve) {
+            revert BadInit();
+        }
         factory = msg.sender;
         _v = v;
         _s.lastConvertSuccess = uint64(block.timestamp);
@@ -124,7 +136,7 @@ contract MarketVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentra
 
     /// @inheritdoc DirectLaunchVaultBase
     function vaultUISchema() public pure override returns (VaultUISchema memory) {
-        return MarketVaultInfo.schema();
+        return MarketVaultSchema.schema();
     }
 
     /// @notice Vault spec revision.
@@ -180,6 +192,13 @@ contract MarketVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentra
     /// @return withdrawn sUSD paid.
     function unstake(uint256 amount) external nonReentrant returns (uint256 withdrawn) {
         withdrawn = IStabilityPool(_v.stabilityPool).withdrawFor(msg.sender, amount);
+    }
+
+    /// @notice Queues a delayed withdrawal of the caller's staked sUSD, needed by `unstake` and `pairExit` only
+    ///         while MORE's timelock sets a StabilityPool withdrawal delay (default 0) (review fix).
+    /// @param amount sUSD.
+    function requestUnstake(uint256 amount) external nonReentrant {
+        IStabilityPool(_v.stabilityPool).requestWithdrawFor(msg.sender, amount);
     }
 
     /// @notice Redeems the caller's liquid sUSD (the pool burns it as operator) and pays the caller.
@@ -276,6 +295,8 @@ contract MarketVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentra
     }
 
     /// @notice One step of `cycle()`. Callable only by this vault (a self-call, so a failing step reverts alone).
+    /// @dev By Design (SPEC-FLAP §7.13): self-call only, so each cycle step reverts alone; it gives no admin power,
+    ///      and the Guardian gains nothing by calling it (anyone, the Guardian included, runs it through `cycle()`).
     /// @param i Step id (4 pay MORE, 5 convert, 10 fallback, 6 compound, 7 staker rewards, 8 cushion, 9 cover).
     /// @return a First amount of the step.
     /// @return b Second amount of the step.

@@ -11,6 +11,7 @@ import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
 import {LauncherFactoryBase} from "../flap/LauncherFactoryBase.sol";
 import {IPortal} from "../flap/IPortal.sol";
 import {LauncherDataSchema, FieldDescriptor} from "../flap/IVaultSchemas.sol";
+import {LaunchVaultAddresses} from "../flap/LaunchVaultAddresses.sol";
 
 import {Tier, WAD, BPS, StockConfig} from "../core/MoreTypes.sol";
 import {OracleLib} from "../libraries/OracleLib.sol";
@@ -149,6 +150,7 @@ contract MarketLauncherFactory is
     error VaultFactoryMismatch();
     error UpgradeNotReady(uint256 readyAt);
     error BadSetting();
+    error FactoryNotEnabled();
 
     /// @param i Factory settings; `i.vaultFactory` must already name this factory as its `launcherFactory`.
     constructor(FactoryInit memory i) {
@@ -158,6 +160,9 @@ contract MarketLauncherFactory is
                 || i.launcherImpl == address(0) || i.tokenImpl == address(0)
         ) revert ZeroAddress();
         if (IMarketVaultFactory(i.vaultFactory).launcherFactory() != address(this)) revert VaultFactoryMismatch();
+        // Review fix: the launcher side must use the same Portal and Guardian as Flap's chain registry, which the
+        // vault factory and the vaults use, so control can never split between two Guardians.
+        if (i.hub != LaunchVaultAddresses.hub() || i.guardian != LaunchVaultAddresses.guardian()) revert BadSetting();
         if (i.taxDuration == 0 || i.maxTaxBps < MIN_TAX_BPS || i.maxTaxBps > 1000) revert BadSetting();
         if (i.minPoolShareBps > i.maxPoolShareBps || i.maxPoolShareBps > 9000) revert BadSetting();
         if (i.supplyMultiple < 2 || i.supplyMultiple > 10) revert BadSetting();
@@ -271,6 +276,10 @@ contract MarketLauncherFactory is
         }
         IMarketRegistry reg = IMarketRegistry(registry);
         if (reg.globalMintPaused() || reg.stockMintPaused(c.stock)) revert MintsPaused();
+        // The live Portal lets a disabled launcher factory create launchers (fork FT-19); such a launch could
+        // never open (blocker 17), so it is refused here (BUILD-NOTES).
+        (bool enabled,) = IPortalReads(hub).launcherFactoryMultiplier(address(this));
+        if (!enabled) revert FactoryNotEnabled();
         uint256 nl = bytes(c.name).length;
         uint256 ml = bytes(c.meta).length;
         if (nl == 0 || nl > 32 || ml == 0 || ml > 128) revert BadString();
@@ -327,10 +336,21 @@ contract MarketLauncherFactory is
             totalSupply: m.supply,
             vaultFactory: vaultFactory
         });
-        uint16 mult = IPortalReads(hub).graduationFloorV2(gp).multiplierBps;
+        uint16 mult = _multiplier(gp);
         m.usdMin0 = LaunchMath.poolUsdMin(m.supply, nav, m.qMkt, m.qFlap, mult);
         (m.backing, m.quote, m.fee) =
             LaunchMath.creationMinimums(m.usdMin0, m.price, m.qMkt, m.qDec, capacityUsd, feeBps);
+    }
+
+    /// @dev Flap's floor multiplier as the Portal applies it to this factory's launches: the vault factory's when
+    ///      Flap enabled it, else this launcher factory's when enabled, else 1x (review fix: `graduationFloorV2`
+    ///      alone has no launcher and returns 1x when only the launcher factory is enabled).
+    function _multiplier(GraduationFloorParams memory gp) internal view returns (uint16) {
+        IPortalReads portal = IPortalReads(hub);
+        (bool vfOn,) = portal.vaultFactoryMultiplier(vaultFactory);
+        if (vfOn) return portal.graduationFloorV2(gp).multiplierBps;
+        (bool lfOn, uint16 lfMult) = portal.launcherFactoryMultiplier(address(this));
+        return lfOn ? lfMult : uint16(BPS);
     }
 
     /// @dev bStock and quote prices (and the quote's decimals); with `fresh`, ages are checked.

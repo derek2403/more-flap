@@ -82,6 +82,7 @@ struct VaultMarketInfo {
     uint256 priceAge;
     bool mintOpen;
     bool redeemOpen;
+    bool mintsPaused; // MORE's mint pause for this market (review fix: the Vault UI gates sUSD deposits on it)
 }
 
 /// @notice One account's position in the market (SPEC-FLAP §7.8).

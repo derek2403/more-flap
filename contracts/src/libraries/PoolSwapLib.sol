@@ -6,12 +6,48 @@ import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
 import {WAD, BPS} from "../core/MoreTypes.sol";
 import {IPancakeRouter02} from "../interfaces/IPancakeRouter02.sol";
 import {ISmartRouter} from "../interfaces/ISmartRouter.sol";
+import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 
 /// @title PoolSwapLib
-/// @notice The pool's DEX swap (SPEC-CORE §3.8). Linked library: runs in the pool's context through
+/// @notice The pool's DEX swap (SPEC-CORE §3.8) and fee payout (§3.6). Linked library: runs in the pool's context through
 ///         DELEGATECALL, so approvals and balances are the pool's.
 library PoolSwapLib {
     error DexOutputLow();
+
+    /// @notice Splits an xSTOCK fee (SPEC-CORE §3.6): the staker part goes to the StabilityPool (all of it to
+    ///         the Treasury while nobody is staked); the Treasury part plus any parked amount goes to the fee
+    ///         recipient, and when that transfer fails (a frozen or rejecting recipient) it stays parked in
+    ///         `owed` instead of reverting, so fees never block a mint, redeem or pair exit (review fix). Runs in
+    ///         the pool's context (DELEGATECALL), so the pool's balance pays and the pool calls the StabilityPool.
+    /// @param owed The pool's parked-fee slot.
+    /// @param stock The pool's bStock.
+    /// @param sp The pool's StabilityPool.
+    /// @param to The Treasury fee recipient.
+    /// @param fee Total fee.
+    /// @param stakerBps Staker weight.
+    /// @param treasuryBps Treasury weight.
+    /// @return stakerPart bStock to stakers.
+    /// @return treasuryPart bStock for the Treasury (paid or parked).
+    function payFees(
+        uint256[1] storage owed,
+        address stock,
+        address sp,
+        address to,
+        uint256 fee,
+        uint256 stakerBps,
+        uint256 treasuryBps
+    ) public returns (uint256 stakerPart, uint256 treasuryPart) {
+        stakerPart = IStabilityPool(sp).totalDeposits() == 0 ? 0 : (fee * stakerBps) / (stakerBps + treasuryBps);
+        treasuryPart = fee - stakerPart;
+        if (stakerPart > 0) {
+            SafeTransferLib.safeTransfer(stock, sp, stakerPart);
+            IStabilityPool(sp).notifyStockFee(stakerPart);
+        }
+        uint256 total = owed[0] + treasuryPart;
+        (bool ok, bytes memory ret) = stock.call(abi.encodeWithSelector(0xa9059cbb, to, total)); // transfer
+        if (ok && ret.length > 0) ok = ret.length >= 32 && abi.decode(ret, (uint256)) == 1;
+        owed[0] = ok ? 0 : total;
+    }
 
     /// @notice A DEX route as configured in RiskConfig.
     struct Route {

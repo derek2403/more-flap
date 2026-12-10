@@ -11,6 +11,7 @@ import {LauncherDescription} from "../flap/LauncherHelper.sol";
 
 import {Tier} from "../core/MoreTypes.sol";
 import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
+import {IRiskConfig} from "../interfaces/IRiskConfig.sol";
 
 import "./LaunchTypes.sol";
 import {LaunchMath} from "./LaunchMath.sol";
@@ -86,6 +87,7 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
     ) external payable initializer {
         LauncherSettings memory s = IMarketLauncherFactory(msg.sender).launcherSettings();
         LaunchCfg storage c = _c;
+        Book storage b = _b;
         c.hub = hub_;
         c.factory = msg.sender;
         c.creator = creator_;
@@ -111,7 +113,6 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
         c.meta = lc.meta;
         c.s = s;
 
-        Book storage b = _b;
         b.backingStock = lc.backingStock;
         b.feeBudget = lc.feeStock;
         b.quoteBudget = lc.quoteBudget;
@@ -125,6 +126,7 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
         uint256 fee = IPortal(hub_).SALT_LOCK_FEE();
         if (msg.value != fee + (lc.quoteToken == address(0) ? lc.quoteBudget : 0)) revert BadValue();
         IPortal(hub_).lockSalt{value: fee}(lc.salt, uint8(IPortalTypes.LaunchKind.DIRECT_V2_POOL_TAX));
+        LauncherInfo.observe(c, b);
     }
 
     // =====================================================================
@@ -141,6 +143,7 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
         stk.safeTransferFrom(msg.sender, address(this), amount);
         if (stk.balanceOf(address(this)) - before != amount) revert TransferAmountMismatch();
         _credit(msg.sender, side, amount);
+        LauncherInfo.observe(_c, _b);
     }
 
     /// @inheritdoc IMarketLauncher
@@ -150,13 +153,14 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
         _checkDeposit(side, amount);
         if (_c.stock.balanceOf(address(this)) < _b.stockAccounted + amount) revert TransferAmountMismatch();
         _credit(account, side, amount);
+        LauncherInfo.observe(_c, _b);
     }
 
     /// @notice Withdraws part of the caller's escrow on `side`. Escrow status only (not in the last withdrawLock).
     /// @param side 0 = leverage, 1 = dollar.
     /// @param amount bStock amount.
     function withdrawEscrow(uint8 side, uint256 amount) external nonReentrant {
-        uint8 st = status();
+        uint8 st = launchStatus(_c, _b);
         if (st != uint8(LaunchStatus.Escrow)) revert WrongStatus(st);
         if (side > SIDE_DOLLAR) revert BadSide();
         if (amount == 0) revert ZeroAmount();
@@ -170,7 +174,7 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
     }
 
     function _checkDeposit(uint8 side, uint256 amount) internal view {
-        uint8 st = status();
+        uint8 st = launchStatus(_c, _b);
         if (st != uint8(LaunchStatus.Escrow) && st != uint8(LaunchStatus.Locked)) revert WrongStatus(st);
         if (side > SIDE_DOLLAR) revert BadSide();
         if (amount == 0) revert ZeroAmount();
@@ -222,17 +226,21 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
     ///         Creator or Flap Guardian. The salt lock fee is not refundable.
     function cancel() external nonReentrant {
         if (msg.sender != _c.creator && msg.sender != _getGuardian()) revert NotCreator();
-        uint8 st = status();
+        uint8 st = launchStatus(_c, _b);
         if (st > uint8(LaunchStatus.Ready)) revert WrongStatus(st);
         _b.cancelled = true;
         emit Cancelled(msg.sender);
     }
 
-    /// @notice Ends a Ready launch that `open()` cannot open for a reason time cannot fix (`openBlocker() >= 10`).
-    ///         Permissionless; everyone can then withdraw in full.
+    /// @notice Ends a Ready launch that `open()` cannot open for a reason no price move can fix: the bStock is no
+    ///         longer whitelisted or listed (15), the quote or its route is gone (16), Flap disabled the factory
+    ///         (17), or the capacity no longer gives a valid supply (18). Permissionless; everyone can then withdraw
+    ///         in full. Price-dependent blockers (10-14) do not allow `abort()`: a dip of one oracle round must not
+    ///         end a launch for good (review fix, BUILD-NOTES); such a launch fails at `deadline + OPEN_WINDOW`
+    ///         or when the creator or the Guardian cancels it.
     function abort() external nonReentrant {
         uint256 code = LauncherInfo.plan(_c, _b).blocker;
-        if (code < 10) revert NotAbortable(code);
+        if (code < 15 || code > 18) revert NotAbortable(code);
         _b.aborted = true;
         emit Aborted(msg.sender, code);
     }
@@ -256,7 +264,7 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
 
     function _addBudget(address account, uint8 kind, uint256 amount, bool pull) internal {
         if (account != _c.creator) revert NotCreator();
-        uint8 st = status();
+        uint8 st = launchStatus(_c, _b);
         if (st != uint8(LaunchStatus.Escrow) && st != uint8(LaunchStatus.Locked)) revert WrongStatus(st);
         if (kind > BUDGET_QUOTE) revert BadSide();
         if (amount == 0) revert ZeroAmount();
@@ -280,6 +288,7 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
         else _b.quoteBudget += amount;
         if (asset == stk) _b.stockAccounted += amount;
         emit BudgetAdded(account, kind, amount);
+        LauncherInfo.observe(_c, _b);
     }
 
     // =====================================================================
@@ -287,7 +296,9 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
     // =====================================================================
 
     /// @notice Opens the market and launches its token. Permissionless; after the deadline, while `canOpen()`.
-    ///         One atomic transaction that ends with `Portal.launchTaxTokenV2`.
+    ///         One atomic transaction that ends with `Portal.launchTaxTokenV2`. When the bStock price has not yet
+    ///         held near one level for the stock's `confirmDelay` (`openBlocker() == 5`), the call only records the
+    ///         price and returns; call again once `confirmDelay` has passed (review fix, BUILD-NOTES).
     function open() external nonReentrant {
         LauncherOpen.open(_c, _b, _o, _p);
     }
@@ -352,7 +363,7 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
     }
 
     function _requireOpened() internal view {
-        if (!_b.opened) revert WrongStatus(status());
+        if (!_b.opened) revert WrongStatus(launchStatus(_c, _b));
     }
 
     /// @dev Stake and market-token pots of `a`; each flag is set before its transfer.
@@ -384,7 +395,7 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
 
     function _withdraw(address to) internal {
         address a = msg.sender;
-        uint8 st = status();
+        uint8 st = launchStatus(_c, _b);
         uint256 stockOut;
         uint256 quoteOut;
         bool moved;
@@ -504,8 +515,9 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
         return _c.deadline;
     }
 
-    /// @notice LaunchStatus as uint8: 0 Escrow, 1 Locked, 2 Ready, 3 Opened, 4 Failed.
-    function status() public view returns (uint8) {
+    /// @notice LaunchStatus as uint256 (SPEC-FLAP §4.9; Flap Launcher reads return address, bool or uint256):
+    ///         0 Escrow, 1 Locked, 2 Ready, 3 Opened, 4 Failed.
+    function status() external view returns (uint256) {
         return launchStatus(_c, _b);
     }
 
@@ -547,9 +559,17 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
         return LauncherInfo.plan(_c, _b).blocker == 0;
     }
 
-    /// @notice First check `open()` would fail (SPEC-FLAP §4.6 codes); 0 = none. Codes >= 10 allow `abort()`.
+    /// @notice First check `open()` would fail (SPEC-FLAP §4.6 codes, plus 5 = price not yet confirmed); 0 = none.
+    ///         Codes 15-18 allow `abort()`.
     function openBlocker() external view returns (uint256) {
         return LauncherInfo.plan(_c, _b).blocker;
+    }
+
+    /// @notice The reference bStock price `open()` checks against, and when a price within `maxStepBps` of it
+    ///         counts as confirmed (review fix). (0, 0) before any fresh price was seen.
+    function priceReference() external view returns (uint256 price, uint256 readyAt) {
+        price = _b.refPrice;
+        if (price != 0) readyAt = uint256(_b.refAt) + IRiskConfig(_c.s.riskConfig).config(_c.stock).confirmDelay;
     }
 
     /// @notice The Mini App's view of `open()` at the latest prices.
@@ -570,7 +590,7 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
     /// @notice bStock `account` would receive from `withdraw()` now.
     /// @param account The account.
     function withdrawableOf(address account) external view returns (uint256 out) {
-        uint8 st = status();
+        uint8 st = launchStatus(_c, _b);
         if (st == uint8(LaunchStatus.Escrow) || st == uint8(LaunchStatus.Failed)) {
             out = leverageOf[account] + dollarOf[account];
             if (st == uint8(LaunchStatus.Failed) && account == _c.creator) {

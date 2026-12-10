@@ -63,6 +63,9 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     uint64 public fundingRate;
     uint64 public lastDexTime;
     mapping(address => bool) public operatorBlocked;
+    /// @dev Treasury bStock fees whose transfer to the fee recipient failed (for example a frozen address);
+    ///      held by the pool outside `collateral` and retried with the next fee payment (review fix).
+    uint256[1] internal _feesOwed;
 
     // ---- price-jump guard (SPEC-CORE §2) ----
     PriceGuardLib.Guard internal _guard;
@@ -607,6 +610,11 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         _observe(_cfg());
     }
 
+    /// @notice Treasury bStock fees parked because the fee recipient rejected them; retried with every fee.
+    function treasuryFeesOwed() external view returns (uint256) {
+        return _feesOwed[0];
+    }
+
     /// @inheritdoc ILeveragePool
     function setOperatorBlocked(bool blocked) external {
         operatorBlocked[msg.sender] = blocked;
@@ -743,17 +751,8 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     /// @dev xSTOCK mint and redeem fees, in bStock (SPEC-CORE §3.6).
     function _payFees(uint256 fee, uint256 stakerBps, uint256 treasuryBps) internal {
         if (fee == 0) return;
-        uint256 stakerPart = (fee * stakerBps) / (stakerBps + treasuryBps);
-        uint256 treasuryPart = fee - stakerPart;
-        if (_spDeposits() == 0) {
-            treasuryPart = fee;
-            stakerPart = 0;
-        }
-        if (stakerPart > 0) {
-            _send(stock, stabilityPool, stakerPart);
-            IStabilityPool(stabilityPool).notifyStockFee(stakerPart);
-        }
-        _send(stock, _feeRecipient(), treasuryPart);
+        (uint256 stakerPart, uint256 treasuryPart) =
+            PoolSwapLib.payFees(_feesOwed, stock, stabilityPool, _feeRecipient(), fee, stakerBps, treasuryBps);
         emit FeesPaid(stakerPart, treasuryPart);
     }
 

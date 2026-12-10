@@ -34,6 +34,10 @@ library LauncherInfo {
     error QuoteBudgetShort(uint256 needed, uint256 have);
     error FeeBudgetShort(uint256 needed, uint256 have);
     error FloorNotMet(uint256 quoteUsdWad, uint256 floorUsdWad);
+    error PriceUnconfirmed(uint256 readyAt);
+
+    /// @notice A fresh bStock price outside `maxStepBps` of the reference became the new reference (review fix).
+    event PriceObserved(uint256 price, uint256 readyAt);
 
     /// @notice Everything `open()` would do now, with the first failing check as `blocker` (0 = none).
     /// @param c Launch configuration.
@@ -41,7 +45,7 @@ library LauncherInfo {
     /// @return p The plan.
     function plan(LaunchCfg storage c, Book storage b) public view returns (Plan memory p) {
         p.status = launchStatus(c, b);
-        _prices(c, p);
+        _prices(c, b, p);
         _amounts(c, b, p);
         p.blocker = _blocker(c, b, p);
     }
@@ -55,6 +59,7 @@ library LauncherInfo {
         uint256 k = p.blocker;
         if (k == 0) return p;
         if (k == 1) revert NotReady(p.status);
+        if (k == BLOCKER_PRICE_UNCONFIRMED) revert PriceUnconfirmed(p.confirmedAt);
         if (k == 15) revert StockNotAllowed();
         if (k == 16) {
             if (!IFlapConfig(c.s.flapConfig).hasRoute(c.quoteToken, c.stock)) revert NoRoute();
@@ -114,12 +119,40 @@ library LauncherInfo {
         );
     }
 
+    /// @notice Records a fresh bStock price as the launch's reference price when there is none yet or when it is
+    ///         more than `maxStepBps` away from the current reference (SPEC-CORE §2 guard settings). `open()` then
+    ///         needs a price within `maxStepBps` of a reference seen at least `confirmDelay` ago, so a single bad
+    ///         print cannot seed the market (review fix, BUILD-NOTES). Never reverts; does nothing after open,
+    ///         after a failure, or when the price is unreadable or older than `mintMaxAge`.
+    /// @param c Launch configuration.
+    /// @param b Escrow book (reference price written here).
+    function observe(LaunchCfg storage c, Book storage b) public {
+        uint8 st = launchStatus(c, b);
+        if (st > uint8(LaunchStatus.Ready)) return;
+        address stock = c.stock;
+        StockConfig memory cfg = IRiskConfig(c.s.riskConfig).config(stock);
+        (bool ok, uint256 price, uint256 at) = OracleLib.tryRead(cfg, stock);
+        if (!ok || at > block.timestamp || block.timestamp - at > cfg.mintMaxAge) return;
+        uint256 ref = b.refPrice;
+        if (ref != 0 && _within(price, ref, cfg.maxStepBps)) return;
+        b.refPrice = price;
+        b.refAt = uint64(block.timestamp);
+        emit PriceObserved(price, block.timestamp + cfg.confirmDelay);
+    }
+
     // =====================================================================
     // Internals
     // =====================================================================
 
-    /// @dev bStock price, quote price, Flap's static quote price, capacity and supply.
-    function _prices(LaunchCfg storage c, Plan memory p) private view {
+    /// @dev |a - ref| * BPS <= bps * ref (the pool guard's step test).
+    function _within(uint256 a, uint256 ref, uint256 bps) private pure returns (bool) {
+        uint256 diff = a > ref ? a - ref : ref - a;
+        return diff * BPS <= bps * ref;
+    }
+
+    /// @dev bStock price (and whether it is confirmed against the reference), quote price, Flap's static quote
+    ///      price, capacity and supply.
+    function _prices(LaunchCfg storage c, Book storage b, Plan memory p) private view {
         address stock = c.stock;
         address q = c.quoteToken;
         IRiskConfig rc = IRiskConfig(c.s.riskConfig);
@@ -129,6 +162,10 @@ library LauncherInfo {
         p.maxAge = cfg.mintMaxAge;
         p.priceAge = p.priceOk ? block.timestamp - at : type(uint256).max;
         p.priceFresh = p.priceOk && p.priceAge <= p.maxAge;
+        uint256 ref = b.refPrice;
+        p.confirmedAt = uint256(b.refAt) + cfg.confirmDelay;
+        p.priceConfirmed =
+            ref != 0 && _within(p.price, ref, cfg.maxStepBps) && block.timestamp >= p.confirmedAt;
 
         IFlapConfig fc = IFlapConfig(c.s.flapConfig);
         p.quoteMaxAge = cfg.mintMaxAge;
@@ -228,6 +265,7 @@ library LauncherInfo {
         if (reg.globalMintPaused() || reg.stockMintPaused(stock)) return 2;
         if (!p.priceFresh) return 3;
         if (p.qMkt == 0 || p.quoteAge > p.quoteMaxAge) return 4;
+        if (!p.priceConfirmed) return BLOCKER_PRICE_UNCONFIRMED;
         if (p.matchedLeverage == 0 || p.userX == 0 || p.lev.fullMulDiv(p.price, WAD) < MIN_SEED_USD) return 10;
         if (p.supply < MIN_SUPPLY || p.supply > MAX_SUPPLY || p.poolToken >= p.supply) return 18;
         if (p.supply - p.poolToken > type(uint128).max) return 18;

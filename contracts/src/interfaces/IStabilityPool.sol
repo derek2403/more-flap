@@ -42,6 +42,9 @@ interface IStabilityPool {
     /// @notice Requests a delayed withdrawal (used only when the withdrawal delay is non-zero).
     function requestWithdraw(uint256 amount) external;
 
+    /// @notice Operator version of `requestWithdraw` for `account` (the pool's operator, e.g. the MarketVault).
+    function requestWithdrawFor(address account, uint256 amount) external;
+
     /// @notice Withdraws up to `amount` of the caller's deposit to `to`.
     function withdraw(uint256 amount, address to) external returns (uint256 withdrawn);
 

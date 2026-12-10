@@ -46,18 +46,29 @@ library LauncherOpen {
     error SeedMismatch();
     error LaunchMismatch();
 
-    /// @notice Opens the market and launches its token (SPEC-FLAP §4.7 steps 1-11).
+    /// @notice Opens the market and launches its token (SPEC-FLAP §4.7 steps 1-11). First records the current
+    ///         bStock price against the launch's reference (`LauncherInfo.observe`); when the price is not yet
+    ///         confirmed (`openBlocker() == 5`) it returns without opening, so the observation is kept and a later
+    ///         call can open (review fix, BUILD-NOTES).
     /// @param c Launch configuration.
     /// @param b Escrow book.
     /// @param o Opening record (written here).
     /// @param pots Settlement pots (initialised here).
-    function open(LaunchCfg storage c, Book storage b, Opening storage o, Pots storage pots) external {
-        Plan memory p = LauncherInfo.requireOpenable(c, b);
+    /// @return opened_ True when the market opened; false when only the price was recorded.
+    function open(LaunchCfg storage c, Book storage b, Opening storage o, Pots storage pots)
+        external
+        returns (bool opened_)
+    {
+        LauncherInfo.observe(c, b);
+        Plan memory p = LauncherInfo.plan(c, b);
+        if (p.blocker == BLOCKER_PRICE_UNCONFIRMED) return false;
+        if (p.blocker != 0) LauncherInfo.requireOpenable(c, b); // reverts with the named error
         _record(c, o, p);
         b.launching = true;
         _createAndSeed(c, o, p);
         address t = _launch(c, o);
         _finish(c, b, o, pots, t);
+        opened_ = true;
     }
 
     /// @dev Step 1: store the opening numbers and freeze the vault's tax split (SPEC-FLAP §7.6).

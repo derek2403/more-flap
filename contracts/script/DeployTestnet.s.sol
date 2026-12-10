@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {LaunchVaultAddresses} from "../src/flap/LaunchVaultAddresses.sol";
 import {Script, console2} from "forge-std/Script.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 import {TimelockController} from "@openzeppelin/contracts/governance/TimelockController.sol";
@@ -125,6 +126,11 @@ contract DeployTestnet is Script {
 
     /// @dev SPEC-FLAP §15.3: vault factory at nonce n, launcher factory at n + 1, router at n + 2.
     function _flap(Core memory c, address deployer, address multisig) internal returns (Flap memory f) {
+        // The launcher factory takes hub and Guardian as arguments; they must equal Flap's chain registry, which
+        // the vault factory and vaults use (the factory constructor checks this too).
+        require(
+            PORTAL == LaunchVaultAddresses.hub() && GUARDIAN == LaunchVaultAddresses.guardian(), "Flap registry mismatch"
+        );
         address[] memory routers = new address[](1);
         routers[0] = address(c.swap);
         f.fc = new FlapConfig(address(c.timelock), GUARDIAN, multisig, address(c.risk), WBNB, routers);

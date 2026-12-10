@@ -14,7 +14,8 @@ RUN="${2:-broadcast/DeployTestnet.s.sol/${CHAIN}/dry-run/run-latest.json}"
 [ -f "$RUN" ] || { echo "missing $RUN: run forge script script/DeployTestnet.s.sol first (no --broadcast)"; exit 1; }
 mkdir -p standard-input
 
-# "<path>:<Contract>" for every MORE contract on the Flap side, plus its implementations and libraries.
+# "<path>:<Contract>" for every MORE contract the launcher and vault call or that holds user funds: the Flap
+# side, the core (implementations cloned by the registry, governance, lens) and every linked library.
 TARGETS=(
   "src/launch/MarketLauncherFactory.sol:MarketLauncherFactory"
   "src/launch/MarketVaultFactory.sol:MarketVaultFactory"
@@ -27,6 +28,19 @@ TARGETS=(
   "src/launch/LauncherOpen.sol:LauncherOpen"
   "src/launch/VaultCycleLib.sol:VaultCycleLib"
   "src/launch/MarketVaultInfo.sol:MarketVaultInfo"
+  "src/launch/MarketVaultSchema.sol:MarketVaultSchema"
+  "src/core/MarketRegistry.sol:MarketRegistry"
+  "src/core/RiskConfig.sol:RiskConfig"
+  "src/core/Treasury.sol:Treasury"
+  "src/core/LeveragePool.sol:LeveragePool"
+  "src/core/StabilityPool.sol:StabilityPool"
+  "src/core/DollarToken.sol:DollarToken"
+  "src/core/LeverageToken.sol:LeverageToken"
+  "src/core/MarketLens.sol:MarketLens"
+  "src/libraries/LeverageMath.sol:LeverageMath"
+  "src/libraries/PoolSwapLib.sol:PoolSwapLib"
+  "src/libraries/PriceGuardLib.sol:PriceGuardLib"
+  "lib/openzeppelin-contracts/contracts/governance/TimelockController.sol:TimelockController"
 )
 
 LIBS=$(python3 -I -c 'import json,sys; print(" ".join("--libraries " + l for l in json.load(open(sys.argv[1])).get("libraries", [])))' "$RUN")

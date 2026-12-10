@@ -5,13 +5,12 @@ import {LibString} from "solady/utils/LibString.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
 
-import {VaultUISchema, VaultMethodSchema, FieldDescriptor, ApproveAction} from "../flap/IVaultSchemas.sol";
-
-import {WAD, PoolState, Band, FeeSchedule, Tier} from "../core/MoreTypes.sol";
+import {WAD, PoolState, Band, FeeSchedule, Tier, StockConfig} from "../core/MoreTypes.sol";
 import {ILeveragePool} from "../interfaces/ILeveragePool.sol";
 import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 import {ITreasury} from "../interfaces/ITreasury.sol";
 import {IMarketRegistry} from "../interfaces/IMarketRegistry.sol";
+import {IRiskConfig} from "../interfaces/IRiskConfig.sol";
 
 import {VaultBook} from "./VaultBook.sol";
 import {IFlapTaxToken} from "./interfaces/IFlapTaxToken.sol";
@@ -25,8 +24,8 @@ interface IPoolBand {
 }
 
 /// @title MarketVaultInfo
-/// @notice A MarketVault's `description()`, `vaultUISchema()`, `marketInfo()` and `accountInfo()` (SPEC-FLAP
-///         §7.8-§7.10). External linked library; read-only.
+/// @notice A MarketVault's `description()`, `marketInfo()` and `accountInfo()` (SPEC-FLAP §7.8, §7.9).
+///         External linked library; read-only. The UI schema is in `MarketVaultSchema`.
 library MarketVaultInfo {
     using LibString for uint256;
     using FixedPointMathLib for uint256;
@@ -53,7 +52,13 @@ library MarketVaultInfo {
             ILeveragePool(v.pool).tier() == Tier.X2 ? ", 2x. " : ", 1.5x. "
         );
         string memory b = string.concat(
-            "Tax ", _pct(v.taxBps), " buy and sell, permanent. ", _flapFees(v), " This vault receives the rest: "
+            "Tax ",
+            _pct(v.taxBps),
+            " buy and sell, ",
+            _taxTerm(v.taxToken),
+            ". ",
+            _flapFees(v),
+            " This vault receives the rest: "
         );
         string memory c = string.concat(
             _pct(VaultBook.moreBps(v)),
@@ -64,34 +69,6 @@ library MarketVaultInfo {
             " to the market cushion (staked sUSD owned by the market). Split frozen at open; MORE's share can only fall. "
         );
         return string.concat(a, b, c, _fees(v), _totals(v, s));
-    }
-
-    /// @notice The Vault UI schema (SPEC-FLAP §7.10).
-    /// @return u The schema.
-    function schema() external pure returns (VaultUISchema memory u) {
-        u.vaultType = "MoreMarketVault";
-        u.description = "MORE market vault: mint and redeem the market token 1:1 against xSTOCK, stake sUSD, "
-            "claim yield, pair exit, and keeper actions. Approve the bStock to this vault for deposits.";
-        VaultMethodSchema[] memory m = new VaultMethodSchema[](13);
-        m[0] = _w("depositLeverage", "Mint market tokens with bStock (0.4% fee)", _f2("stockIn", "minOut"), "");
-        m[1] = _w("redeemLeverage", "Redeem market tokens for bStock", _f2("tokenIn", "minStockOut"), "tokenIn");
-        m[2] = _w("depositDollar", "Mint sUSD with bStock and stake it", _f2("stockIn", "minSOut"), "");
-        m[3] = _w("unstake", "Withdraw staked sUSD", _f1("amount"), "");
-        m[4] = _w("redeemDollar", "Redeem sUSD for bStock", _f3("sIn", "minStockOut", "minReserveOut"), "");
-        m[5] = _w("unstakeAndRedeem", "Unstake and redeem sUSD", _f3("amount", "minStockOut", "minReserveOut"), "");
-        m[6] = _w("claimYield", "Claim bStock gains, sUSD and quote rewards", new FieldDescriptor[](0), "");
-        m[7] = _w(
-            "pairExit",
-            "Exit market tokens with the matching sUSD, no price needed",
-            _f3("tokenIn", "minStockOut", "minReserveOut"),
-            "tokenIn"
-        );
-        m[8] = _w("cycle", "Keeper: dispatch, split and convert tax revenue", new FieldDescriptor[](0), "");
-        m[9] = _w("cover", "Keeper: use the cushion while backing is under 100%", new FieldDescriptor[](0), "");
-        m[10] = _w("sync", "Keeper: book quote revenue", new FieldDescriptor[](0), "");
-        m[11] = _r("marketInfo", "Market overview", new FieldDescriptor[](0));
-        m[12] = _r("accountInfo", "Account position", _fa("account"));
-        u.methods = m;
     }
 
     /// @notice Market overview for the Vault UI (SPEC-FLAP §7.8).
@@ -114,8 +91,8 @@ library MarketVaultInfo {
         i.cushionPendingStock = s.pendingCushionStock;
         i.priceAge = st.priceUpdatedAt == 0 ? type(uint256).max : block.timestamp - st.priceUpdatedAt;
         i.redeemOpen = st.mintPriceFresh;
-        i.mintOpen = st.mintPriceFresh && s.inventory > 0 && st.leverage >= st.effBand.buy
-            && !IMarketRegistry(v.registry).mintsPaused(v.pool);
+        i.mintsPaused = IMarketRegistry(v.registry).mintsPaused(v.pool);
+        i.mintOpen = st.mintPriceFresh && s.inventory > 0 && st.leverage >= st.effBand.buy && !i.mintsPaused;
     }
 
     /// @notice One account's position (SPEC-FLAP §7.8).
@@ -163,21 +140,63 @@ library MarketVaultInfo {
         );
     }
 
+    /// @dev Every fee a vault method charges, with the live figures and the MORE fee recipient (review fix).
     function _fees(VaultInit storage v) private view returns (string memory) {
-        FeeSchedule memory f = ITreasury(v.treasury).fees();
-        return string.concat(
-            "Mint and redeem fee ",
+        ITreasury tr = ITreasury(v.treasury);
+        FeeSchedule memory f = tr.fees();
+        string memory more = string.concat(" to MORE (", LibString.toHexString(tr.feeRecipient()), ")");
+        string memory a = string.concat(
+            "Mint fee ",
             _pct(f.mintStakerBps + f.mintTreasuryBps),
-            " each way: ",
+            ": ",
             _pct(f.mintStakerBps),
             " to stakers, ",
             _pct(f.mintTreasuryBps),
-            " to MORE. sUSD redeem fee ",
-            _pct(f.dollarRedeemFeeBps),
-            ". Funding: ",
-            _pct(f.fundingTreasuryBps),
-            " of funding to MORE, the rest to stakers. "
+            more,
+            ". Redeem fee ",
+            _pct(f.redeemStakerBps + f.redeemTreasuryBps),
+            ": ",
+            _pct(f.redeemStakerBps),
+            " to stakers, ",
+            _pct(f.redeemTreasuryBps),
+            more,
+            ". Pair exit fee ",
+            _pct(_pairFeeBps(v, f)),
+            " of the bStock out (redeem fee / target leverage), split the same way. Staker parts go to MORE while nobody is staked. "
         );
+        StockConfig memory c = IRiskConfig(v.riskConfig).config(v.stock);
+        string memory b = string.concat(
+            "sUSD mint: no fee. sUSD redeem fee ",
+            _pct(f.dollarRedeemFeeBps),
+            ", kept in the market; when the price is older than ",
+            uint256(c.mintMaxAge).toString(),
+            " s, a stale spread of ",
+            _pct(c.staleSpreadPerHourBps),
+            " per hour (at most ",
+            _pct(c.maxStaleSpreadBps),
+            ") is added against the redeemer and kept in the market. Funding: ",
+            _pct(f.fundingTreasuryBps),
+            " of funding",
+            more,
+            ", the rest to stakers. "
+        );
+        return string.concat(a, b);
+    }
+
+    /// @dev The pool's price-free pair-exit fee at the live target (LeveragePool `_sizePair`).
+    function _pairFeeBps(VaultInit storage v, FeeSchedule memory f) private view returns (uint256) {
+        uint256 t = ILeveragePool(v.pool).effectiveBand().target;
+        return t == 0 ? 0 : (uint256(f.redeemStakerBps + f.redeemTreasuryBps) * WAD) / t;
+    }
+
+    /// @dev "permanent", or the tax end time read from the token.
+    function _taxTerm(address token) private view returns (string memory) {
+        try IFlapTaxToken(token).taxExpirationTime() returns (uint256 end) {
+            if (end >= block.timestamp + 100 * 365 days) return "permanent";
+            return string.concat("until unix time ", end.toString());
+        } catch {
+            return "duration: see Flap tax info";
+        }
     }
 
     function _totals(VaultInit storage v, VaultState storage s) private view returns (string memory) {
@@ -221,57 +240,5 @@ library MarketVaultInfo {
             ? (frac / 10).toString()
             : (frac < 10 ? string.concat("0", frac.toString()) : frac.toString());
         return string.concat((bps / 100).toString(), ".", f, "%");
-    }
-
-    // =====================================================================
-    // Schema helpers
-    // =====================================================================
-
-    function _w(string memory n, string memory d, FieldDescriptor[] memory inputs, string memory approveField)
-        private
-        pure
-        returns (VaultMethodSchema memory m)
-    {
-        m.name = n;
-        m.description = d;
-        m.inputs = inputs;
-        m.isWriteMethod = true;
-        if (bytes(approveField).length > 0) {
-            m.approvals = new ApproveAction[](1);
-            m.approvals[0] = ApproveAction("taxToken", approveField);
-        }
-    }
-
-    function _r(string memory n, string memory d, FieldDescriptor[] memory inputs)
-        private
-        pure
-        returns (VaultMethodSchema memory m)
-    {
-        m.name = n;
-        m.description = d;
-        m.inputs = inputs;
-    }
-
-    function _f1(string memory a) private pure returns (FieldDescriptor[] memory f) {
-        f = new FieldDescriptor[](1);
-        f[0] = FieldDescriptor(a, "uint256", a, 18);
-    }
-
-    function _f2(string memory a, string memory b) private pure returns (FieldDescriptor[] memory f) {
-        f = new FieldDescriptor[](2);
-        f[0] = FieldDescriptor(a, "uint256", a, 18);
-        f[1] = FieldDescriptor(b, "uint256", b, 18);
-    }
-
-    function _f3(string memory a, string memory b, string memory c) private pure returns (FieldDescriptor[] memory f) {
-        f = new FieldDescriptor[](3);
-        f[0] = FieldDescriptor(a, "uint256", a, 18);
-        f[1] = FieldDescriptor(b, "uint256", b, 18);
-        f[2] = FieldDescriptor(c, "uint256", c, 18);
-    }
-
-    function _fa(string memory a) private pure returns (FieldDescriptor[] memory f) {
-        f = new FieldDescriptor[](1);
-        f[0] = FieldDescriptor(a, "address", a, 0);
     }
 }

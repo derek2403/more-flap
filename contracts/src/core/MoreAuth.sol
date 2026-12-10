@@ -22,9 +22,12 @@ abstract contract MoreAuth {
     error NotAuthorized();
     error ZeroAddress();
     error BadTimelock();
+    error GuardianVetoRemoved();
 
+    /// @dev Timelock only, and only while the Guardian still holds its proposer and canceller roles there: if a
+    ///      timelock operation ever revoked them, no loosening could run until they are restored (review fix).
     modifier onlyTimelock() {
-        if (msg.sender != timelock) revert NotAuthorized();
+        _onlyTimelock();
         _;
     }
 
@@ -41,6 +44,10 @@ abstract contract MoreAuth {
         if (!tl.hasRole(tl.PROPOSER_ROLE(), guardian_) || !tl.hasRole(tl.CANCELLER_ROLE(), guardian_)) {
             revert BadTimelock();
         }
+        // No outside admin (review fix): the deployer and the pauser must not hold the timelock's admin role, so
+        // role changes can only go through the timelock itself, where the Guardian can cancel them.
+        bytes32 admin = tl.DEFAULT_ADMIN_ROLE();
+        if (tl.hasRole(admin, msg.sender) || tl.hasRole(admin, pauser_)) revert BadTimelock();
         timelock = timelock_;
         guardian = guardian_;
         pauser = pauser_;
@@ -53,6 +60,17 @@ abstract contract MoreAuth {
         if (pauser_ == address(0)) revert ZeroAddress();
         pauser = pauser_;
         emit PauserSet(pauser_);
+    }
+
+    /// @notice True while the Guardian holds the proposer and canceller roles on the timelock.
+    function guardianVetoIntact() public view returns (bool) {
+        TimelockController tl = TimelockController(payable(timelock));
+        return tl.hasRole(keccak256("PROPOSER_ROLE"), guardian) && tl.hasRole(keccak256("CANCELLER_ROLE"), guardian);
+    }
+
+    function _onlyTimelock() internal view {
+        if (msg.sender != timelock) revert NotAuthorized();
+        if (!guardianVetoIntact()) revert GuardianVetoRemoved();
     }
 
     /// @dev True when the caller may tighten (pauser, timelock or Guardian).

@@ -14,4 +14,7 @@ interface IFlapTaxToken {
 
     /// @notice max(buyTaxRate, sellTaxRate), bps.
     function taxRate() external view returns (uint256);
+
+    /// @notice When the tax ends (launch time + taxDuration).
+    function taxExpirationTime() external view returns (uint256);
 }

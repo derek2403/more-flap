@@ -33,6 +33,8 @@ uint256 constant FLOOR_USD = 750e18;
 uint256 constant MIN_SEED_USD = 10e18;
 /// @dev Most accounts one `settleMany` call may settle (keeps every loop bounded).
 uint256 constant MAX_SETTLE_BATCH = 256;
+/// @dev `openBlocker()` code: the bStock price has not held near one level for `confirmDelay` (temporary).
+uint256 constant BLOCKER_PRICE_UNCONFIRMED = 5;
 
 // =========================================================================
 // Launch configuration (the ABI of Portal.newLauncher's `data`)
@@ -160,6 +162,10 @@ struct Book {
     bool aborted;
     bool launching;
     bool opened;
+    // Reference price for `open()` (review fix, BUILD-NOTES): the first fresh bStock price seen at its current
+    // level, and when it was first seen. `open()` needs a price within `maxStepBps` of it, `confirmDelay` old.
+    uint64 refAt;
+    uint256 refPrice;
 }
 
 /// @notice Written once by `open()`.
@@ -215,6 +221,8 @@ struct Plan {
     uint256 quoteMaxAge;
     uint256 qMkt;
     uint256 qFlap;
+    bool priceConfirmed;
+    uint256 confirmedAt;
     uint16 multiplierBps;
     uint256 capEff;
     uint256 supply;
