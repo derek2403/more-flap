@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
-import {LaunchForkMoreTest} from "./LaunchMore.fork.t.sol";
+import {LaunchForkTestnetTest} from "./TestnetScenarios.fork.t.sol";
 
-/// @notice The launch fork scenarios on BSC testnet (chain 97). RPC: `BSC_TESTNET_RPC_URL`, default the public node.
-contract LaunchBSCTestForkTest is LaunchForkMoreTest {
+/// @notice The launch fork scenarios on BSC testnet (chain 97), FT-01 to FT-31 (the testnet-only ones are in
+///         `TestnetScenarios.fork.t.sol`). RPC: `BSC_TESTNET_RPC_URL`, default the public node.
+contract LaunchBSCTestForkTest is LaunchForkTestnetTest {
     function _usdQuote() internal pure override returns (address) {
         return 0x190C989D5665a0e404B444b53CAE9AbCfb600157; // testnet "USD", enabled at the Portal at $1
     }

@@ -304,6 +304,135 @@ abstract contract LaunchForkTest is LaunchForkBase {
         assertEq(ITokenDock(DOCK_ROUTER).balanceOf(token, address(vault)), vault.inventory(), "dock = inventory");
     }
 
+    /// @dev I-01, I-02, I-03 with the real token and Token Dock.
+    function _checkInvariants(string memory where) internal view {
+        uint256 x = _xSupply();
+        assertEq(vault.inventory() + x, 400_000e18, string.concat("I-01 1:1 backing ", where));
+        assertEq(IERC20(pool.leverageToken()).balanceOf(address(vault)), x, string.concat("I-01 xSTOCK ", where));
+        assertEq(IERC20(token).totalSupply(), 400_000e18, string.concat("I-02 supply ", where));
+        assertGe(
+            IERC20(token).balanceOf(address(vault)) + ITokenDock(DOCK_ROUTER).balanceOf(token, address(vault)),
+            vault.inventory(),
+            string.concat("I-03 held >= inventory ", where)
+        );
+    }
+
+    /// @dev TEST-PLAN FT-09: 20 random steps of vault mints and redeems, sUSD deposits, pool buys and sells and
+    ///      pair exits (deterministic seed); I-01..I-03 after every step.
+    function test_FT09_randomSteps() public {
+        _openF2X();
+        address[] memory a = new address[](4);
+        (a[0], a[1], a[2], a[3]) = (alice, bob, carol, dave);
+        launcher.settleMany(a);
+        address[2] memory users = [alice, carol];
+        for (uint256 i; i < 2; ++i) {
+            stock.mint(users[i], 500e18);
+            vm.startPrank(users[i]);
+            stock.approve(address(vault), type(uint256).max);
+            IERC20(token).approve(address(vault), type(uint256).max);
+            vm.stopPrank();
+        }
+        vm.deal(trader, 100 ether);
+        _checkInvariants("at open");
+        uint256[6] memory done;
+        for (uint256 i; i < 20; ++i) {
+            uint256 r = uint256(keccak256(abi.encode("FT-09", i)));
+            uint256 kind = r % 6;
+            uint256 amt = 1e18 + (r >> 8) % 4e18;
+            _ft09Step(kind, amt, r);
+            ++done[kind];
+            _checkInvariants(vm.toString(i));
+        }
+        for (uint256 k; k < 6; ++k) {
+            assertGt(done[k], 0, "every step kind ran");
+        }
+    }
+
+    /// @dev bStock (at most `amt`) a mint of one side can take while L stays inside [1.9, 2.05], well within
+    ///      the mint gates (buy line 1.85, sell line 2.1); 0 if none.
+    function _fit(bool lev, uint256 amt) internal view returns (uint256) {
+        PoolState memory s = pool.state();
+        uint256 e = uint256(s.equityUsd);
+        uint256 v = s.valueUsd;
+        uint256 roomUsd;
+        if (lev) roomUsd = v * 1e18 > 1.9e18 * e ? (v * 1e18 - 1.9e18 * e) / 0.9e18 : 0;
+        else roomUsd = 2.05e18 * e > v * 1e18 ? (2.05e18 * e - v * 1e18) / 1e18 : 0;
+        uint256 room = roomUsd * 1e18 / s.price;
+        return amt < room ? amt : room;
+    }
+
+    /// @dev A mint on the side `lev`, or on the other side when that one has no room.
+    function _ft09Mint(address who, bool lev, uint256 amt) internal returns (uint256 t) {
+        uint256 a = _fit(lev, amt);
+        if (a < 1e15) (lev, a) = (!lev, _fit(!lev, amt));
+        vm.prank(who);
+        if (lev) t = vault.depositLeverage(a, 0);
+        else vault.depositDollar(a, 0);
+    }
+
+    function _ft09Step(uint256 kind, uint256 amt, uint256 r) internal {
+        if (kind == 0) {
+            _ft09Mint(alice, true, amt);
+        } else if (kind == 1) {
+            uint256 bal = IERC20(token).balanceOf(alice);
+            vm.prank(alice);
+            vault.redeemLeverage(bal * (10 + (r >> 16) % 30) / 100, 0);
+        } else if (kind == 2) {
+            _ft09Mint(carol, false, amt);
+        } else if (kind == 3) {
+            vm.startPrank(trader);
+            _buy(amt / 4);
+            vm.stopPrank();
+        } else if (kind == 4) {
+            uint256 tb = IERC20(token).balanceOf(trader);
+            vm.startPrank(trader);
+            if (tb > 0) _sell(tb * 40 / 100);
+            else _buy(amt / 4);
+            vm.stopPrank();
+        } else {
+            _ft09Mint(carol, true, amt);
+            uint256 t = IERC20(token).balanceOf(carol) / 4;
+            vm.prank(carol);
+            if (t > 0) vault.pairExit(t, 0, 0);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // FT-10 vault mints deliver exactly the computed amount; a pool buy loses exactly 1% to tax
+    // ------------------------------------------------------------------
+
+    function test_FT10_vaultUntaxedPoolTaxed() public {
+        _openF2X();
+        launcher.settle(alice);
+        PoolState memory s = pool.state();
+        uint256 stockIn = 10e18;
+        uint256 net = stockIn - (stockIn * 40 + 9999) / 10_000; // 0.4% mint fee, rounded up
+        uint256 vUp = (pool.collateral() * s.price + 1e18 - 1) / 1e18;
+        uint256 expected = (net * s.price / 1e18) * _xSupply() / (vUp - s.dollarSupply);
+        stock.mint(alice, stockIn);
+        vm.startPrank(alice);
+        stock.approve(address(vault), stockIn);
+        uint256 b0 = IERC20(token).balanceOf(alice);
+        uint256 out = vault.depositLeverage(stockIn, 0);
+        vm.stopPrank();
+        assertEq(out, expected, "the computed amount");
+        assertEq(IERC20(token).balanceOf(alice) - b0, expected, "delivered untaxed");
+
+        address pair = IFlapTaxToken(token).mainPool();
+        vm.warp(block.timestamp + 601);
+        _pinBnb(450e8);
+        vm.deal(trader, 10 ether);
+        uint256 p0 = IERC20(token).balanceOf(pair);
+        uint256 t0 = IERC20(token).balanceOf(trader);
+        vm.startPrank(trader);
+        _buy(1 ether);
+        vm.stopPrank();
+        uint256 fromPair = p0 - IERC20(token).balanceOf(pair);
+        uint256 got = IERC20(token).balanceOf(trader) - t0;
+        assertGt(fromPair, 0);
+        _approx(fromPair - got, fromPair / 100, 1, "pool buy taxed exactly 1%");
+    }
+
     // ------------------------------------------------------------------
     // FT-11 tax arrives at the vault and is split 0 / 80 / 20
     // ------------------------------------------------------------------
@@ -524,6 +653,14 @@ abstract contract LaunchForkTest is LaunchForkBase {
         (ok,) = address(vault).call("");
         assertTrue(ok);
         assertEq(vault.accounting().unsplitQuote, 50e18, "booked once");
+        // conversion route [USD/USDT, bStock] works
+        _warp(block.timestamp);
+        vm.prank(keeper);
+        CycleReport memory r = vault.cycle();
+        assertEq(r.split, 50e18, "split once");
+        assertEq(r.quoteIn, 50e18, "converted through the ERC-20 route (under the chunk cap)");
+        _approx(r.stockOut, uint256(50e18) * 1e18 / 130e18, 1e6, "at the oracle price");
+        assertEq(vault.accountedQuote(), IERC20(q).balanceOf(address(vault)), "baseline follows the outflow");
     }
 }
 

@@ -6,8 +6,10 @@ import "./LaunchMore.fork.t.sol";
 /// @notice The launch fork scenarios on BNB Chain mainnet (chain 56). RPC: `BSC_RPC_URL`, default the public node.
 ///         Live Portal, token implementation, Token Dock, WBNB, PancakeSwap V2 router, Chainlink BNB/USD (pinned
 ///         to $450), USDT as the ERC-20 quote, the mainnet Flap Guardian. The bStock is a `MockBStock` with a
-///         `MockFeed` at $130 and conversion goes through `MockSwapRouter`, as on testnet (BUILD-NOTES); FM-01
-///         reads the real NVDAB's Portal quote status.
+///         `MockFeed` at $130 and conversion goes through `MockSwapRouter`, as on testnet (BUILD-NOTES), so this
+///         subclass runs every testnet scenario against the mainnet Portal. The scenarios with the real NVDAB, the
+///         real Atlas feed and the PancakeSwap V3 routes (TEST-PLAN "both" rows, FM-01, FM-02) are in
+///         `MainnetLaunch.BSC.fork.t.sol` and `MainnetRoutes.BSC.fork.t.sol` (base `MainnetForkBase.sol`).
 contract LaunchBSCForkTest is LaunchForkMoreTest {
     address internal constant USDT = 0x55d398326f99059fF775485246999027B3197955;
     address internal constant NVDAB = 0x02Fca66C1D1aFB4E2A7884261eB00F63598a7436;
