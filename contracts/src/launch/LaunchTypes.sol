@@ -166,6 +166,9 @@ struct Book {
     // level, and when it was first seen. `open()` needs a price within `maxStepBps` of it, `confirmDelay` old.
     uint64 refAt;
     uint256 refPrice;
+    // Launch fee kept by `open()` because the transfer to the fee recipient failed (bStock freeze); counted in
+    // `stockAccounted` until `payLaunchFee()` sends it (review fix, finding 23).
+    uint256 launchFeeOwed;
 }
 
 /// @notice Written once by `open()`.

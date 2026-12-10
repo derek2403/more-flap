@@ -65,7 +65,7 @@ library LauncherOpen {
         if (p.blocker != 0) LauncherInfo.requireOpenable(c, b); // reverts with the named error
         _record(c, o, p);
         b.launching = true;
-        _createAndSeed(c, o, p);
+        _createAndSeed(c, b, o, p);
         address t = _launch(c, o);
         _finish(c, b, o, pots, t);
         opened_ = true;
@@ -96,7 +96,7 @@ library LauncherOpen {
     }
 
     /// @dev Steps 2-7: market, bind to the predicted vault, launch fee, seed, stake the dollar side.
-    function _createAndSeed(LaunchCfg storage c, Opening storage o, Plan memory p) private {
+    function _createAndSeed(LaunchCfg storage c, Book storage b, Opening storage o, Plan memory p) private {
         address q = c.quoteToken;
         address extra = q == address(0) ? IFlapConfig(c.s.flapConfig).wbnb() : (q == c.stock ? address(0) : q);
         MarketAddresses memory m = IMarketRegistry(c.s.registry)
@@ -122,7 +122,11 @@ library LauncherOpen {
         ILeveragePool pool = ILeveragePool(m.pool);
         pool.bind(o.vault, o.vault);
         pool.setOperatorBlocked(true);
-        if (p.launchFee > 0) c.stock.safeTransfer(ITreasury(c.s.treasury).feeRecipient(), p.launchFee);
+        // A bStock freeze of the fee recipient must not block open(): on a failed transfer the fee stays here,
+        // accounted, until `payLaunchFee()` sends it (review fix, finding 23).
+        if (p.launchFee > 0 && !_tryTransfer(c.stock, ITreasury(c.s.treasury).feeRecipient(), p.launchFee)) {
+            b.launchFeeOwed = p.launchFee;
+        }
         c.stock.safeApprove(m.pool, p.lev + p.matchedDollar);
         (uint256 x, uint256 s) = pool.seed(p.lev, p.matchedDollar, o.vault, address(this));
         if (x != p.xOut) revert SeedMismatch();
@@ -194,11 +198,19 @@ library LauncherOpen {
         pots.creatorStockRefund = (b.feeBudget - o.launchFee) + (b.backingStock - o.backingUsed);
         uint256 used = o.matchedLeverage + o.backingUsed + o.matchedDollar + o.launchFee;
         if (c.quoteToken == c.stock) used += o.poolQuote;
-        b.stockAccounted -= used;
+        b.stockAccounted -= used - b.launchFeeOwed;
         b.opened = true;
         b.launching = false;
         IMarketLauncherFactory(c.factory).recordOpen(t);
         _emitOpened(o);
+    }
+
+    /// @dev ERC-20 transfer that reports failure instead of reverting (no return data counts as success).
+    function _tryTransfer(address token, address to, uint256 amount) private returns (bool ok) {
+        bytes memory ret;
+        (ok, ret) = token.call(abi.encodeWithSelector(0xa9059cbb, to, amount));
+        if (ok && ret.length > 0) ok = ret.length >= 32 && abi.decode(ret, (uint256)) == 1;
+        if (ok && ret.length == 0) ok = token.code.length > 0;
     }
 
     function _emitOpened(Opening storage o) private {

@@ -125,7 +125,7 @@ contract FlapConfig is MoreAuth, IFlapConfig {
     /// @inheritdoc IFlapConfig
     function setStockQuoteEnabled(bool enabled) external {
         if (enabled) {
-            if (msg.sender != timelock) revert NotAuthorized();
+            _onlyTimelock(); // loosening: needs the Guardian's veto intact (review fix, finding 15)
         } else if (!_isPauser()) {
             revert NotAuthorized();
         }

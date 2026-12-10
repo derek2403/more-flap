@@ -54,7 +54,7 @@ contract RiskConfig is MoreAuth, IRiskConfig {
     function setListed(address stock, bool listed) external {
         StockConfig storage c = _known(stock);
         if (listed) {
-            if (msg.sender != timelock) revert NotAuthorized();
+            _onlyTimelock(); // loosening: also needs the Guardian's veto intact (review fix)
         } else if (!_isPauser()) {
             revert NotAuthorized();
         }
@@ -200,8 +200,8 @@ contract RiskConfig is MoreAuth, IRiskConfig {
             c.ceilingTarget = ceiling;
             c.ceilingSetAt = uint64(block.timestamp);
         } else {
-            // Raise (or keep): timelock only, applies at once.
-            if (msg.sender != timelock) revert NotAuthorized();
+            // Raise (or keep): timelock only, with the Guardian's veto intact; applies at once.
+            _onlyTimelock();
             c.ceilingFrom = ceiling;
             c.ceilingTarget = ceiling;
             c.ceilingSetAt = uint64(block.timestamp);
@@ -214,8 +214,8 @@ contract RiskConfig is MoreAuth, IRiskConfig {
         StockConfig storage c = _known(stock);
         if (cap < c.maxMarketValueUsd) {
             if (!_isPauser()) revert NotAuthorized();
-        } else if (msg.sender != timelock) {
-            revert NotAuthorized();
+        } else {
+            _onlyTimelock();
         }
         emit StockConfigChanged(stock, "maxMarketValueUsd", c.maxMarketValueUsd, cap);
         c.maxMarketValueUsd = cap;

@@ -12,6 +12,7 @@ import {LauncherDescription} from "../flap/LauncherHelper.sol";
 import {Tier} from "../core/MoreTypes.sol";
 import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 import {IRiskConfig} from "../interfaces/IRiskConfig.sol";
+import {ITreasury} from "../interfaces/ITreasury.sol";
 
 import "./LaunchTypes.sol";
 import {LaunchMath} from "./LaunchMath.sol";
@@ -54,6 +55,7 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
     event Settled(address indexed account, uint256 tokenOut, uint256 stakeMoved);
     event Refunded(address indexed account, address indexed to, uint256 stock, uint256 quote);
     event Rescued(address indexed token, address indexed to, uint256 amount);
+    event LaunchFeePaid(address indexed to, uint256 amount);
 
     error NotFactory();
     error NotCreator();
@@ -301,6 +303,18 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
     ///         price and returns; call again once `confirmDelay` has passed (review fix, BUILD-NOTES).
     function open() external nonReentrant {
         LauncherOpen.open(_c, _b, _o, _p);
+    }
+
+    /// @notice Sends a launch fee that `open()` could not pay (the bStock blocked the fee recipient) to the
+    ///         Treasury's current fee recipient. Permissionless; reverts while the transfer still fails.
+    function payLaunchFee() external nonReentrant {
+        uint256 f = _b.launchFeeOwed;
+        if (f == 0) revert NothingToWithdraw();
+        _b.launchFeeOwed = 0;
+        _b.stockAccounted -= f;
+        address to = ITreasury(_c.s.treasury).feeRecipient();
+        _c.stock.safeTransfer(to, f);
+        emit LaunchFeePaid(to, f);
     }
 
     /// @inheritdoc IMarketLauncher
@@ -655,6 +669,11 @@ contract MarketLauncher is LauncherBase, Initializable, ReentrancyGuardTransient
     /// @notice bStock this launcher owes to anyone (escrow, budgets, refunds).
     function stockAccounted() external view returns (uint256) {
         return _b.stockAccounted;
+    }
+
+    /// @notice Launch fee held because the bStock blocked the fee recipient at open (0 normally).
+    function launchFeeOwed() external view returns (uint256) {
+        return _b.launchFeeOwed;
     }
 
     /// @notice The market's contracts and vault (0 before open).
