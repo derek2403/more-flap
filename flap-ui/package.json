@@ -8,5 +8,9 @@
   "engines": {
     "node": ">=20"
   },
-  "scripts": {}
+  "scripts": {
+    "launcher:abi": "node scripts/launcher-abi.mjs",
+    "build:launcher": "node scripts/build-launcher.mjs",
+    "build:vault": "node scripts/build-vault.mjs"
+  }
 }

@@ -1,0 +1,26 @@
+{
+  "artifactId": "vaultui_more-market_01M9FEAP2MY8J2E8QKHQ33S7K7",
+  "name": "MORE Market",
+  "layout": "fullscreen",
+  "match": {
+    "bindings": [
+      {
+        "chainId": 97,
+        "factoryAddress": "0xb89113e16c78989b7bccf5d0e13e99bf2c58dc32",
+        "tokenAddresses": [
+          "0xf8ac72e7adefbce6ff22d9a9238512933e247777"
+        ],
+        "externalContracts": [
+          {
+            "address": "0x000000000000000000000000000000000000b570",
+            "label": "bStock mNVDAB"
+          }
+        ]
+      }
+    ]
+  },
+  "i18n": [
+    "zh",
+    "en"
+  ]
+}
