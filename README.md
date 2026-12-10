@@ -20,6 +20,27 @@ a Chinese summary first, is in [docs/MECHANISM.md](docs/MECHANISM.md).
 Status: built and tested locally. **Nothing is deployed or audited**, and no transaction has been sent
 to any chain. The contract addresses in the UI sources are placeholders.
 
+
+## BSC testnet deployment
+
+Deployed on 2026-12-10 from `0xCcFbc2c07B5EB353E190f82394a7899647505e51`. Every address and transaction is in
+[deployments/97.json](deployments/97.json). Main contracts:
+
+| Contract | Address |
+|---|---|
+| MarketLauncherFactory (Flap launcher factory) | `0x0780EEc2795eBd5969B27205E89141877A6100C0` |
+| MarketVaultFactory (Flap vault factory) | `0x955C7a284Aa0091029668E2b283e622Cb10822F4` |
+| MarketRouter | `0x0e0669a9120a13194C0DAA8c3E0539376EedF9a9` |
+| MarketRegistry | `0x52C65d7318611d459E995127090C31bDa9DE6726` |
+| MarketLens | `0x83aB192aDf64376296fba00BF58Ee4B72126fe3d` |
+| FlapConfig | `0x43C347561FFFA9F8b0107AAcAA150F3df43465f4` |
+| TimelockController (24 h) | `0xF8D90F8F67c0a0cfA314D57D24a90F8F4580eB47` |
+| Mock bStock mNVDAB / mock feed | `0x01AD118aB67f6C47c6DdAc8B2f570E4788567aB7` / `0x20671d93e12674455Ec433cFA542701072d38031` |
+
+Before the first launch: the setup batch (quotes, routes, creator authority) becomes executable through the
+timelock at 2026-12-11 15:04 UTC; Flap must enable both factories on the Portal; the mock feed needs a price
+keeper (mints need a price under 120 s old).
+
 ## Folder map
 
 | Path | Contents |
