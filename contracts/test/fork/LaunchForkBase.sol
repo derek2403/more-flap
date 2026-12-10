@@ -214,6 +214,7 @@ abstract contract LaunchForkBase is Test {
             mintTreasuryBps: 10,
             redeemStakerBps: 30,
             redeemTreasuryBps: 10,
+            dollarMintFeeBps: 10,
             dollarRedeemFeeBps: 10,
             fundingTreasuryBps: 1000,
             launchFeeBps: 100,

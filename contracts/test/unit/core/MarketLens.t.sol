@@ -15,13 +15,15 @@ contract MarketLensTest is CoreFixture {
     }
 
     function test_quoteMintDollar() public {
-        (uint256 q, bool ok, uint256 age) = lens.quoteMintDollar(address(pool), 3e18);
+        (uint256 q, bool ok, uint256 age, uint256 fee) = lens.quoteMintDollar(address(pool), 3e18);
         assertTrue(ok);
         assertEq(age, 0);
+        assertEq(fee, 0.3e18); // 0.1% of $300
+        assertEq(q, 299.7e18);
         _fund(bob, 3e18, address(pool));
         vm.prank(bob);
         assertEq(pool.mintDollar(3e18, 0, bob), q);
-        (, bool tooMuch,) = lens.quoteMintDollar(address(pool), 50e18);
+        (, bool tooMuch,,) = lens.quoteMintDollar(address(pool), 50e18);
         assertFalse(tooMuch);
     }
 
@@ -70,12 +72,12 @@ contract MarketLensTest is CoreFixture {
     function test_quote_disallowedWhenPausedOrStale() public {
         vm.prank(multisig);
         registry.setGlobalMintPaused(true);
-        (, bool ok,) = lens.quoteMintDollar(address(pool), 1e18);
+        (, bool ok,,) = lens.quoteMintDollar(address(pool), 1e18);
         assertFalse(ok);
         vm.prank(multisig);
         registry.setGlobalMintPaused(false);
         vm.warp(block.timestamp + 121);
-        (, ok,) = lens.quoteMintDollar(address(pool), 1e18);
+        (, ok,,) = lens.quoteMintDollar(address(pool), 1e18);
         assertFalse(ok);
         (,,, bool ok2,) = lens.quoteRedeemLeverage(address(pool), 1e18);
         assertFalse(ok2);

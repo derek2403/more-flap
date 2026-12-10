@@ -371,7 +371,16 @@ contract ReviewFixesVaultTest is LaunchFixture {
             _has(d, string.concat("to MORE (", LibString.toHexString(treasury.feeRecipient()), ")")), "recipient"
         );
         assertTrue(_has(d, "Tax 1% buy and sell, permanent."), "tax term from the token");
-        assertTrue(_has(d, "sUSD mint: no fee."), "sUSD mint");
+        assertTrue(_has(d, "sUSD mint fee 0.1%, kept in the market"), "sUSD mint fee");
+        assertTrue(_has(d, "staking and unstaking sUSD are free"), "staking free");
+    }
+
+    /// @dev Finding 20: the vault's `marketInfo()` and `description()` report the live sUSD mint fee.
+    function test_F20_vaultReportsSusdMintFee() public {
+        assertEq(mv.marketInfo().fees.dollarMintFeeBps, 10, "marketInfo: default 10 bps");
+        _setDollarMintFee(25);
+        assertEq(mv.marketInfo().fees.dollarMintFeeBps, 25, "marketInfo follows the Treasury");
+        assertTrue(_has(mv.description(), "sUSD mint fee 0.25%, kept in the market"), "description follows");
     }
 
     // ------------------------------------------------------------------
@@ -380,11 +389,11 @@ contract ReviewFixesVaultTest is LaunchFixture {
 
     function test_R15_schemaOutputsAndLabels() public {
         VaultUISchema memory u = mv.vaultUISchema();
-        assertEq(u.methods[11].outputs.length, 47, "marketInfo outputs");
+        assertEq(u.methods[11].outputs.length, 48, "marketInfo outputs");
         assertEq(u.methods[12].outputs.length, 8, "accountInfo outputs");
         (bool ok, bytes memory ret) = address(mv).staticcall(abi.encodeWithSignature("marketInfo()"));
         assertTrue(ok);
-        assertEq(ret.length, 47 * 32, "static tuple: one word per output");
+        assertEq(ret.length, 48 * 32, "static tuple: one word per output");
         (ok, ret) = address(mv).staticcall(abi.encodeWithSignature("accountInfo(address)", alice));
         assertEq(ret.length, 8 * 32, "accountInfo: one word per output");
         for (uint256 i; i < u.methods.length; ++i) {

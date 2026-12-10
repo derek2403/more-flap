@@ -77,9 +77,9 @@ contract VaultRevenueTest is LaunchFixture {
         // one $1,000 chunk at $450/BNB, oracle-bounded
         _approx(r.quoteIn, uint256(1000e18) * 1e18 / 450e18, 1, "chunk cap");
         _approx(r.stockOut, uint256(1000e18) * 1e18 / 130e18, 1e6, "7.6923 bStock");
-        _approx(r.stakerSusd, 800e18, 1e6, "stakers' 80% -> 800 sUSD streamed");
-        _approx(r.cushionSusd, 200e18, 1e6, "cushion 20% -> 200 sUSD staked");
-        _approx(sp.depositOf(address(mv)), 200e18, 1e6, "vault's own position");
+        _approx(r.stakerSusd, 799.2e18, 1e6, "stakers' 80% -> 800 sUSD less the 0.1% mint fee, streamed");
+        _approx(r.cushionSusd, 199.8e18, 1e6, "cushion 20% -> 200 sUSD less the 0.1% mint fee, staked");
+        _approx(sp.depositOf(address(mv)), 199.8e18, 1e6, "vault's own position");
         assertEq(r.skippedMask, 0, "nothing skipped");
         (,, uint256 sq, uint256 cq, uint256 ss, uint256 cs) = mv.pendingRevenue();
         _approx(sq + cq, 10 ether - r.quoteIn, 1, "rest waits");

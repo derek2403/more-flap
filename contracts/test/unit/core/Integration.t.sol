@@ -50,11 +50,11 @@ contract IntegrationTest is CoreFixture {
     function test_mintDollarAndStake() public {
         _fund(bob, 5e18, address(pool));
         vm.prank(bob);
-        uint256 sOut = pool.mintDollarAndStake(5e18, 500e18, dave);
-        assertEq(sOut, 500e18);
-        assertEq(sp.depositOf(dave), 500e18);
+        uint256 sOut = pool.mintDollarAndStake(5e18, 499.5e18, dave);
+        assertEq(sOut, 499.5e18); // $500 less the 0.1% sUSD mint fee; staking itself is free
+        assertEq(sp.depositOf(dave), 499.5e18);
         assertEq(sUSD.balanceOf(dave), 0);
-        assertEq(sp.totalDeposits(), 5500e18);
+        assertEq(sp.totalDeposits(), 5499.5e18);
         vm.prank(bob);
         vm.expectRevert(ILeveragePool.ZeroAddress.selector);
         pool.mintDollarAndStake(1e18, 0, address(0));

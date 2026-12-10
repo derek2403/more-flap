@@ -107,6 +107,7 @@ abstract contract CoreFixture is Test {
             mintTreasuryBps: 10,
             redeemStakerBps: 30,
             redeemTreasuryBps: 10,
+            dollarMintFeeBps: 10,
             dollarRedeemFeeBps: 10,
             fundingTreasuryBps: 1000,
             launchFeeBps: 100,
@@ -117,6 +118,14 @@ abstract contract CoreFixture is Test {
             fundingAtTarget: 0.08e18,
             fundingAtSell: 0.02e18
         });
+    }
+
+    /// @dev Sets the sUSD mint fee through the timelock's own call (the 24 h path is in `SusdMintFee.t.sol`).
+    function _setDollarMintFee(uint16 bps) internal {
+        FeeSchedule memory f = treasury.fees();
+        f.dollarMintFeeBps = bps;
+        vm.prank(address(timelock));
+        treasury.setFees(f);
     }
 
     function _stockCfg(address feed_) internal pure returns (StockConfig memory c) {

@@ -80,8 +80,13 @@ abstract contract LaunchForkTestnetTest is LaunchForkMoreTest {
         _settleAll();
         _fillToCap();
         _approx(pool.state().valueUsd, 100_000e18, 1e13, "V at the $100,000 cap");
-        _approx(_xSupply(), 50_000e18, 1e13, "FFULL X 50,000");
-        _approx(vault.inventory(), 350_000e18, 1e13, "FFULL inventory 350,000");
+        // The 0.1% sUSD mint fee stays in the pool as equity, so NAV ends a little above $1 and the fill mints a
+        // little under 50,000 X (49,998.94 on this path); X plus the inventory is still the 400,000 supply.
+        uint256 xFull = _xSupply();
+        assertLe(xFull, 50_000e18, "FFULL X at most 50,000 (the sUSD mint fee raises NAV)");
+        _approx(xFull, 50_000e18, 5e18, "FFULL X 50,000 within 0.01%");
+        _approx(vault.inventory() + xFull, 400_000e18, 1e13, "FFULL X + inventory 400,000");
+        assertGt(pool.state().nav, 1e18, "sUSD mint fees kept in the pool raise NAV");
         assertEq(vault.marketInfo().navAtExhaustion, 0.125e18, "navAtExhaustion 0.125");
         _approx(pool.state().leverage, 2e18, 1e15, "filled at target");
         _assertBacking("I-01 at the cap");
@@ -139,8 +144,9 @@ abstract contract LaunchForkTestnetTest is LaunchForkMoreTest {
         uint256 minOut = fair * (10_000 - rt.maxSlippageBps) / 10_000;
         assertGe(r.stockOut, minOut, "output >= the oracle-bounded minOut");
         _approx(r.stockOut, fair, 1e6, "filled at the oracle prices");
-        _approx(r.stakerSusd, r.stockOut * 8000 / 10_000 * 130, 1e9, "stakers' 80% minted as sUSD");
-        _approx(r.cushionSusd, r.stockOut * 2000 / 10_000 * 130, 1e9, "cushion 20% minted as sUSD");
+        // sUSD minted at $130 less the 0.1% sUSD mint fee (kept in the pool).
+        _approx(r.stakerSusd, r.stockOut * 8000 / 10_000 * 130 * 999 / 1000, 1e9, "stakers' 80% minted as sUSD");
+        _approx(r.cushionSusd, r.stockOut * 2000 / 10_000 * 130 * 999 / 1000, 1e9, "cushion 20% minted as sUSD");
         (uint256 staked,) = vault.cushion();
         assertEq(staked, sp.depositOf(address(vault)), "cushion staked in the vault's own position");
         _approx(staked, r.cushionSusd, 1, "the whole cushion sUSD staked");
@@ -248,7 +254,7 @@ abstract contract LaunchForkTestnetTest is LaunchForkMoreTest {
         vault.depositLeverage(1e18, 0);
         vm.prank(bob);
         uint256 sOut = vault.depositDollar(5e18, 0);
-        assertEq(sOut, 5e18 * 143, "sUSD mints still open (they raise L)");
+        assertEq(sOut, 5e18 * 143 * 999 / 1000, "sUSD mints still open (they raise L); 0.1% mint fee");
 
         // -30% (91): sell zone again; the StabilityPool takes it back to 2.0
         _moveTo(91e18);

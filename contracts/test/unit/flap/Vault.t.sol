@@ -91,11 +91,11 @@ contract VaultTest is LaunchFixture {
         _fund(alice, 10e18, address(mv));
         vm.prank(alice);
         uint256 s = mv.depositDollar(5e18, 0);
-        assertEq(s, 650e18, "5 x $130, no fee");
-        assertEq(sp.depositOf(alice), 650e18, "staked for alice");
+        assertEq(s, 649.35e18, "5 x $130 less the 0.1% sUSD mint fee");
+        assertEq(sp.depositOf(alice), 649.35e18, "staked for alice, staking free");
         vm.prank(alice);
         mv.depositDollarFor(bob, 5e18, 0);
-        assertEq(sp.depositOf(bob), 650e18, "a gift to bob");
+        assertEq(sp.depositOf(bob), 649.35e18, "a gift to bob");
         assertEq(stock.balanceOf(address(mv)), 0, "vault keeps nothing");
     }
 
@@ -219,7 +219,7 @@ contract VaultTest is LaunchFixture {
         _fund(bob, 1e18, address(router));
         vm.prank(bob);
         router.depositDollar(address(mv), 1e18, 0);
-        assertEq(sp.depositOf(bob), 130e18, "stake for the caller");
+        assertEq(sp.depositOf(bob), 129.87e18, "stake for the caller (0.1% sUSD mint fee)");
         vm.prank(alice);
         nvda.transfer(dave, 100e18);
         vm.startPrank(dave);

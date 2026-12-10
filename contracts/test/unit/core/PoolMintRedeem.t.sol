@@ -21,8 +21,9 @@ contract PoolMintRedeemTest is CoreFixture {
     // ------------------------------------------------------------------
 
     function test_mintDollar_headroomToSellLine() public {
+        // SPEC-CORE §11.6 without the fee: $1,000 of sUSD lands exactly on 2.10.
+        _setDollarMintFee(0);
         _fund(alice, 20e18, address(pool));
-        // $1,000 of sUSD lands exactly on 2.10.
         vm.prank(alice);
         uint256 sOut = pool.mintDollar(10e18, 1000e18, alice);
         assertEq(sOut, 1000e18);
@@ -32,10 +33,22 @@ contract PoolMintRedeemTest is CoreFixture {
     }
 
     function test_mintDollar_oneWeiPastSellLine_reverts() public {
+        _setDollarMintFee(0);
         _fund(alice, 20e18, address(pool));
         vm.prank(alice);
         vm.expectRevert(ILeveragePool.LeverageTooHigh.selector);
         pool.mintDollar(10e18 + 1, 0, alice);
+    }
+
+    function test_mintDollar_headroomToSellLine_withFee() public {
+        // Default 0.1% fee: the same 10 bStock gives 999 sUSD; the $1 fee stays in equity, so L stays under 2.10.
+        _fund(alice, 20e18, address(pool));
+        vm.prank(alice);
+        uint256 sOut = pool.mintDollar(10e18, 999e18, alice);
+        assertEq(sOut, 999e18);
+        assertEq(pool.collateral(), 210e18);
+        assertEq(pool.state().equityUsd, 10_001e18);
+        assertLt(_lev(), 2.1e18);
     }
 
     function test_mintLeverage_headroomToBuyLine() public {
@@ -53,6 +66,21 @@ contract PoolMintRedeemTest is CoreFixture {
     }
 
     function test_lens_maxMintDollar_matchesGate() public {
+        uint256 maxIn = lens.maxMintDollar(address(pool));
+        // n = 1,000 / (1 - 2.1 x 0.001) USD = 10.021044... bStock at $100 (0.1% sUSD mint fee kept in equity).
+        assertApproxEqAbs(maxIn, uint256(1000e18) * 1e18 / 0.9979e18 / 100, 1e3);
+        _fund(alice, 20e18, address(pool));
+        vm.prank(alice);
+        pool.mintDollar(maxIn, 0, alice);
+        assertLe(_lev(), 2.1e18);
+        assertApproxEqAbs(_lev(), 2.1e18, 1e12);
+        vm.prank(alice);
+        vm.expectRevert(ILeveragePool.LeverageTooHigh.selector);
+        pool.mintDollar(1e15, 0, alice);
+    }
+
+    function test_lens_maxMintDollar_matchesGate_noFee() public {
+        _setDollarMintFee(0);
         uint256 maxIn = lens.maxMintDollar(address(pool));
         assertApproxEqAbs(maxIn, 10e18, 1e3);
         _fund(alice, 20e18, address(pool));
@@ -102,7 +130,7 @@ contract PoolMintRedeemTest is CoreFixture {
         pool.mintDollar(0, 0, alice);
         vm.expectRevert(ILeveragePool.ZeroAddress.selector);
         pool.mintDollar(1e18, 0, address(0));
-        vm.expectRevert(abi.encodeWithSelector(ILeveragePool.Slippage.selector, 100e18, 101e18));
+        vm.expectRevert(abi.encodeWithSelector(ILeveragePool.Slippage.selector, 99.9e18, 101e18));
         pool.mintDollar(1e18, 101e18, alice);
         vm.expectRevert(ILeveragePool.NotLeverageMinter.selector);
         pool.mintLeverage(1e18, 0, alice);
