@@ -815,6 +815,10 @@ Launcher page reads (16 with the transactions; each zero-argument or one `addres
 | `leverageOf(address)`, `dollarOf(address)` | uint256 |
 | `withdrawableOf(address)` | bStock the account would receive from `withdraw()` now |
 | `tokenClaimableOf(address)` | market tokens the account would receive from `withdraw()` now |
+| `stakeClaimableOf(address)` | staked sUSD `settle(account)` would move now (0 once settled) |
+
+The Launcher UI manifest reads the last row in place of `expectedToken()` (BUILD-NOTES, 2026-12-10 UI fee pass), so it
+can hide its "Claim staked sUSD" redirect once the stake is claimed; `expectedToken()` remains a contract getter.
 
 Mini App reads: `preview() returns (OpenPreview memory)`, `stakeClaimableOf(address) returns (uint256)`,
 `creatorBudgets() returns (uint256 backing, uint256 fee, uint256 quote)`, `withdrawLock()`, `opened()`,
@@ -1207,8 +1211,8 @@ function pairExitFor(address account, uint256 tokenIn, uint256 minStockOut, uint
 
 Notes:
 - The market token fees each way are the core pool's xSTOCK fees: 0.3% to stakers and 0.1% to MORE,
-  taken in bStock (SPEC-CORE §3.6). The vault adds no fee of its own. sUSD mint, stake and unstake have
-  no fee; an sUSD redeem pays the core's redeem fee (0.1% default, kept by the pool) and, when the price
+  taken in bStock (SPEC-CORE §3.6). The vault adds no fee of its own. An sUSD mint pays the core's sUSD
+  mint fee (0.1% default, kept by the pool; finding 20, 2026-12-10); stake and unstake have no fee; an sUSD redeem pays the core's redeem fee (0.1% default, kept by the pool) and, when the price
   is older than 120 s, the stale spread (SPEC-CORE §3.4).
 - An account that called `pool.setOperatorBlocked(true)` cannot use the vault's sUSD proxies; it can
   still use the pool and StabilityPool directly.
@@ -1281,7 +1285,8 @@ function cover() external returns (uint256 donated, uint256 retired);   // permi
    bStock stays pending and `cover` can still use it (§7.7).
 9. **Cover** (§7.7).
 
-`mintDollar` and `mintDollarAndStake` price sUSD at the oracle, so a `minOut` of 1 is enough; the
+`mintDollar` and `mintDollarAndStake` price sUSD at the oracle (less the 0.1% sUSD mint fee, which stays in
+the market), so a `minOut` of 1 is enough; the
 oracle-bounded `minOut` of step 5 protects the swap. One `cycle()` moves at most one chunk; its gas
 with a real `dispatch()` is measured against the Flap Trigger Service's 2,000,000-gas callback limit
 (TEST-PLAN FT-30), in case the service is used later.
@@ -1842,7 +1847,7 @@ give the reason.
 | 10 | Floor sizing depends on Flap's stale BNB price | Accepted | Verified: Portal BNB = $600, Chainlink $449.09. Mini App sizes at `r = 1` + 15%; unused backing and quote refunded; USDT is the mainnet default (§2.3, §4.6, §11.2). |
 | 11 | Vault UI schema and Guardian notes incomplete | Accepted | `sync()` in the schema (§7.10); By Design table (§7.13); both factories enabled (§15.3). |
 | 12 | Terminals show full capacity as market cap | Accepted | `description()` leads with circulating supply and reserved inventory (§7.9); MECHANISM §4.2. |
-| 13 | Zero-fee sUSD plus 24 h redeem price lets sUSD holders take value | Partly accepted | Verified with the reviewer's numbers ($10,000 loss on an 8% gap) and the wrong direction in SPEC-CORE §12.4. Stale spread on sUSD redeems older than 120 s (SPEC-CORE §3.4), §12.4 corrected, test U-C24. Instead of an sUSD mint fee (the approved design says sUSD mint has no fee), the existing sUSD redeem fee defaults to 0.1%, which bounds a mint-then-redeem round trip the same way. |
+| 13 | Zero-fee sUSD plus 24 h redeem price lets sUSD holders take value | Partly accepted | Verified with the reviewer's numbers ($10,000 loss on an 8% gap) and the wrong direction in SPEC-CORE §12.4. Stale spread on sUSD redeems older than 120 s (SPEC-CORE §3.4), §12.4 corrected, test U-C24. Instead of an sUSD mint fee (the approved design says sUSD mint has no fee), the existing sUSD redeem fee defaults to 0.1%, which bounds a mint-then-redeem round trip the same way. Superseded 2026-12-10 (review finding 20, owner decision): sUSD mints now pay 0.1% too (SPEC-CORE §3.4). |
 | 14 | No price-continuity check | Accepted | Per-pool price guard (`maxStepBps`, `stepWindow`, `confirmDelay`, `uiMultiplier` change), `pokePrice()`, 2% feed continuity on `setFeed` (SPEC-CORE §2, §7). |
 | 15 | Guardian-upgradeable vault and launcher hold the value | Partly accepted | True, and stated plainly in MECHANISM §9 and the UIs. Not moved to an immutable desk: Flap requires Guardian-upgradeable vaults and launchers (`[EX]`, its own `CrowdLauncher` holds contributions the same way), the approved design puts inventory and xSTOCK in the vault, and an unlabeled MORE contract holding ~96% of supply would look like a dev wallet to terminals. Exposure reduced: `settleMany` moves stakes and tokens out of the launcher right after open, the stake moves without leaving the StabilityPool, and an optional `upgradeDelay` is asked of Flap (§12). |
 | 16 | Guardian bypasses the core timelock | Accepted | `onlyTimelock` is the timelock only; the Guardian keeps the pauser's tightening powers and is proposer and canceller (SPEC-CORE §9, §10 here). Asked of Flap in §12. |

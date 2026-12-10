@@ -36,8 +36,8 @@ shared constants (TEST-PLAN U-X02).
    needs a conversion route; Mini App sizes deposits at `r = 1` + 15%.
 5. **Tax.** 1% buy and sell (1–3%), permanent. Model A: Flap's commission (5.4 bps of volume) is MORE's
    only share; the vault splits 80% stakers, 20% cushion, frozen per market at open.
-6. **Fees.** NVDA2X mint and redeem 0.4% each way (0.3% stakers, 0.1% MORE); sUSD mint, stake and
-   unstake free; sUSD redeem 0.1% plus a stale spread (0.5% per hour above 120 s, up to 5%); funding
+6. **Fees.** NVDA2X mint and redeem 0.4% each way (0.3% stakers, 0.1% MORE); sUSD mint 0.1% (kept in
+   the pool for NVDA2X holders, max 1%); sUSD stake and unstake free; sUSD redeem 0.1% plus a stale spread (0.5% per hour above 120 s, up to 5%); funding
    15% / 8% / 2% a year, 90% stakers, 10% MORE; launch fee 1%.
 7. **Prices.** Mints and xSTOCK redeems need a price under 120 s; sUSD redeems up to 24 h; pair exit
    none. A price-jump guard (15% within an hour, or a `uiMultiplier` change) holds guarded operations for

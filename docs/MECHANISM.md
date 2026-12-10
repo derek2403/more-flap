@@ -41,9 +41,10 @@ bStock 计入杠杆方。较大一边的多余部分按比例退回。截止后�
 金库佣金指引（约 0.06%）。分配比例在开盘时冻结，之后只能降低 MORE 的份额。
 
 **费用。** 资金费：杠杆方按 sUSD 供应量向稳定方支付浮动利率（买入线 15%/年，目标 8%，卖出线 2%），
-90% 给质押者，10% 给 MORE。NVDA2X 经金库申购、赎回各 0.4%（0.3% 质押者，0.1% MORE）。sUSD 铸造、质押、
-解押不收费；sUSD 赎回收 0.1%（留在池中），价格超过 120 秒时另加随时间增长的价差。开盘募集额的 1% 作为发射费
-给 MORE。所有费率都有固定上限，调整需要 24 小时时间锁，Flap Guardian 可以否决任何排队中的调整。
+90% 给质押者，10% 给 MORE。NVDA2X 经金库申购、赎回各 0.4%（0.3% 质押者，0.1% MORE）。sUSD 铸造收 0.1%
+（留在池中，归 NVDA2X 持有者，上限 1%），用于抵御预言机延迟抢跑；sUSD 质押、解押不收费；sUSD 赎回收 0.1%
+（留在池中），价格超过 120 秒时另加随时间增长的价差。开盘募集额的 1% 作为发射费给 MORE。所有费率都有固定上限，
+调整需要 24 小时时间锁，Flap Guardian 可以否决任何排队中的调整。
 
 **风险边界。** 每个市场有价值上限（主网 NVDAB 默认 25 万美元）。铸造和 xSTOCK 赎回需要 120 秒内的价格，
 sUSD 赎回接受 24 小时内的价格（加价差），配对退出不需要价格；价格一小时内跳动超过 15% 或拆股时，相关操作暂停
@@ -372,7 +373,8 @@ MORE's share (and MORE's vault share is capped at Flap's formula `6 / taxRate` a
 commission is on). Model B, if Flap prefers it: no commission, and the vault pays MORE by Flap's
 formula (6% at ≤ 1% tax), again 0.054% of volume.
 
-The stakers' and cushion shares are converted to bStock, minted to sUSD, and added as StabilityPool
+The stakers' and cushion shares are converted to bStock, minted to sUSD (paying the 0.1% sUSD mint fee,
+which stays in the market), and added as StabilityPool
 rewards streamed over 3 days (stakers) or staked for the vault (cushion). If the market is in the sell
 zone or mints are paused, minting waits; nothing is lost.
 
@@ -393,7 +395,8 @@ and the cushion.
 | NVDA2X mint through the vault | 0.4% of bStock in: 0.3% stakers (streamed), 0.1% MORE | 1% + 0.5% | minter | StabilityPool, MORE | timelock |
 | NVDA2X redeem through the vault | 0.4% of bStock out: 0.3% stakers, 0.1% MORE | 1% + 0.5% | redeemer | same | timelock |
 | Pair exit | 0.4% / target, on the bStock paid (0.2% at 2x) | follows the redeem fee | redeemer | same | timelock |
-| sUSD mint, stake, unstake, claim | 0 | n/a | | | |
+| sUSD mint | 0.1% of the sUSD value of the bStock in (withheld from the sUSD minted) | 1% | minter (also the vault's cycle when it mints stakers' and cushion sUSD) | pool equity (xSTOCK NAV) | timelock |
+| sUSD stake, unstake, claim | 0 | n/a | | | |
 | sUSD redeem | 0.1% | 0.5% | redeemer | pool equity (xSTOCK) | timelock |
 | sUSD redeem stale spread | 0.5% per hour of price age above 120 s | 2%/h, capped at 10% | redeemer | pool equity | timelock |
 | Funding | on `S`: 15%/yr at the buy line, 8% at target, 2% at the sell line, clamped to [0, 15%]; 0 when `V ≤ S` | 30%/yr at the buy line | xSTOCK holders (NAV) | 90% stakers (streamed), 10% MORE | timelock |
@@ -453,7 +456,7 @@ then be aborted). It never affects opened markets. Core contracts have no upgrad
 | Inventory exhausted | supply 4× capacity / NAV0; exhaustion only below NAV $0.125 for a full market; redeems and pool trades continue |
 | Launch half-done or trapped | `open()` is one transaction; creation minimums, fee-capped matching, creator-only top-ups, `abort()` for blockers no price can fix, and a 4-day open window (§3.6) |
 | Bad oracle print at open | `open()` needs a price within the 15% step of a reference the launch saw at least 15 minutes earlier (§3.6) |
-| **Oracle latency (traders ahead of the feed)** | Vault mints and redeems and sUSD mints settle at the current feed price. A trader who sees a move before the feed updates (Nasdaq, or the bStock's DEX price) can mint or redeem at the old price and take the difference from other holders: about 2.1% of a 2x position on a 2% move the feed has not yet shown (review test: 76.08 instead of 74.40 bStock on a 10,000 NVDA2X redeem). Bounds today: the 0.4% xSTOCK fee each way, the 0.1% sUSD redeem fee (sUSD mints are free), the buy and sell lines, StabilityPool delever liquidity. The Atlas feed's heartbeat and deviation threshold are not published on chain (`roundId` stays 1; it updated 11 s before a 2026-12-10 read) and must be obtained from Atlas. **Open decision for MORE:** raise the vault mint and redeem fee above 2 × the feed's deviation threshold, add a small sUSD mint fee, or move to two-step requests settled at the next feed update |
+| **Oracle latency (traders ahead of the feed)** | Vault mints and redeems and sUSD mints settle at the current feed price. A trader who sees a move before the feed updates (Nasdaq, or the bStock's DEX price) can mint or redeem at the old price and take the difference from other holders: about 2.1% of a 2x position on a 2% move the feed has not yet shown (review test: 76.08 instead of 74.40 bStock on a 10,000 NVDA2X redeem). Bounds: the 0.4% xSTOCK fee each way, the 0.1% sUSD mint fee and 0.1% sUSD redeem fee (both kept in the pool), the buy and sell lines, StabilityPool delever liquidity. **Decided 2026-12-10 (finding 20):** sUSD mints pay 0.1% (kept in the pool for NVDA2X holders, the side a stale-price mint dilutes; hard maximum 1%, changed only through the 24 h timelock); staking and unstaking stay free. An sUSD mint at a stale price followed by a redeem after the feed steps down now loses unless the step exceeds `1 − 0.999 × 0.999` = 19.99 bps (10 bps before); above that the trader keeps about the step less 0.2%. The Atlas feed's heartbeat and deviation threshold are not published on chain (`roundId` stays 1; it updated 11 s before a 2026-12-10 read) and must be obtained from Atlas; if its deviation threshold is above about 0.2%, the timelock can raise the sUSD mint fee (up to 1%) and the xSTOCK fees (up to 1.5% each way) |
 | Salt front-running | any wallet can take a launch's Flap salt for `SALT_LOCK_FEE` (0.005 BNB) by calling `Portal.lockSalt` first; creation then reverts and nothing is lost but the attacker's fee. The Mini App mines a new salt and retries |
 | Pauser abuse | pauser only tightens; a ceiling cut ramps at 0.05/day, so a live 2x market is never forced into a large immediate delever |
 | Timelock abuse | 24 h delay, fixed maxima, router allowlist, feed continuity, per-market frozen tax split, and the Guardian's veto; the timelock may have no outside admin, and every loosening call reverts while the Guardian lacks its proposer or canceller role |
@@ -503,6 +506,7 @@ then be aborted). It never affects opened markets. Core contracts have no upgrad
 | `REWARD_PERIOD` | 3 days |
 | `CEILING_RAMP_PER_DAY` | 0.05 |
 | `maxStepBps` / `stepWindow` / `confirmDelay` | 1,500 / 1 h / 15 min |
+| `dollarMintFeeBps` (max `MAX_DOLLAR_MINT_FEE_BPS`) | 10 (100) |
 | `dollarRedeemFeeBps` | 10 |
 | tax split (MORE / stakers / cushion) | 0 / 8,000 / 2,000 |
 

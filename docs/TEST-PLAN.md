@@ -60,7 +60,7 @@ All numbers are SPEC-FLAP §11. Common: bStock `P = $130`, BNB $450 (pinned), Fl
 | `FSHORT` | 2x, native; leverage as `F2X`; dollar Carol 150, Dave 100 | `L*` = `Ldem` 132.307692…; leverage refunds Alice 40.615384…, Bob 27.076923…; NVDA2X Alice 10,320, Bob 6,880; launch fee 3.823076… |
 | `FM01` | as `F2X` with multiplier 1,000 bps (`m = 0.1`), backing 48.5, quote budget 14 BNB | `poolToken` 4,838.284820…; `backingUsed` 37.217575…; `poolQuote` 10.751744…; `Dm` 237.217575…; `S` 30,838.284… |
 | `FMANY` | as `F2X` but 300 leverage and 300 dollar contributors (total escrow as `F2X`) | same totals as `F2X`; `open()` gas within 5% of `F2X` |
-| `FFULL` | 2x market filled to its $100,000 cap at target after open (vault mints and sUSD deposits) | `X` 50,000; inventory 350,000; `navAtExhaustion` 0.125 |
+| `FFULL` | 2x market filled to its $100,000 cap at target after open (vault mints and sUSD deposits) | `X` 50,000; inventory 350,000; `navAtExhaustion` 0.125 (with the 0.1% sUSD mint fee kept as equity, `X` ends just under 50,000, about 49,998.9, and `X` + inventory = 400,000) |
 | `FCORE` | core only: SPEC-CORE §11 (P0 = $100, `initialNav` $10, 100 + 100 bStock at 2x) | SPEC-CORE §11 |
 
 ## 3. Unit tests: core
@@ -185,7 +185,7 @@ path against the real Portal.
 | U-V03 | `depositLeverage(stockIn, minOut)`: NVDA2X out = xSTOCK minted; 0.4% fee; `minOut` enforced (`Slippage`) |
 | U-V04 | `redeemLeverage(tokenIn, minStockOut)`: takes NVDA2X back, burns equal xSTOCK, pays bStock; delever path as U-C10 |
 | U-V05 | inventory exhausted: mint reverts `InventoryExhausted`; redeems still work; `navAtExhaustion` in `marketInfo()` |
-| U-V06 | `depositDollar(stockIn, minSOut)`: sUSD minted and staked for `msg.sender`, no fee; `depositDollarFor` credits `account` |
+| U-V06 | `depositDollar(stockIn, minSOut)`: sUSD minted (less the 0.1% sUSD mint fee) and staked for `msg.sender`, staking free; `depositDollarFor` credits `account` |
 | U-V07 | `unstake`, `redeemDollar`, `unstakeAndRedeem`, `claimYield` act only for `msg.sender` and pay only `msg.sender` |
 | U-V08 | `pairExit(tokenIn, …)`: burns the user's sUSD as operator, pays the user, needs no price |
 | U-V09 | native revenue: a value transfer is credited once; ERC-20 revenue plus a spurious second empty ping is credited once; `receive()` uses under 30,000 gas and never reverts |

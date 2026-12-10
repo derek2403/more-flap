@@ -161,7 +161,7 @@ NVDA2X and reserved inventory, my NVDA2X (value at NAV), my staked sUSD, my clai
 |---|---|---|
 | 杠杆 Leverage | 加仓 Add: bStock → NVDA2X | approve bStock to MarketRouter; `MarketRouter.depositLeverage(vault, stockIn, minOut)`; quote `MarketLens.quoteMintLeverage` |
 | | 减仓 Reduce / 平仓 Close: NVDA2X → bStock | approve NVDA2X to MarketRouter; `MarketRouter.redeemLeverage(vault, tokenIn, minStockOut)`; quote `quoteRedeemLeverage` |
-| 稳定 Dollar | 存入 Deposit: bStock → staked sUSD | approve bStock to MarketRouter; `MarketRouter.depositDollar(vault, stockIn, minSOut)`; quote `quoteMintDollar` |
+| 稳定 Dollar | 存入 Deposit: bStock → staked sUSD | approve bStock to MarketRouter; `MarketRouter.depositDollar(vault, stockIn, minSOut)`; quote `quoteMintDollar` (net sUSD and the sUSD mint fee, default 0.1%, kept in the market; the rate shown is the quote's `fee / (sOut + fee)`) |
 | | 解押 Unstake | vault `unstake(amount)` |
 | | 赎回 Redeem: staked or wallet sUSD → bStock | vault `unstakeAndRedeem(amount, minStockOut, minReserveOut)` (staked) or `redeemDollar(sIn, minStockOut, minReserveOut)` (wallet); quote `quoteRedeemDollar` (shows the 0.1% fee and any stale spread) |
 | 收益 Yield | 领取 Claim bStock, sUSD and quote rewards | vault `claimYield()`; `StabilityPool.pendingOf(me)` |
@@ -270,11 +270,13 @@ Reads (SPEC-FLAP §4.9: zero-argument getters, or one `address` for account read
 | `canOpen` | `canOpen()` | bool |
 | `blocker` | `openBlocker()` | uint256 (§5 `blocker.*`) |
 | `token` | `token()` (zero before open) | address |
-| `expectedToken` | `expectedToken()` | address |
 | `myLev` | `leverageOf(address)`, `account: true` | uint256 |
 | `myUsd` | `dollarOf(address)`, `account: true` | uint256 |
 | `myWithdrawable` | `withdrawableOf(address)`, `account: true` | uint256 |
 | `myTokens` | `tokenClaimableOf(address)`, `account: true` | uint256 |
+| `myStake` | `stakeClaimableOf(address)`, `account: true` (0 once settled) | uint256 |
+
+`expectedToken()` was dropped for `myStake` (16-read limit): the predicted address only filled the contracts list before open.
 
 Layout: header (stock, tier, status chip); two side boxes with totals and a bar to the matched point;
 deadline shown as a date (`Intl.DateTimeFormat`; timers are not allowed) with a 刷新 Refresh button
@@ -289,6 +291,7 @@ upgrade-risk line; buttons:
 | 终止并退款 Abort and refund | status 2 and `blocker >= 10` | `host.submit({ kind: "action", action: "abort" })` |
 | 取回 Withdraw | `myWithdrawable > 0` or `myTokens > 0`, or status 0 with escrow | `host.submit({ kind: "action", action: "withdraw" })` |
 | 去交易 Trade | status 3 | `host.redirect("/apps/more/market/<token>")` |
+| 领取质押 sUSD Claim staked sUSD | status 3 and `myStake > 0` (hidden once claimed) | `host.redirect("/apps/more/launch/<launcher>")` |
 
 After a submit: show pending, then `host.checkReceipt(hash)`; on success call `host.refresh()`.
 
@@ -339,14 +342,14 @@ adding a bStock needs a new Vault UI release. No `resolvedContracts`: every writ
 |---|---|---|
 | 加仓 Add | `depositLeverage(uint256 stockIn, uint256 minOut)` | bStock → vault, exact |
 | 减仓 / 平仓 Reduce / Close | `redeemLeverage(uint256 tokenIn, uint256 minStockOut)` | NVDA2X (`taxToken`) → vault, exact |
-| 存入 Deposit | `depositDollar(uint256 stockIn, uint256 minSOut)` | bStock → vault |
+| 存入 Deposit | `depositDollar(uint256 stockIn, uint256 minSOut)`; the review shows the sUSD mint fee at `marketInfo().fees.dollarMintFeeBps` | bStock → vault |
 | 解押 Unstake | `unstake(uint256 amount)` | none |
 | 赎回 Redeem | `unstakeAndRedeem(uint256 amount, uint256 minStockOut, uint256 minReserveOut)` (staked) or `redeemDollar(uint256 sIn, uint256 minStockOut, uint256 minReserveOut)` (wallet) | none (the pool burns sUSD) |
 | 领取 Claim | `claimYield()` | none |
 | 配对退出 Pair exit | `pairExit(uint256 tokenIn, uint256 minStockOut, uint256 minReserveOut)` | NVDA2X → vault |
 | 推进 Advance (under More) | `cycle()`, `cover()`, `sync()` | none |
 
-5. **Fees**: "申购/赎回 0.4%（0.3% 质押者 · 0.1% MORE）· sUSD 赎回 0.1% · 资金费 8%/年 @目标 · 税 1%（Flap 佣金归 MORE，
+5. **Fees**: "申购/赎回 0.4%（0.3% 质押者 · 0.1% MORE）· sUSD 铸造 0.1%（留在市场）· sUSD 赎回 0.1% · 质押/解押免费 · 资金费 8%/年 @目标 · 税 1%（Flap 佣金归 MORE，
    其余 80% 质押者 · 20% 缓冲垫）" (live values from `vault.marketInfo()` and `taxSplit()`).
 6. **Activity**: vault events from `getContractEvents` (last 20,000 blocks).
 7. **Addresses**: vault, NVDA2X, bStock, pool, StabilityPool, sUSD with `CopyButton`.
@@ -405,6 +408,7 @@ Mini App and Vault UI (`zh`, `en`):
 | `zone.in` | 区间内 | In band |
 | `fee.mint` | 费用 0.4%（0.3% 质押者 · 0.1% MORE） | Fee 0.4% (0.3% stakers · 0.1% MORE) |
 | `fee.redeemDollar` | 赎回费 0.1%，价格过旧时另加价差 | Redeem fee 0.1%, plus a spread when the price is old |
+| `fee.dollarMint` | sUSD 铸造费 {rate}，留在市场（归 {symbol} 持有者）；质押免费 | sUSD mint fee {rate}, kept in the market (to {symbol} holders); staking is free |
 | `fee.none` | 无费用 | No fee |
 | `cost.lockFee` | Flap 锁定费 | Flap lock fee |
 | `cost.poolQuote` | 池子报价 | Pool quote |

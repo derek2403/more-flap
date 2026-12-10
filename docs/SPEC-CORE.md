@@ -116,7 +116,7 @@ Zones, from `L` rounded down:
 | Operation | Who | Max price age | Paused by mint pause | Leverage rule (effective band) | Other |
 |---|---|---|---|---|---|
 | `seed` | binder, once | `mintMaxAge` (120 s) | yes | lands on target by construction | dollar stock = leverage stock × (target − 1) |
-| `mintDollar`, `mintDollarAndStake` | anyone | `mintMaxAge`, guarded | yes | `L_after <= sell` | `CR_before >= 1`; `V_after <= cap`; no fee |
+| `mintDollar`, `mintDollarAndStake` | anyone | `mintMaxAge`, guarded | yes | `L_after <= sell` | `CR_before >= 1`; `V_after <= cap`; 0.1% fee kept in the pool (staking free) |
 | `redeemDollar`, `redeemDollarFor` | anyone / operator | `redeemMaxAge` (24 h), guarded | no | none (never raises L) | 0.1% fee; stale spread above 120 s; haircut when `CR < 1` |
 | `retireDollar` | anyone | none | no | none | burns caller's sUSD, no payout |
 | `donateCollateral` | anyone | none | no | none (lowers L) | adds bStock to `C`, mints nothing |
@@ -400,15 +400,20 @@ The opening rule is in bStock units because both sides escrow the same bStock: t
 #### `mintDollar` / `mintDollarAndStake`
 1. not paused; `P = _guardedPrice(mintMaxAge)`; `seeded` (`NotSeeded()`); `X > 0` (`MarketClosed()`); `_accrue()`.
 2. `V_before >= S` (`Undercollateralized()`).
-3. `sOut = stockIn * P / WAD` (down); `sOut >= minOut`.
+3. `sOut = stockIn * P / WAD` (down), then `sOut -= ceil(sOut * dollarMintFeeBps / BPS)` (default fee
+   10 bps, at most 100; the fee stays in the pool); `sOut >= minOut`.
 4. After-state: `C' = C + stockIn`, `S' = S + sOut`. Require `V'(down) <= mintCap()` and
    `L'(up) <= effBand.sell` (`LeverageTooHigh()`).
 5. Pull `stockIn`, `collateral += stockIn`.
 6. `mintDollar`: mint `sOut` to `to`. `mintDollarAndStake`: mint `sOut` to the StabilityPool and call
    `stabilityPool.creditDeposit(account, sOut)`.
-7. Update the funding rate. Emit `DollarMinted`.
+7. Update the funding rate. Emit `DollarMinted` (`sOut` is net; the fee is `stockIn * P / WAD - sOut`).
 
-No fee.
+sUSD mint fee (review finding 20, 2026-12-10): the whole `stockIn` enters `collateral` while only the
+net `sOut` is minted, so the fee becomes xSTOCK equity (NAV rises by `fee / X`); nothing goes to MORE
+or the StabilityPool. It is not split and needs no transfer. Staking (`mintDollarAndStake`'s stake,
+`deposit`) and unstaking are free. The fee prices the oracle-latency risk of a mint at a price that is
+about to step down (below).
 
 #### `redeemDollar` / `redeemDollarFor`
 `redeemDollarFor` requires `isOperatorFor(msg.sender, account)` (`NotOperator()`) and pays only to
@@ -426,12 +431,17 @@ No fee.
 
 Paying from the reserve leaves `L` unchanged; paying in bStock lowers it. No leverage gate is needed.
 
-The fee and the spread exist because sUSD redeems price at the oracle with no leverage gate. Without
-them, a holder could redeem at yesterday's close before a known gap up (example: a full 2x market,
-`V = $250,000`, `S = E = $125,000`, `P = 130`; the stock gaps +8% while the feed is stale; redeeming
-all sUSD at 130 takes 961.54 bStock instead of 890.31, and NVDA2X holders lose $10,000), or mint at a
-price about to step down and redeem after it. The fee bounds a zero-cost round trip around a feed step;
-the spread grows with the price's age. Gaps larger than the spread still move value; §12 states it.
+The fees and the spread exist because sUSD mints and redeems price at the oracle with no leverage gate
+on the redeem. Without them, a holder could redeem at yesterday's close before a known gap up (example:
+a full 2x market, `V = $250,000`, `S = E = $125,000`, `P = 130`; the stock gaps +8% while the feed is
+stale; redeeming all sUSD at 130 takes 961.54 bStock instead of 890.31, and NVDA2X holders lose
+$10,000), or mint at a price about to step down and redeem after it. The mint and redeem fees bound
+that round trip: minting `q` bStock at the stale `P_s` and redeeming after the feed steps to `P_n`
+returns `q · P_s · (1 − f_mint)(1 − f_redeem) / P_n` bStock (fresh price, no reserve), so it loses
+unless the feed steps down by more than `1 − (1 − f_mint)(1 − f_redeem)` = **19.99 bps** at the
+defaults (10 bps with a free mint, before 2026-12-10). Above that the trader keeps about
+`step − f_mint − f_redeem`, taken from xSTOCK holders. The spread grows with the price's age. Gaps
+larger than the fees and the spread still move value; §12 states it.
 
 #### `retireDollar`
 Burns `sIn` of the caller's sUSD with no payout (`S` falls, `E` rises). Used by the MarketVault to
@@ -1216,6 +1226,7 @@ struct FeeSchedule {
     uint16 mintTreasuryBps;     // default 10;   max 50
     uint16 redeemStakerBps;     // default 30;   max 100
     uint16 redeemTreasuryBps;   // default 10;   max 50
+    uint16 dollarMintFeeBps;    // default 10;   max 100  (kept by the pool, to xSTOCK NAV; bounds stale-price mints)
     uint16 dollarRedeemFeeBps;  // default 10;   max 50   (kept by the pool; bounds mint-redeem round trips)
     uint16 fundingTreasuryBps;  // default 1000; max 2000 (share of funding to MORE)
     uint16 launchFeeBps;        // default 100;  max 200  (snapshotted by each launcher at creation)
@@ -1334,13 +1345,14 @@ Formulas:
 the UI can warn:
 
 ```solidity
-function quoteMintDollar(address pool, uint256 stockIn) external view returns (uint256 sOut, bool allowed, uint256 priceAge);
+function quoteMintDollar(address pool, uint256 stockIn) external view
+    returns (uint256 sOut, bool allowed, uint256 priceAge, uint256 fee);    // sOut net of the sUSD mint fee; fee in sUSD, last
 function quoteRedeemDollar(address pool, uint256 sIn) external view returns (uint256 stockOut, uint256 reserveOut, uint256 priceAge);
 function quoteMintLeverage(address pool, uint256 stockIn) external view returns (uint256 xOut, uint256 fee, bool allowed, uint256 priceAge);
 function quoteRedeemLeverage(address pool, uint256 xIn) external view
     returns (uint256 stockOut, uint256 fee, uint256 deleverDebt, bool allowed, uint256 priceAge);
 function quoteRedeemPair(address pool, uint256 xIn) external view returns (uint256 sIn, uint256 stockOut, uint256 reserveOut, uint256 fee);
-function maxMintDollar(address pool) external view returns (uint256 stockIn);     // headroom to the sell line and cap
+function maxMintDollar(address pool) external view returns (uint256 stockIn);     // headroom to the sell line and cap (fee included)
 function maxMintLeverage(address pool) external view returns (uint256 stockIn);   // headroom to the buy line and cap
 ```
 
@@ -1466,7 +1478,8 @@ In integers (2x): `10_000e18 * 0.08e18 * 86_400 / (1e18 * 31_536_000) = 2_191_78
 | | 2x | 1.5x |
 |---|---|---|
 | xSTOCK mint headroom (to the buy line): `E_max = S / (buy − 1)` | `10,000 / 0.85 − 10,000 = $1,764.71` | `5,000 / 0.35 − 10,000 = $4,285.71` |
-| sUSD mint headroom (to the sell line): `S_max = (sell − 1) · E` | `1.1 × 10,000 − 10,000 = $1,000` | `0.6 × 10,000 − 5,000 = $1,000` |
+| sUSD mint headroom (to the sell line), no fee: `S_max = (sell − 1) · E` | `1.1 × 10,000 − 10,000 = $1,000` | `0.6 × 10,000 − 5,000 = $1,000` |
+| the same with the sUSD mint fee `f` (kept in `E`): bStock value `n = (sell · E − expo) / (1 − sell · f)` | `1,000 / 0.9979 = $1,002.10` (1,001.10 sUSD) | `1,000 / 0.9984 = $1,001.60` (1,000.60 sUSD) |
 | xSTOCK redeem without any SP delever (to the sell line): `g = (sell·E − V) / (sell − 1)` | `(21,000 − 20,000) / 1.1 = $909.09` | `(16,000 − 15,000) / 0.6 = $1,666.67` |
 
 ### 11.7 xSTOCK mint with fee (2x, opening state)
@@ -1552,7 +1565,11 @@ sum = 100.0000
    after 10 h) bound this; a gap larger than the spread still moves value from xSTOCK to redeemers,
    and RiskConfig can lower `redeemMaxAge`. A bad print, a split or a feed swap that moves the price in
    one step is stopped by the price-jump guard (§2) for `confirmDelay`, and `setFeed` must keep the
-   price within 2%.
+   price within 2%. **Oracle latency:** a trader who sees a move before the feed shows it can mint or
+   redeem at the old price. For sUSD, the 0.1% mint fee and 0.1% redeem fee make a mint-then-redeem
+   round trip lose on any feed step up to 19.99 bps (§3.4); larger steps keep about `step − 0.2%`.
+   The timelock can raise the sUSD mint fee to 1% (`MAX_DOLLAR_MINT_FEE_BPS`) once the feed's deviation
+   threshold is known.
 9. **StabilityPool liquidity is best-effort.** Stakers may withdraw at any time (unless the owner sets
    `spWithdrawDelay`), including just before a rebalance. The sell zone then falls back to one DEX chunk
    per cooldown, and xSTOCK redeems that need a delever revert `DeleverLiquidityShort` (pair exit stays
@@ -1719,6 +1736,11 @@ Unit:
   release linearly; `moveDeposit` moves pending gains in proportion; `addExtraReward`; withdrawal delay
   when set.
 - `donateCollateral`; dead shares and `MarketClosed` in `leverageOpen` markets.
+- sUSD mint fee (finding 20, `test/unit/core/SusdMintFee.t.sol`): a stale-price mint-then-redeem round
+  trip that paid with a free mint loses at 10 bps (and never profits for feed steps up to 19.99 bps,
+  fuzzed); the fee stays in the pool and raises NAV; `FeeTooHigh` above 100 bps; only the 24 h timelock
+  changes it (the Guardian can cancel); staking and unstaking are free; the lens quote and
+  `maxMintDollar` match the pool for every fee in [0, 100] bps.
 - DEX route on a fork (mainnet NVDAB/USDT V3 0.25% pool, local fork only): minimum enforced, chunk cap,
   cooldown.
 

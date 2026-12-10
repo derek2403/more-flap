@@ -122,20 +122,20 @@ of them is missing from the compiled ABI. Every build script below runs `gen-ui-
 - Outputs go to `flap-ui/dist/`: `more-launcher-launcher.zip`, `more.zip`, `more-market.zip` and their
   reports. See [flap-ui/README.md](flap-ui/README.md).
 
-## Latest results (2026-12-10, review-fix verification run)
+## Latest results (2026-12-10, sUSD mint fee and UI verification run)
 
 | Check | Result |
 | --- | --- |
-| `forge build --sizes` | compiles; every runtime under 24,576 bytes (largest: `LeveragePool` 23,879, `MarketLauncherFactory` 23,267, `MarketLauncher` 22,137, `MarketVault` 20,352) |
-| `forge test --no-match-path "test/fork/*"` (default profile) | 26 suites, 233 passed, 0 failed, 0 skipped (14 invariant functions in 2 suites) |
-| `FOUNDRY_PROFILE=ci forge test --no-match-path "test/fork/*"` | 26 suites, 233 passed, 0 failed, 0 skipped (5,000 fuzz runs; invariants 256 x 64) |
-| Testnet fork, `LaunchBSCTestForkTest` | 34 of 34 pass (FT-01 to FT-31; FT-06 and FT-09 have two tests each). FT-24 passed in a separate run on the publicnode RPC (`settleMany(100)` 13,694,116 gas) after the data-seed node pruned state mid-run |
+| `forge build --sizes` | compiles; every runtime under 24,576 bytes (largest: `LeveragePool` 23,900, `MarketLauncherFactory` 23,251, `MarketLauncher` 22,137, `MarketVault` 20,404) |
+| `forge test --no-match-path "test/fork/*"` (default profile) | 27 suites, 246 passed, 0 failed, 0 skipped (13 invariant functions in 2 suites) |
+| `FOUNDRY_PROFILE=ci forge test --no-match-path "test/fork/*"` | 27 suites, 246 passed, 0 failed, 0 skipped (5,000 fuzz runs; invariants 256 x 64) |
+| Testnet fork, `LaunchBSCTestForkTest` | 34 of 34 pass on the publicnode RPC (FT-01 to FT-31; FT-06 and FT-09 have two tests each; FT-24 `settleMany(100)` 13,694,116 gas) |
 | Mainnet fork, real assets (`MainnetLaunch`, `MainnetRoutes`) | 13 of 13 pass (FT-01, 05, 06, 09+10, 11, 25, 26, 29, 30, FM-01, FM-02 a/b/c) |
 | Mainnet fork, mock-asset subclass `LaunchBSCForkTest` | 30 of 30 pass |
 | `gen-ui-abis.mjs --check` | all four generated files up to date |
-| Launcher UI build | 11 of 11 steps pass; e2e 98 of 98; `more-launcher-launcher.zip` 13,733 bytes |
-| Mini App build | 11 of 11 steps pass; `check-miniapp-abi` 0 errors, 1 warning (placeholder addresses); `app:check` 0 blocking, 6 review warnings (`manual-review/standalone-wallet`); `app:e2e` pass; state e2e 125 of 125; `more.zip` 47,707 bytes |
-| Vault UI build | 7 of 7 steps pass; `vault:check` 0 blocking, 2 review warnings (`manual-review/fullscreen-layout`, `manual-review/external-contract`); `vault:e2e` pass; state e2e 65 of 65; `more-market.zip` 30,991 bytes |
+| Launcher UI build | 11 of 11 steps pass; e2e 103 of 103; `more-launcher-launcher.zip` 13,762 bytes |
+| Mini App build | 11 of 11 steps pass; `check-miniapp-abi` 0 errors, 1 warning (placeholder addresses); `app:check` 0 blocking, 6 review warnings (`manual-review/standalone-wallet`); `app:e2e` pass; state e2e 126 of 126; `more.zip` 48,070 bytes |
+| Vault UI build | 7 of 7 steps pass; `vault:check` 0 blocking, 2 review warnings (`manual-review/fullscreen-layout`, `manual-review/external-contract`); `vault:e2e` pass; state e2e 66 of 66; `more-market.zip` 31,371 bytes |
 
 The UI packages use placeholder addresses. The template e2e runs render the read-failed state; the
 mock-host state e2e (`flap-ui/scripts/state-e2e.mjs`) covers data states and flows. No flow has run
@@ -150,7 +150,7 @@ Flap's process, from the Flap team and Flap's docs ([docs/research/flap-pool-lau
 | --- | --- | --- |
 | 0 | A Launcher Factory (mandatory) and, optionally, a Vault Factory | Done: `MarketLauncherFactory` and `MarketVaultFactory`, both built and tested. |
 | Gate | Before step 1 (TEST-PLAN §8): every contract exists and compiles under the size limit | Done. |
-| Gate | All unit and invariant tests pass | Done (233 unit and invariant tests, 14 invariant functions across two suites). |
+| Gate | All unit and invariant tests pass | Done (246 unit and invariant tests, 13 invariant functions across two suites). |
 | Gate | Testnet fork tests FT-01 to FT-31 pass | Done: 34 tests cover FT-01 to FT-31 and pass. Two bounds differ from TEST-PLAN and are recorded there (FT-19, FT-24). |
 | Gate | Mainnet fork subclasses (FT-01, 05, 06, 09, 10, 11, 25, 26, 29, 30; FM-01, FM-02 on the NVDAB V3 route) | Done: 13 real-asset tests (real NVDAB, Atlas feed, V3 SmartRouter) pass, plus 30 in the mock-asset subclass. |
 | Gate | Flap's minimum suite (vault at the expected address, non-Hub `newVault` reverts, bad data reverts before deploying, native and ERC-20 revenue credited once, outflows decrement the baseline, Guardian-only upgrade, `initializeDistribution` Hub-only) | Covered by unit tests and FT-01, FT-23, FT-25. |
