@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {LibClone} from "solady/utils/LibClone.sol";
+import {MoreAuth} from "./MoreAuth.sol";
+import {PoolInit, MarketParams, MarketAddresses, MarketInfo} from "./MoreTypes.sol";
+import {IMarketRegistry} from "../interfaces/IMarketRegistry.sol";
+import {IMarketCreatorAuthority} from "../interfaces/IMarketCreatorAuthority.sol";
+import {IRiskConfig} from "../interfaces/IRiskConfig.sol";
+import {IMarketToken} from "../interfaces/IMarketToken.sol";
+import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
+import {ILeveragePool} from "../interfaces/ILeveragePool.sol";
+
+/// @title MarketRegistry
+/// @notice Creates every market (four minimal clones), stores the index the UIs read, holds the mint
+///         pause and decides who may create markets (SPEC-CORE §6). Not upgradeable.
+contract MarketRegistry is MoreAuth, IMarketRegistry {
+    uint256 public constant MAX_AUTHORITIES = 4;
+    uint256 public constant AUTHORITY_GAS = 50_000;
+    uint256 internal constant MIN_NAV = 1e16;
+    uint256 internal constant MAX_NAV = 1e22;
+
+    address public immutable poolImpl;
+    address public immutable stabilityPoolImpl;
+    address public immutable dollarTokenImpl;
+    address public immutable leverageTokenImpl;
+    address public immutable riskConfig;
+    address public immutable treasury;
+
+    MarketInfo[] internal _markets;
+    mapping(address => uint256) public marketIndexPlusOne;
+    mapping(address => address[]) internal _stockMarkets;
+    mapping(address => bool) public isCreator;
+    address[] public creatorAuthorities;
+    /// @inheritdoc IMarketRegistry
+    bool public globalMintPaused;
+    /// @inheritdoc IMarketRegistry
+    mapping(address => bool) public stockMintPaused;
+    /// @inheritdoc IMarketRegistry
+    mapping(address => bool) public marketMintPaused;
+
+    constructor(
+        address timelock_,
+        address guardian_,
+        address pauser_,
+        address riskConfig_,
+        address treasury_,
+        address poolImpl_,
+        address stabilityPoolImpl_,
+        address dollarTokenImpl_,
+        address leverageTokenImpl_
+    ) MoreAuth(timelock_, guardian_, pauser_) {
+        if (
+            riskConfig_ == address(0) || treasury_ == address(0) || poolImpl_ == address(0)
+                || stabilityPoolImpl_ == address(0) || dollarTokenImpl_ == address(0)
+                || leverageTokenImpl_ == address(0)
+        ) revert ZeroAddress();
+        riskConfig = riskConfig_;
+        treasury = treasury_;
+        poolImpl = poolImpl_;
+        stabilityPoolImpl = stabilityPoolImpl_;
+        dollarTokenImpl = dollarTokenImpl_;
+        leverageTokenImpl = leverageTokenImpl_;
+    }
+
+    // =====================================================================
+    // Market creation
+    // =====================================================================
+
+    /// @inheritdoc IMarketRegistry
+    function createMarket(MarketParams calldata p) external returns (MarketAddresses memory m) {
+        if (!isMarketCreator(msg.sender)) revert NotCreator();
+        IRiskConfig rc = IRiskConfig(riskConfig);
+        if (!rc.isListed(p.stock)) revert StockNotListed();
+        if (p.capacityUsd == 0 || p.capacityUsd > rc.maxMarketValueUsd(p.stock)) revert BadParam();
+        if (p.initialNav < MIN_NAV || p.initialNav > MAX_NAV) revert BadParam();
+        _checkLabel(p.label);
+
+        m.pool = LibClone.cloneDeterministic(poolImpl, _salt(msg.sender, p.salt, 0));
+        m.stabilityPool = LibClone.cloneDeterministic(stabilityPoolImpl, _salt(msg.sender, p.salt, 1));
+        m.dollarToken = LibClone.cloneDeterministic(dollarTokenImpl, _salt(msg.sender, p.salt, 2));
+        m.leverageToken = LibClone.cloneDeterministic(leverageTokenImpl, _salt(msg.sender, p.salt, 3));
+
+        IMarketToken(m.dollarToken)
+            .initialize(m.pool, string.concat("MORE Dollar ", p.label), string.concat("sUSD-", p.label));
+        IMarketToken(m.leverageToken)
+            .initialize(m.pool, string.concat("MORE Leverage ", p.label), string.concat("x", p.label));
+        IStabilityPool(m.stabilityPool).initialize(m.pool, m.dollarToken, p.stock, p.extraRewardToken);
+        uint256 index = _markets.length;
+        ILeveragePool(m.pool)
+            .initialize(
+                PoolInit({
+                    registry: address(this),
+                    riskConfig: riskConfig,
+                    treasury: treasury,
+                    stock: p.stock,
+                    dollarToken: m.dollarToken,
+                    leverageToken: m.leverageToken,
+                    stabilityPool: m.stabilityPool,
+                    reserveAsset: rc.config(p.stock).reserveAsset,
+                    tier: p.tier,
+                    initialNav: p.initialNav,
+                    capacityUsd: p.capacityUsd,
+                    leverageOpen: p.leverageOpen,
+                    binder: msg.sender,
+                    marketIndex: index
+                })
+            );
+
+        _markets.push(
+            MarketInfo({
+                addrs: m,
+                stock: p.stock,
+                tier: p.tier,
+                creator: msg.sender,
+                createdAt: uint64(block.timestamp),
+                label: p.label
+            })
+        );
+        marketIndexPlusOne[m.pool] = index + 1;
+        marketIndexPlusOne[m.stabilityPool] = index + 1;
+        marketIndexPlusOne[m.dollarToken] = index + 1;
+        marketIndexPlusOne[m.leverageToken] = index + 1;
+        _stockMarkets[p.stock].push(m.pool);
+        emit MarketCreated(
+            index, p.stock, msg.sender, p.tier, m.pool, m.stabilityPool, m.dollarToken, m.leverageToken, p.label
+        );
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function predictMarket(address creator, bytes32 salt) external view returns (MarketAddresses memory m) {
+        m.pool = LibClone.predictDeterministicAddress(poolImpl, _salt(creator, salt, 0), address(this));
+        m.stabilityPool =
+            LibClone.predictDeterministicAddress(stabilityPoolImpl, _salt(creator, salt, 1), address(this));
+        m.dollarToken = LibClone.predictDeterministicAddress(dollarTokenImpl, _salt(creator, salt, 2), address(this));
+        m.leverageToken =
+            LibClone.predictDeterministicAddress(leverageTokenImpl, _salt(creator, salt, 3), address(this));
+    }
+
+    // =====================================================================
+    // Creators
+    // =====================================================================
+
+    /// @inheritdoc IMarketRegistry
+    function setCreator(address account, bool allowed) external onlyTimelock {
+        if (account == address(0)) revert ZeroAddress();
+        isCreator[account] = allowed;
+        emit CreatorSet(account, allowed);
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function setCreatorAuthority(address authority, bool allowed) external onlyTimelock {
+        if (authority == address(0)) revert ZeroAddress();
+        uint256 n = creatorAuthorities.length;
+        for (uint256 i; i < n; ++i) {
+            if (creatorAuthorities[i] == authority) {
+                if (!allowed) {
+                    creatorAuthorities[i] = creatorAuthorities[n - 1];
+                    creatorAuthorities.pop();
+                    emit CreatorAuthoritySet(authority, false);
+                }
+                return;
+            }
+        }
+        if (!allowed) return;
+        if (n >= MAX_AUTHORITIES) revert TooManyAuthorities();
+        creatorAuthorities.push(authority);
+        emit CreatorAuthoritySet(authority, true);
+    }
+
+    /// @inheritdoc IMarketRegistry
+    /// @dev Each authority is asked with a 50,000 gas limit; a revert or a malformed answer counts as false.
+    function isMarketCreator(address account) public view returns (bool) {
+        if (isCreator[account]) return true;
+        uint256 n = creatorAuthorities.length;
+        for (uint256 i; i < n; ++i) {
+            (bool ok, bytes memory ret) = creatorAuthorities[i].staticcall{gas: AUTHORITY_GAS}(
+                abi.encodeWithSelector(IMarketCreatorAuthority.isMarketCreator.selector, account)
+            );
+            if (ok && ret.length >= 32 && abi.decode(ret, (uint256)) == 1) return true;
+        }
+        return false;
+    }
+
+    /// @notice Number of creator authorities.
+    function creatorAuthorityCount() external view returns (uint256) {
+        return creatorAuthorities.length;
+    }
+
+    // =====================================================================
+    // Mint pause (tightening: pauser, timelock or Guardian)
+    // =====================================================================
+
+    /// @inheritdoc IMarketRegistry
+    function setGlobalMintPaused(bool paused) external onlyPauser {
+        globalMintPaused = paused;
+        emit MintPauseSet(0, address(0), paused);
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function setStockMintPaused(address stock, bool paused) external onlyPauser {
+        stockMintPaused[stock] = paused;
+        emit MintPauseSet(1, stock, paused);
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function setMarketMintPaused(address pool, bool paused) external onlyPauser {
+        uint256 i = marketIndexPlusOne[pool];
+        if (i == 0 || _markets[i - 1].addrs.pool != pool) revert UnknownPool();
+        marketMintPaused[pool] = paused;
+        emit MintPauseSet(2, pool, paused);
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function mintsPaused(address pool) external view returns (bool) {
+        if (globalMintPaused || marketMintPaused[pool]) return true;
+        uint256 i = marketIndexPlusOne[pool];
+        return i != 0 && stockMintPaused[_markets[i - 1].stock];
+    }
+
+    // =====================================================================
+    // Resolvers
+    // =====================================================================
+
+    /// @inheritdoc IMarketRegistry
+    function marketCount() external view returns (uint256) {
+        return _markets.length;
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function poolAt(uint256 i) external view returns (address) {
+        return _markets[i].addrs.pool;
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function stabilityPoolAt(uint256 i) external view returns (address) {
+        return _markets[i].addrs.stabilityPool;
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function dollarTokenAt(uint256 i) external view returns (address) {
+        return _markets[i].addrs.dollarToken;
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function leverageTokenAt(uint256 i) external view returns (address) {
+        return _markets[i].addrs.leverageToken;
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function poolOf(address marketContract) external view returns (address) {
+        uint256 i = marketIndexPlusOne[marketContract];
+        return i == 0 ? address(0) : _markets[i - 1].addrs.pool;
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function stabilityPoolOf(address marketContract) external view returns (address) {
+        uint256 i = marketIndexPlusOne[marketContract];
+        return i == 0 ? address(0) : _markets[i - 1].addrs.stabilityPool;
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function stockMarketCount(address stock) external view returns (uint256) {
+        return _stockMarkets[stock].length;
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function stockPoolAt(address stock, uint256 i) external view returns (address) {
+        return _stockMarkets[stock][i];
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function marketAt(uint256 i) external view returns (MarketInfo memory) {
+        return _markets[i];
+    }
+
+    // =====================================================================
+    // Internals
+    // =====================================================================
+
+    function _salt(address creator, bytes32 salt, uint256 kind) internal pure returns (bytes32) {
+        return keccak256(abi.encode(creator, salt, kind));
+    }
+
+    /// @dev 1 to 16 characters, `A-Z` and `0-9` only.
+    function _checkLabel(string calldata label) internal pure {
+        bytes calldata b = bytes(label);
+        uint256 n = b.length;
+        if (n == 0 || n > 16) revert BadLabel();
+        for (uint256 i; i < n; ++i) {
+            bytes1 c = b[i];
+            if (!((c >= "A" && c <= "Z") || (c >= "0" && c <= "9"))) revert BadLabel();
+        }
+    }
+}
