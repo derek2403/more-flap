@@ -112,10 +112,11 @@ interface ILeveragePool {
         returns (uint256 xOut, uint256 sOut);
 
     // ---- dollar side ----
-    /// @notice Mints sUSD at the oracle price against `stockIn` bStock.
+    /// @notice Mints sUSD at the oracle price against `stockIn` bStock, less the sUSD mint fee
+    ///         (`FeeSchedule.dollarMintFeeBps`, kept in the pool).
     function mintDollar(uint256 stockIn, uint256 minOut, address to) external returns (uint256 sOut);
 
-    /// @notice Mints sUSD and stakes it in the StabilityPool for `account`.
+    /// @notice Mints sUSD (sUSD mint fee withheld) and stakes it in the StabilityPool for `account`. Staking is free.
     function mintDollarAndStake(uint256 stockIn, uint256 minOut, address account) external returns (uint256 sOut);
 
     /// @notice Redeems the caller's sUSD for reserve first, then bStock.

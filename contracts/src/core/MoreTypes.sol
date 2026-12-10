@@ -140,6 +140,8 @@ struct FeeSchedule {
     uint16 mintTreasuryBps;
     uint16 redeemStakerBps;
     uint16 redeemTreasuryBps;
+    /// @dev sUSD mint fee, kept in the pool (accrues to xSTOCK holders); bounds stale-price mints (review finding 20).
+    uint16 dollarMintFeeBps;
     uint16 dollarRedeemFeeBps;
     uint16 fundingTreasuryBps;
     uint16 launchFeeBps;

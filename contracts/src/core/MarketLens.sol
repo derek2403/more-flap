@@ -39,16 +39,20 @@ contract MarketLens {
         uint256 cap;
     }
 
-    /// @notice sUSD out for `stockIn` bStock, and whether `mintDollar` would pass its gates now.
+    /// @notice sUSD out (after the sUSD mint fee) for `stockIn` bStock, whether `mintDollar` would pass its gates
+    ///         now, and the fee in sUSD (kept in the pool for xSTOCK holders). `fee` is last so callers that read
+    ///         the first three values keep working.
     function quoteMintDollar(address pool, uint256 stockIn)
         external
         view
-        returns (uint256 sOut, bool allowed, uint256 priceAge)
+        returns (uint256 sOut, bool allowed, uint256 priceAge, uint256 fee)
     {
         Ctx memory c = _ctx(pool);
         priceAge = c.age;
-        if (!c.priceOk) return (0, false, priceAge);
+        if (!c.priceOk) return (0, false, priceAge, 0);
         sOut = stockIn.mulDiv(c.P, WAD);
+        fee = sOut.mulDivUp(c.fees.dollarMintFeeBps, BPS);
+        sOut -= fee;
         uint256 c2 = c.C + stockIn;
         allowed = _mintable(c) && _vDown(c, c.C) >= c.S && sOut > 0 && _vDown(c, c2) <= c.cap
             && _levUp(c, c2, c.S + sOut) <= c.eb.sell;
@@ -155,6 +159,9 @@ contract MarketLens {
         uint256 expUp = c.C.mulDivUp(c.P, WAD);
         if (lim <= expUp + 2) return 0;
         uint256 usd = lim - expUp - 2; // 2 wei margin for rounding
+        // The sUSD mint fee f stays in equity: (expo + n) / (E + n f) <= sell  <=>  n <= (sell E - expo) / (1 - sell f).
+        uint256 sf = uint256(c.eb.sell) * c.fees.dollarMintFeeBps;
+        if (sf < WAD * BPS) usd = usd.mulDiv(WAD * BPS, WAD * BPS - sf);
         uint256 v = _vDown(c, c.C);
         if (v >= c.cap) return 0;
         if (c.cap - v < usd) usd = c.cap - v;

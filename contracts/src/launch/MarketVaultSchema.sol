@@ -28,7 +28,7 @@ library MarketVaultSchema {
         m[1] = _w("redeemLeverage", "Redeem market tokens for bStock (0.4% fee)", _l(tokenIn, minStock), "tokenIn");
         m[2] = _w(
             "depositDollar",
-            "Mint sUSD with bStock and stake it (no fee)",
+            "Mint sUSD with bStock and stake it (0.1% mint fee, staking free)",
             _l(stockIn, _in("minSOut", "least sUSD to receive")),
             ""
         );
@@ -126,7 +126,7 @@ library MarketVaultSchema {
     /// @dev `marketInfo` outputs: the static `VaultMarketInfo` tuple flattened in ABI order (ABI-identical; the
     ///      uint64 band and uint8 zone words are read as uint256, `equityUsd` is int256).
     function _marketOutputs() private pure returns (FieldDescriptor[] memory f) {
-        f = new FieldDescriptor[](47);
+        f = new FieldDescriptor[](48);
         f[0] = FieldDescriptor("price", "uint256", "bStock price, USD", 18);
         f[1] = FieldDescriptor("priceUpdatedAt", "time", "price time", 0);
         f[2] = FieldDescriptor("collateral", "uint256", "bStock held by the market", 18);
@@ -149,11 +149,12 @@ library MarketVaultSchema {
         f[19] = FieldDescriptor("bandBuy", "uint256", "configured buy line", 18);
         f[20] = FieldDescriptor("bandTarget", "uint256", "configured target", 18);
         f[21] = FieldDescriptor("bandSell", "uint256", "configured sell line", 18);
-        string[13] memory fees = [
+        string[14] memory fees = [
             "mintStakerBps",
             "mintTreasuryBps",
             "redeemStakerBps",
             "redeemTreasuryBps",
+            "dollarMintFeeBps",
             "dollarRedeemFeeBps",
             "fundingTreasuryBps",
             "launchFeeBps",
@@ -164,22 +165,22 @@ library MarketVaultSchema {
             "fundingAtTarget",
             "fundingAtSell"
         ];
-        for (uint256 i; i < 13; ++i) {
-            f[22 + i] = i < 10
+        for (uint256 i; i < 14; ++i) {
+            f[22 + i] = i < 11
                 ? FieldDescriptor(fees[i], "uint16", "fee schedule, bps", 0)
                 : FieldDescriptor(fees[i], "uint256", "funding curve point, a year", 18);
         }
-        f[35] = FieldDescriptor("taxMoreBps", "uint16", "tax share to MORE, bps of the vault's share", 0);
-        f[36] = FieldDescriptor("taxStakerBps", "uint16", "tax share to sUSD stakers, bps", 0);
-        f[37] = FieldDescriptor("taxCushionBps", "uint16", "tax share to the cushion, bps", 0);
-        f[38] = FieldDescriptor("circulating", "uint256", "market tokens outside the vault", 18);
-        f[39] = FieldDescriptor("inventory", "uint256", "market tokens reserved for mints", 18);
-        f[40] = FieldDescriptor("navAtExhaustion", "uint256", "NAV at which inventory runs out", 18);
-        f[41] = FieldDescriptor("cushionStaked", "uint256", "cushion sUSD staked", 18);
-        f[42] = FieldDescriptor("cushionPendingStock", "uint256", "cushion bStock waiting", 18);
-        f[43] = FieldDescriptor("priceAge", "uint256", "seconds since the price (max = never)", 0);
-        f[44] = FieldDescriptor("mintOpen", "bool", "vault mints open", 0);
-        f[45] = FieldDescriptor("redeemOpen", "bool", "vault redeems open", 0);
-        f[46] = FieldDescriptor("mintsPaused", "bool", "MORE paused mints for this market", 0);
+        f[36] = FieldDescriptor("taxMoreBps", "uint16", "tax share to MORE, bps of the vault's share", 0);
+        f[37] = FieldDescriptor("taxStakerBps", "uint16", "tax share to sUSD stakers, bps", 0);
+        f[38] = FieldDescriptor("taxCushionBps", "uint16", "tax share to the cushion, bps", 0);
+        f[39] = FieldDescriptor("circulating", "uint256", "market tokens outside the vault", 18);
+        f[40] = FieldDescriptor("inventory", "uint256", "market tokens reserved for mints", 18);
+        f[41] = FieldDescriptor("navAtExhaustion", "uint256", "NAV at which inventory runs out", 18);
+        f[42] = FieldDescriptor("cushionStaked", "uint256", "cushion sUSD staked", 18);
+        f[43] = FieldDescriptor("cushionPendingStock", "uint256", "cushion bStock waiting", 18);
+        f[44] = FieldDescriptor("priceAge", "uint256", "seconds since the price (max = never)", 0);
+        f[45] = FieldDescriptor("mintOpen", "bool", "vault mints open", 0);
+        f[46] = FieldDescriptor("redeemOpen", "bool", "vault redeems open", 0);
+        f[47] = FieldDescriptor("mintsPaused", "bool", "MORE paused mints for this market", 0);
     }
 }

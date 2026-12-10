@@ -13,6 +13,8 @@ contract Treasury is MoreAuth, ITreasury {
     uint16 public constant MAX_MINT_TREASURY_BPS = 50;
     uint16 public constant MAX_REDEEM_STAKER_BPS = 100;
     uint16 public constant MAX_REDEEM_TREASURY_BPS = 50;
+    /// @notice Hard maximum of the sUSD mint fee (1%), fixed in code; the timelock sets the fee within it.
+    uint16 public constant MAX_DOLLAR_MINT_FEE_BPS = 100;
     uint16 public constant MAX_DOLLAR_REDEEM_FEE_BPS = 50;
     uint16 public constant MAX_FUNDING_TREASURY_BPS = 2000;
     uint16 public constant MAX_LAUNCH_FEE_BPS = 200;
@@ -38,7 +40,7 @@ contract Treasury is MoreAuth, ITreasury {
         emit FeeRecipientSet(feeRecipient_);
     }
 
-    /// @notice The default schedule: 0.3% + 0.1% each way, 0.1% sUSD redeem, 10% of funding,
+    /// @notice The default schedule: 0.3% + 0.1% each way, 0.1% sUSD mint, 0.1% sUSD redeem, 10% of funding,
     ///         1% launch fee, tax 0 / 80 / 20, funding 15% / 8% / 2%.
     function defaultFees() public pure returns (FeeSchedule memory f) {
         f = FeeSchedule({
@@ -46,6 +48,7 @@ contract Treasury is MoreAuth, ITreasury {
             mintTreasuryBps: 10,
             redeemStakerBps: 30,
             redeemTreasuryBps: 10,
+            dollarMintFeeBps: 10,
             dollarRedeemFeeBps: 10,
             fundingTreasuryBps: 1000,
             launchFeeBps: 100,
@@ -97,6 +100,7 @@ contract Treasury is MoreAuth, ITreasury {
         if (f.mintTreasuryBps > MAX_MINT_TREASURY_BPS) revert FeeTooHigh("mintTreasuryBps");
         if (f.redeemStakerBps > MAX_REDEEM_STAKER_BPS) revert FeeTooHigh("redeemStakerBps");
         if (f.redeemTreasuryBps > MAX_REDEEM_TREASURY_BPS) revert FeeTooHigh("redeemTreasuryBps");
+        if (f.dollarMintFeeBps > MAX_DOLLAR_MINT_FEE_BPS) revert FeeTooHigh("dollarMintFeeBps");
         if (f.dollarRedeemFeeBps > MAX_DOLLAR_REDEEM_FEE_BPS) revert FeeTooHigh("dollarRedeemFeeBps");
         if (f.fundingTreasuryBps > MAX_FUNDING_TREASURY_BPS) revert FeeTooHigh("fundingTreasuryBps");
         if (f.launchFeeBps > MAX_LAUNCH_FEE_BPS) revert FeeTooHigh("launchFeeBps");

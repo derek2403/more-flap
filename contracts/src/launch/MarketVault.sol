@@ -169,7 +169,8 @@ contract MarketVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentra
         emit LeverageRedeemed(msg.sender, tokenIn, stockOut);
     }
 
-    /// @notice Mints sUSD with the caller's bStock and stakes it for the caller (no fee).
+    /// @notice Mints sUSD with the caller's bStock and stakes it for the caller (the pool's sUSD mint fee, kept
+    ///         in the market; staking itself is free).
     /// @param stockIn bStock in.
     /// @param minSOut Smallest sUSD out.
     /// @return sOut sUSD staked.

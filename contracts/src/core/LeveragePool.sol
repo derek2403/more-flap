@@ -250,7 +250,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         emit CollateralDonated(msg.sender, stockIn);
     }
 
-    /// @dev Shared checks and pull of `mintDollar` / `mintDollarAndStake` (SPEC-CORE §3.4).
+    /// @dev Shared checks, sUSD mint fee and pull of `mintDollar` / `mintDollarAndStake` (SPEC-CORE §3.4).
     function _mintDollar(uint256 stockIn, uint256 minOut)
         internal
         returns (uint256 sOut, uint256 P, StockConfig memory cfg)
@@ -265,7 +265,10 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         _accrue(cfg);
         m.S = _supply(dollarToken);
         if (_vDown(m.C, m.U, P) < m.S) revert Undercollateralized();
+        // sUSD mint fee (review finding 20): withheld from sOut, so the whole `stockIn` stays in `collateral`
+        // and the fee accrues to xSTOCK holders (NAV).
         sOut = stockIn.mulDiv(P, WAD);
+        sOut -= sOut.mulDivUp(_fees().dollarMintFeeBps, BPS);
         if (sOut == 0) revert ZeroAmount();
         _checkMin(sOut, minOut);
         uint256 c2 = m.C + stockIn;

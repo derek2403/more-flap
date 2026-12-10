@@ -166,7 +166,9 @@ library MarketVaultInfo {
         );
         StockConfig memory c = IRiskConfig(v.riskConfig).config(v.stock);
         string memory b = string.concat(
-            "sUSD mint: no fee. sUSD redeem fee ",
+            "sUSD mint fee ",
+            _pct(f.dollarMintFeeBps),
+            ", kept in the market (to NVDA2X holders); staking and unstaking sUSD are free. sUSD redeem fee ",
             _pct(f.dollarRedeemFeeBps),
             ", kept in the market; when the price is older than ",
             uint256(c.mintMaxAge).toString(),
