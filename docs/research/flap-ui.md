@@ -321,7 +321,7 @@ Results: **[verified]**
 | Command | Result |
 | --- | --- |
 | `yarn vault:check vault-demo` | ok, 0 blocking. Review sections: `standaloneWallet`, `resolvedContracts`, `legacyDerivedWrites`, `externalEndpoints`, `oracles`, `externalFrames`, `externalLinks`, `externalContracts`, `fullscreenLayouts` and others |
-| `yarn vault:e2e vault-demo --chain 97 --factory 0xb891…dc32 --token 0x6d36…7777 --vault 0xcfa2…d321` | ok in about 43 s. 12 checks: PC, iPad and H5, each in phases default, internal-market and dex-listed plus a wrong-network state. Layout checks: horizontal overflow, scope out of viewport, text overflow, control covered or overlapping, risk status, wrong-network state, render errors |
+| `yarn vault:e2e vault-demo --chain 97 --factory <demo factory> --token <demo 7777 token> --vault <demo vault>` (the public demo addresses from Flap's `testnet-example.md`) | ok in about 43 s. 12 checks: PC, iPad and H5, each in phases default, internal-market and dex-listed plus a wrong-network state. Layout checks: horizontal overflow, scope out of viewport, text overflow, control covered or overlapping, risk status, wrong-network state, render errors |
 | `yarn vault:package vault-demo` | format 6 ZIP |
 | `yarn vault:verify-package dist/vault-demo.zip` | ok |
 | probe Vault UI (fullscreen, a declared bStock approve, a derived sUSD approve, a resolved stake) | blocked only on the derived write and on risk-status placement. Everything else returned review warnings |
