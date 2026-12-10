@@ -458,7 +458,7 @@ then be aborted). It never affects opened markets. Core contracts have no upgrad
 | Pauser abuse | pauser only tightens; a ceiling cut ramps at 0.05/day, so a live 2x market is never forced into a large immediate delever |
 | Timelock abuse | 24 h delay, fixed maxima, router allowlist, feed continuity, per-market frozen tax split, and the Guardian's veto; the timelock may have no outside admin, and every loosening call reverts while the Guardian lacks its proposer or canceller role |
 | Tax dies | design income comes from funding; tax is a bonus |
-| Tax conversion sandwiching | quote price under 300 s and 0.5% slippage on mainnet; mainnet default quote USDT needs no BNB price |
+| Tax conversion sandwiching | quote price under 300 s and 1% slippage on mainnet (raised from 0.5% after the 2026-12-10 review: the Atlas answer sits 20-45 bps under the V3 price, so 0.5% left almost no headroom; at most about $10 is exposed per $1,000 chunk and 300 s cooldown); mainnet default quote USDT needs no BNB price |
 | Flap settings change (`taxDuration` bounds, quote configs, `feeRate`) | launch parameters within factory bounds; vault reads actual receipts, never assumes a share |
 | bStock issuer risk (tokenized stock) | outside MORE's control; disclosed in the UIs; `withdrawTo` lets a blacklisted wallet receive refunds elsewhere; a Treasury fee recipient the bStock refuses never blocks a mint, redeem or pair exit (the fee is parked in the pool and retried with the next fee) |
 

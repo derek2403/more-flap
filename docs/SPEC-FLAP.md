@@ -225,7 +225,7 @@ struct QuotePrice {
 struct SwapRoute {
     uint8 kind;             // 0 = PancakeSwap V2 router, 1 = PancakeSwap V3 SmartRouter exactInput
     address router;         // must be on the constructor allowlist; never 0 once set
-    uint16 maxSlippageBps;  // [10, 300]; default 50 on mainnet, 100 on testnet
+    uint16 maxSlippageBps;  // [10, 300]; default 100 on mainnet and testnet (review 2026-12-10: 50 left too little headroom on mainnet)
     uint32 cooldown;        // s between chunks; [60, 86_400], default 300
     uint128 maxChunkUsd;    // WAD; [10e18, 50_000e18], default 1_000e18
     address[] tokens;       // 2..4; tokens[0] = WBNB for native or the quote; last = the bStock
@@ -238,7 +238,7 @@ constructor(address timelock, address guardian, address pauser, address riskConf
 function setQuote(address quote, address usdFeed, uint32 maxAge, uint32 convertMaxAge) external;  // timelock
 function disableQuote(address quote) external;                     // pauser | timelock | guardian; new launches only
 function setRoute(address quote, address stock, SwapRoute calldata r) external;                   // timelock
-function setStockQuoteEnabled(bool enabled) external;   // true: timelock; false: pauser | timelock | guardian
+function setStockQuoteEnabled(bool enabled) external;   // true: timelock, with the Guardian's veto intact; false: pauser | timelock | guardian
 
 function quotePrice(address quote) external view returns (QuotePrice memory);
 function isQuoteSupported(address quote) external view returns (bool);
@@ -274,8 +274,8 @@ Defaults:
 | ERC-20 quotes | testnet "USD" `0x190C989D5665a0e404B444b53CAE9AbCfb600157`, `usdFeed = 0` (Portal: enabled, $1 `[CHAIN-1210]`) | USDT `0x55d398326f99059fF775485246999027B3197955`, `usdFeed = 0` (Portal: enabled, $1 `[CHAIN-1210]`). USD1 is enabled at the Portal but not here (no route checked) |
 | default quote in the Mini App | native BNB | USDT (the floor then does not drift with BNB, and no BNB feed is needed) |
 | `stockQuoteEnabled` | false | false (NVDAB is not an enabled Portal quote `[R §3.4]`) |
-| route native → bStock | `MockSwapRouter`, kind 0, tokens `[WBNB, mock bStock]`, slippage 100 | V3 SmartRouter, tokens `[WBNB, USDT, NVDAB]`, fees `[100, 2500]`, slippage 50 |
-| route USD stable → bStock | `MockSwapRouter`, kind 0, tokens `[USD, mock bStock]` | V3 SmartRouter, tokens `[USDT, NVDAB]`, fees `[2500]`, slippage 50 |
+| route native → bStock | `MockSwapRouter`, kind 0, tokens `[WBNB, mock bStock]`, slippage 100 | V3 SmartRouter, tokens `[WBNB, USDT, NVDAB]`, fees `[100, 2500]`, slippage 100 |
+| route USD stable → bStock | `MockSwapRouter`, kind 0, tokens `[USD, mock bStock]` | V3 SmartRouter, tokens `[USDT, NVDAB]`, fees `[2500]`, slippage 100 |
 
 Liquidity behind the mainnet routes, read on 2026-12-10 `[CHAIN-1210]`: the PancakeSwap **V2** NVDAB
 pairs are nearly empty (NVDAB/USDT `0x9540E735…acc2`: 0.12 NVDAB and 15.89 USDT; NVDAB/WBNB
@@ -725,7 +725,7 @@ Permissionless, `nonReentrant`, zero arguments (it is a Launcher page action). S
    `expectedToken()`), and `vault = MarketVaultFactory(vaultFactory).predictVault(token)`.
 4. **Bind.** `pool.bind(vault, vault)`: the vault is the only xSTOCK minter and the operator.
    `pool.setOperatorBlocked(true)` so the operator can never act on the launcher's own positions.
-5. **Launch fee.** Transfer `launchFee` bStock to `Treasury.feeRecipient()`.
+5. **Launch fee.** Transfer `launchFee` bStock to `Treasury.feeRecipient()`. The transfer does not revert: if the bStock refuses it (for example the issuer froze the recipient), the fee stays in the launcher as `launchFeeOwed()`, counted in `stockAccounted`, and anyone can later call `payLaunchFee()` to send it to the then-current `feeRecipient()` (review 2026-12-10, finding 23). A frozen recipient cannot block `open()`.
 6. **Seed.** Approve the pool for `lev + Dm`; `(x, s) = pool.seed(lev, Dm, vault, address(this))`.
    Require `x == xOut` (`SeedMismatch()`). xSTOCK `x` is minted to the vault's address (no code yet; a
    mint does not need any). sUSD `s` comes to the launcher.
@@ -781,6 +781,8 @@ function settle(address account) external;            // permissionless: stake m
 function settleMany(address[] calldata accounts) external;   // permissionless batch (keeper)
 function withdraw() external;                         // zero-argument; msg.sender's pots to msg.sender (Launcher page action)
 function withdrawTo(address to) external;             // msg.sender's pots to `to` (Mini App), for a blacklisted wallet
+function payLaunchFee() external;                     // anyone; sends a launch fee open() could not pay (§4.7 step 5)
+function launchFeeOwed() external view returns (uint256); // 0 unless the bStock refused the fee recipient at open
 ```
 
 - `settle` and `settleMany` move only what cannot be blocked (stake and NVDA2X), so a keeper can move
@@ -1630,7 +1632,7 @@ Variant `m = 0.1` (`FM01`, `backingStock = 48.5`, `quoteBudget = 14` BNB): `pool
 - **Inventory**: `navAtExhaustion = (100,000 / 2) / 400,000 = $0.125`; a full 2x market can be refilled
   from inventory until NAV falls 87.5%.
 - **One cycle** (USDT quote), 1,000 USDT of vault revenue: MORE 0; stakers 800, cushion 200; one chunk
-  ($1,000 cap) at `P = 130`: expected 7.6923 bStock, `minOut` (50 bps) 7.6538; stakers' 6.1538 bStock →
+  ($1,000 cap) at `P = 130`: expected 7.6923 bStock, `minOut` (100 bps) 7.6154; stakers' 6.1538 bStock →
   800 sUSD of rewards streamed over 3 days; cushion's 1.5385 bStock → 200 sUSD staked by the vault.
 - **Cover**: `V = $40,000`, `S = 41,000` (backing 97.6%), the vault holds 5 pending cushion bStock at
   `P = 100` and 1,500 staked sUSD. `need = $1,000`: `cover()` donates 5 bStock (`V = 40,500`), then retires
@@ -1855,5 +1857,5 @@ give the reason.
 | 25 | Settlement and rescue gaps | Accepted | `rescue` protects every quote type; pots settle independently with flags set first; `withdrawTo`; `forceSafeTransferETH`; stake moves inside the StabilityPool (§4.8, §4.12). |
 | 26 | Contract-size and stack-depth risk | Accepted | Linked libraries planned (§15.1), `OpenState` struct, `forge build --sizes` in CI (§15.4). |
 | 27 | Empty market bricked; donation vector | Accepted for core markets | Flap markets cannot empty (the LP-burned pool always holds NVDA2X, so `X > 0`). `leverageOpen` markets mint 1,000 wei dead xSTOCK at seed and keep `X ≥ 1,000`; a fully exited market reverts `MarketClosed` (SPEC-CORE §3.4). |
-| 28 | Conversion with a 1 h BNB price and 1% slippage can be sandwiched | Accepted | `convertMaxAge` 300 s on mainnet; default slippage 50 bps; mainnet default quote USDT needs no BNB price. A keeper allowlist was not added: `cycle()` stays permissionless as Flap recommends. |
-| 29 | Creator capital burned; salt front-running | Partly accepted | Launcher salt mixes in the creator (§3.4 step 12); a copier must fund a whole launch. MECHANISM §3.1 states the creator is expected to be MORE or a sponsor and shows the cost. Rejected: a creator tax slot, which would change the approved split. |
+| 28 | Conversion with a 1 h BNB price and 1% slippage can be sandwiched | Accepted | `convertMaxAge` 300 s on mainnet; default slippage 100 bps on a $1,000 chunk with a 300 s cooldown, so at most about $10 a chunk is exposed (raised from 50 bps after review 2026-12-10: on the mainnet fork the Atlas NVDAB answer sat 20-45 bps under the V3 execution price and a 50 bps minimum passed by as little as 0.8 bps, so conversions would often skip with `OutputLow`); mainnet default quote USDT needs no BNB price. A keeper allowlist was not added: `cycle()` stays permissionless as Flap recommends. |
+| 29 | Creator capital burned; salt front-running | Partly accepted | Launcher salt mixes in the creator (§3.4 step 12), so a copier cannot take the launcher address; taking the Flap salt lock costs only `SALT_LOCK_FEE` (0.005 BNB), which delays creation but loses the creator nothing (review 2026-12-10, By Design). MECHANISM §3.1 states the creator is expected to be MORE or a sponsor and shows the cost. Rejected: a creator tax slot, which would change the approved split. |
