@@ -97,7 +97,7 @@ const MINIAPP = [
       { id: "listed-stock", resolver: "stockAt" },
     ] },
   { id: "more-registry", name: "registry", src: REGISTRY, doc: "MarketRegistry (fixed root `more-registry`): the list of markets.",
-    read: ["marketCount", "poolAt", "poolOf"],
+    read: ["marketCount", "poolAt", "poolOf", "tradeFee", "creatorFee"],
     resolved: [
       { id: "stability-pool", resolver: "stabilityPoolOf", name: "stabilityPool", src: STABILITY,
         doc: "StabilityPool of a market, reached through the `stability-pool` resolver (`stabilityPoolOf(address pool)`).",
@@ -105,10 +105,13 @@ const MINIAPP = [
     ] },
   { id: "more-market-factory", name: "marketFactory", src: MARKET_FACTORY,
     doc: "MarketFactory (fixed root `more-market-factory`): opens markets for the platform coin and closes and settles them.",
-    allow: ["createMarket", "requestClose", "flag", "unflag", "closeInactive", "closeBroken", "takeOver", "settle", "withdrawOwed"],
+    allow: ["createMarket", "createConfiguredMarket", "changeFee", "applyFee", "requestClose", "flag", "unflag", "closeInactive", "closeBroken", "takeOver", "settle", "withdrawOwed"],
     read: ["coin", "launchStake", "closeNotice", "brokenNotice", "inactiveValueUsd", "inactivePeriod", "staleFeedPeriod",
-      "underbackedPeriod", "marketInfo", "marketOf", "closeStatus", "owed"],
+      "underbackedPeriod", "marketInfo", "marketOf", "closeStatus", "owed", "openingInfo", "feeNotice"],
     resolved: [{ id: "market-coin", resolver: "coin" }] },
+  { id: "more-revenue", name: "revenue", src: [art("RevenueDistributor")],
+    doc: "RevenueDistributor: creator commissions by wallet and underlying stock.",
+    allow: ["claim"], read: ["claimable"] },
   { id: "more-settlement-vault", name: "settlementVault", src: SETTLEMENT_VAULT,
     doc: "SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share.",
     allow: ["claim"], read: ["settlementOf", "quoteClaim"] },
@@ -213,7 +216,7 @@ export function patchMiniappManifest(text) {
 // Vault UI: struct-style human-readable ABI (struct names from the compiled internalType).
 // ---------------------------------------------------------------------------------------------
 const VAULT_UI = {
-  views: ["token", "rewardInfo", "taxInfo", "unbookedBnb", "unsplitBnb"],
+  views: ["token", "rewardInfo", "taxInfo", "unbookedBnb", "unsplitBnb", "marketBuybackBnb", "marketBudget", "retired"],
   writes: ["drip", "cycle"],
   events: ["Dripped", "Cycled", "BoughtBack"],
   errorSources: [...COIN_VAULT],

@@ -109,7 +109,9 @@
       "read": [
         "function marketCount() view returns (uint256)",
         "function poolAt(uint256 i) view returns (address)",
-        "function poolOf(address marketContract) view returns (address)"
+        "function poolOf(address marketContract) view returns (address)",
+        "function tradeFee(address pool, bool mint) view returns (uint16 staker, uint16 other)",
+        "function creatorFee(address pool) view returns (bool configured, uint8 fee)"
       ],
       "resolvedContracts": [
         {
@@ -209,6 +211,9 @@
       ],
       "allow": [
         "function createMarket(address stock, uint8 tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut) returns (address pool)",
+        "function createConfiguredMarket(address stock, uint8 tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut, uint8 buyGap, uint8 sellGap, uint8 fee) returns (address pool)",
+        "function changeFee(address pool, uint8 fee)",
+        "function applyFee(address pool)",
         "function requestClose(address pool)",
         "function flag(address pool)",
         "function unflag(address pool)",
@@ -230,7 +235,9 @@
         "function marketInfo(address pool) view returns ((address creator, uint8 state, uint8 reason, uint256 stake, address stock, uint8 tier, uint64 closingAt, uint64 settleAfter, uint64 inactiveSince, uint64 underbackedSince))",
         "function marketOf(address stock, uint8 tier) view returns (address pool)",
         "function closeStatus(address pool) view returns ((uint8 state, bool canRequestClose, bool inactiveNow, bool inactiveReady, bool delisted, bool stale, bool underbackedNow, bool brokenReady, bool canTakeOver, bool canSettle, uint256 settleAfter, uint256 valueUsd, uint256 dollarSupply, uint256 priceAge) s)",
-        "function owed(address account) view returns (uint256 amount)"
+        "function owed(address account) view returns (uint256 amount)",
+        "function openingInfo(address stock) view returns (uint256 price, uint256 capacity, uint64 ceiling)",
+        "function feeNotice(address) view returns (uint8 next, uint64 at)"
       ]
     },
     {
@@ -243,6 +250,17 @@
       "read": [
         "function settlementOf(address pool) view returns ((bool settled, address stock, address reserveAsset, address dollarToken, address leverageToken, uint256 reserveScale, uint256 price, uint256 collateral, uint256 reserve, uint256 dollarSupply, uint256 leverageSupply, uint256 dollarStock, uint256 dollarReserve, uint256 leverageStock, uint256 leverageReserve, uint256 dollarClaimed, uint256 leverageClaimed, uint256 dollarStockPaid, uint256 dollarReservePaid, uint256 leverageStockPaid, uint256 leverageReservePaid))",
         "function quoteClaim(address pool, uint256 sAmount, uint256 xAmount) view returns (uint256 stockOut, uint256 reserveOut)"
+      ]
+    },
+    {
+      "id": "more-revenue",
+      "chainId": 97,
+      "address": "0x00000000000000000000000000000000000a0008",
+      "allow": [
+        "function claim(address stock) returns (uint256 amount)"
+      ],
+      "read": [
+        "function claimable(address creator, address stock) view returns (uint256)"
       ]
     }
   ]

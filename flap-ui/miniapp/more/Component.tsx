@@ -13,7 +13,7 @@ import { Alert, Button, Card, CardContent, CardHeader, CardTitle, CopyButton, Co
 import { ChevronDown, ChevronUp, RefreshCw, Wallet } from "lucide-react";
 import {
   coinFactoryAbi, coinLauncherAbi, coinVaultAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi,
-  settlementVaultAbi, stabilityPoolAbi,
+  revenueAbi, settlementVaultAbi, stabilityPoolAbi,
 } from "./VaultABI";
 
 // ---------------------------------------------------------------------------------------------
@@ -27,6 +27,7 @@ const LENS = "0x00000000000000000000000000000000000a0003" as const;
 const COIN_FACTORY = "0x00000000000000000000000000000000000a0004" as const;
 const COIN_VAULT_FACTORY = "0x00000000000000000000000000000000000a0005" as const;
 const MARKET_FACTORY = "0x00000000000000000000000000000000000a0006" as const;
+const REVENUE = "0x00000000000000000000000000000000000a0008" as const;
 const SETTLEMENT_VAULT = "0x00000000000000000000000000000000000a0007" as const;
 
 const WAD = 10n ** 18n;
@@ -177,6 +178,7 @@ const ERROR_KEYS: Record<string, string> = {
   NotFailable: "err.notFailable", NothingToClaim: "err.nothingToClaim", NothingToRefund: "err.nothingToRefund",
   FloorNotMet: "err.floorNotMet", WrongState: "err.wrongState", NoDeposits: "err.noDeposits", ZeroLots: "err.zeroAmount",
   InsufficientStock: "err.insufficientStock", BadPrice: "err.stalePrice",
+  OpeningTooSmall: "create.minimum", InvalidTerms: "create.invalid",
   MarketSettled: "err.marketSettled", SeedTooSmall: "err.seedTooSmall", BadOpeningRatio: "err.badOpeningRatio", MarketExists: "err.marketExists",
   BadStockSymbol: "err.badStockSymbol", StockNotListed: "err.stockNotListed", NoticeNotElapsed: "err.noticeNotElapsed",
   PeriodNotElapsed: "err.periodNotElapsed", NotInactive: "err.notInactive", NotBroken: "err.notBroken", NothingToFlag: "err.nothingToFlag",
@@ -661,6 +663,7 @@ function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale:
 // `/market/<pool>`: deposit, withdraw, rewards, closing and settlement
 // ---------------------------------------------------------------------------------------------
 interface MarketDetail {
+  creatorRate: readonly [boolean, number]; notice: readonly [number, bigint]; mint: Rates; redeem: Rates;
   row: MarketRow; stockBal?: bigint; acct?: AccountView; xToken: Address; xSymbol: string; extraSymbol?: string; cs: CloseStatus;
   set: FactorySettings; delay: Delay; coin: Address; coinSymbol: string; coinBal?: bigint;
 }
@@ -680,7 +683,11 @@ async function loadMarket(api: Api, sdk: Sdk, pool: Address, me?: Address): Prom
     loadSettings(api),
     loadDelay(api, sdk, pool, me),
   ]);
-  return { row, stockBal, acct, xToken: xh.address, xSymbol, extraSymbol, cs, set, delay, coin, coinSymbol, coinBal };
+  const [creatorRate, notice, mint, redeem] = await Promise.all([
+    api.registry<readonly [boolean, number]>("creatorFee", [pool]), api.factory<readonly [number, bigint]>("feeNotice", [pool]),
+    api.registry<Rates>("tradeFee", [pool, true]), api.registry<Rates>("tradeFee", [pool, false]),
+  ]);
+  return { creatorRate, notice, mint, redeem, row, stockBal, acct, xToken: xh.address, xSymbol, extraSymbol, cs, set, delay, coin, coinSymbol, coinBal };
 }
 
 type Tab = "deposit" | "withdraw" | "rewards";
@@ -719,6 +726,8 @@ function MarketPage({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t
   const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
   const tx = useTx(sdk, t);
   const d = useLoad(() => loadMarket(api, sdk, pool, me), [pool, me], REFRESH_MS);
+  const [proposed, setProposed] = useState<number | null>(null);
+  useEffect(() => { setProposed(null); }, [pool, me]);
   const [tabPick, setTabPick] = useState<Tab | null>(null);
   const [actionPick, setActionPick] = useState<Action | null>(null);
   const [amountText, setAmountText] = useState("");
@@ -863,6 +872,24 @@ function MarketPage({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t
         {row.state === MState.Live && v.mintsPaused ? <Alert tone="warning">{t("note.paused")}</Alert> : null}
         {row.state === MState.Live && !row.open && !v.mintsPaused
           ? <Alert tone="warning">{t("note.closed", undefined, { reason: t(DEPOSIT_KEYS[row.reason] ?? "gate.depositClosed"), age: priceAgeText(v.priceAge, t) })}</Alert> : null}
+        <Line label={t("create.effective")}>{fmtLev(v.effBand.buy)} / {fmtLev(v.effBand.target)} / {fmtLev(v.effBand.sell)}</Line>
+        <Line label={t("create.fees")}>{fmtBpsPct(x.mint[0] + x.mint[1])} / {fmtBpsPct(x.redeem[0] + x.redeem[1])}</Line>
+        {x.creatorRate[0] ? <>
+          <Line label={t("create.commission")}>{fmtBpsPct(x.creatorRate[1])}</Line>
+          {x.notice[1] > 0n ? <>
+            <Line label={t("create.pending")}>{fmtBpsPct(x.notice[0])} · {fmtDate(x.notice[1], locale)}</Line>
+            {nowSec() >= x.notice[1] ? <Button size="sm" disabled={tx.busy || !canSign(sdk)}
+              onClick={() => { void tx.run(() => tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "applyFee", args: [pool] }), d.reload); }}>{t("create.apply")}</Button> : null}
+          </> : null}
+          {row.state === MState.Live && me && sameAddr(me, row.info.creator) ? <>
+            <RatePicker label={t("create.edit")} options={FEE_OPTIONS} value={proposed ?? x.creatorRate[1]} onPick={setProposed} format={fmtBpsPct} />
+            <p className="text-xs text-white/60">{t("create.notice")}</p>
+            <Button size="sm" disabled={!canSign(sdk) || tx.busy || proposed === null || (proposed === x.creatorRate[1] && x.notice[1] === 0n)}
+              onClick={() => { void tx.run(() => tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "changeFee", args: [pool, proposed] }), () => { setProposed(null); d.reload(); }); }}>
+              {t("create.save")}
+            </Button>
+          </> : null}
+        </> : null}
         <p className="text-xs leading-5 text-white/55">{t("note.floats")}</p>
         <p className="text-xs leading-5 text-white/55">{t("note.discount")}</p>
       </>}
@@ -1298,8 +1325,9 @@ function CoinPage({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; loc
 // ---------------------------------------------------------------------------------------------
 // `/create`: open a market by locking the platform coin (MarketFactory.createMarket)
 // ---------------------------------------------------------------------------------------------
-interface StockOption { index: number; stock: Address; symbol: string; markets: Record<number, Address>; balance?: bigint }
-interface CreateData { stocks: StockOption[]; coin: Address; coinSymbol: string; coinBal?: bigint; launchStake: bigint }
+interface StockOption { opening?: readonly [bigint, bigint, bigint]; index: number; stock: Address; symbol: string; markets: Record<number, Address>; balance?: bigint }
+type Rates = readonly [number, number];
+interface CreateData { mint: Rates; redeem: Rates; stocks: StockOption[]; coin: Address; coinSymbol: string; coinBal?: bigint; launchStake: bigint }
 
 async function loadCreate(api: Api, sdk: Sdk, me?: Address): Promise<CreateData> {
   const count = Number(await api.gateway<bigint>("stockCount"));
@@ -1308,20 +1336,33 @@ async function loadCreate(api: Api, sdk: Sdk, me?: Address): Promise<CreateData>
   const listed = await Promise.all(addrs.map((a) => api.gateway<boolean>("stockListed", [a])));
   const stocks = await Promise.all(indices.filter((i) => listed[i]).map(async (i): Promise<StockOption> => {
     const stock = addrs[i];
-    const [symbol, m0, m1, balance] = await Promise.all([
+    const [symbol, m0, m1, balance, opening] = await Promise.all([
       api.symbolOf(stock), api.factory<Address>("marketOf", [stock, 0]), api.factory<Address>("marketOf", [stock, 1]),
       me ? sdk.readErc20Balance(stock) : Promise.resolve(undefined),
+      api.factory<readonly [bigint, bigint, bigint]>("openingInfo", [stock]).catch(() => undefined),
     ]);
-    return { index: i, stock, symbol, markets: { 0: m0, 1: m1 }, balance };
+    return { index: i, stock, symbol, opening, markets: { 0: m0, 1: m1 }, balance };
   }));
   const coin = await api.factory<Address>("coin");
   const [coinSymbol, coinBal, launchStake] = await Promise.all([
     api.symbolOf(coin), me ? sdk.readErc20Balance(coin) : Promise.resolve(undefined), api.factory<bigint>("launchStake"),
   ]);
-  return { stocks, coin, coinSymbol, coinBal, launchStake };
+  const [mint, redeem] = await Promise.all([api.registry<Rates>("tradeFee", [zeroAddress, true]), api.registry<Rates>("tradeFee", [zeroAddress, false])]);
+  return { stocks, coin, coinSymbol, coinBal, launchStake, mint, redeem };
 }
 
 const TIERS = [0, 1] as const;
+const FEE_OPTIONS = Array.from({ length: 16 }, (_, i) => i);
+
+function RatePicker({ label, options, value, onPick, format }: { label: string; options: number[]; value: number; onPick: (n: number) => void; format: (n: number) => string }) {
+  return <div className="space-y-1">
+    <div className="text-xs text-white/60">{label}</div>
+    <div role="group" aria-label={label} className="flex flex-wrap gap-1">
+      {options.map((n) => <Button key={n} size="sm" variant={n === value ? "secondary" : "ghost"}
+        aria-pressed={n === value} onClick={() => onPick(n)}>{format(n)}</Button>)}
+    </div>
+  </div>;
+}
 
 function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (path: string) => void }) {
   const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
@@ -1329,6 +1370,10 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
   const d = useLoad(() => loadCreate(api, sdk, me), [me], REFRESH_MS);
   const [stockPick, setStockPick] = useState<number | null>(null);
   const [tierPick, setTierPick] = useState<number | null>(null);
+  const [custom, setCustom] = useState(false);
+  const [buy, setBuy] = useState(15);
+  const [sell, setSell] = useState(10);
+  const [commission, setCommission] = useState(3);
   const [levText, setLevText] = useState("");
   const [dolText, setDolText] = useState("");
   const opened = useRef<Address | undefined>(undefined);
@@ -1346,12 +1391,25 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
   const dolErr = dol !== null && dol > maxDol && lev !== null ? t("create.dollarTooBig", undefined, { max: fmt(maxDol, 18, 6) }) : "";
   const stockErr = sel && total !== undefined && sel.balance !== undefined && total > sel.balance ? t("err.balance") : "";
   const coinErr = x.coinBal !== undefined && x.coinBal < x.launchStake ? t("create.coinShort", undefined, { symbol: x.coinSymbol }) : "";
-  const ready = Boolean(sel) && tier !== undefined && lev !== null && lev > 0n && dol !== null && !dolErr && !stockErr && !coinErr;
+  const [price, capacity, ceiling] = sel?.opening ?? [0n, 0n, 0n];
+  const openingValue = (total ?? 0n) * price / WAD;
+  const xValue = (lev ?? 0n) * price / WAD;
+  const sValue = (dol ?? 0n) * price / WAD;
+  const xOut = xValue > 1000n ? xValue - 1000n : 0n;
+  const minX = minus(xOut, SLIPPAGE_BPS);
+  const target = TIER_TARGET[tier ?? 1];
+  const sellGap = BigInt(custom ? sell : 10) * 10n ** 16n;
+  const effective = target + sellGap > ceiling ? ceiling - sellGap : target;
+  const lower = effective - BigInt(custom ? buy : 15) * 10n ** 16n;
+  const upper = effective + sellGap;
+  const limitErr = !price ? t("create.feed") : lev && total !== undefined && !dolErr && !stockErr
+    ? openingValue < 1000n * WAD ? t("create.minimum") : openingValue > capacity ? t("create.capacity") : "" : "";
+  const ready = !limitErr && minX > 0n && Boolean(sel) && tier !== undefined && lev !== null && lev > 0n && dol !== null && !dolErr && !stockErr && !coinErr;
   const sign = canSign(sdk);
 
   async function open() {
     const account = sdk.wallet.address;
-    if (!account || !sel || tier === undefined || lev === null || dol === null) return;
+    if (!ready || !account || !sel || tier === undefined || lev === null || dol === null) return;
     const chosen = sel;
     await tx.run(async () => {
       const stake = await api.factory<bigint>("launchStake");
@@ -1365,8 +1423,9 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
       if (!sameAddr(stockHandle.address, chosen.stock)) throw new Error("not-found");
       await tx.approveTo(coinHandle, MARKET_FACTORY, stake, account);
       await tx.approveTo(stockHandle, MARKET_FACTORY, lev + dol, account);
-      // The opening amounts are set by the stock price when the market opens, so there is no minimum to check here.
-      await tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "createMarket", args: [chosen.stock, tier, lev, dol, 0n] });
+      const args = [chosen.stock, tier, lev, dol, minX];
+      if (custom) await tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "createConfiguredMarket", args: [...args, buy, sell, commission] });
+      else await tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "createMarket", args });
       opened.current = await api.factory<Address>("marketOf", [chosen.stock, tier]);
     }, () => { if (opened.current && !isZero(opened.current)) push(`/market/${opened.current}`); else d.reload(); });
   }
@@ -1414,7 +1473,37 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
         <p className="text-xs text-white/55">{t("create.receive")}</p>
         {dolErr ? <Alert tone="warning">{dolErr}</Alert> : null}
         {stockErr ? <Alert tone="warning">{stockErr}</Alert> : null}
+        {limitErr ? <Alert tone="warning">{limitErr}</Alert> : null}
+        {price > 0n ? <>
+          <Line label={t("stat.price")}>{fmtUsd(price)}</Line>
+          <Line label={t("create.range")}>$1,000 – {fmtUsd(capacity)}</Line>
+          {lev && total !== undefined ? <>
+            <Line label={t("create.seed")}>{fmtUsd(openingValue)}</Line>
+            <Line label={t("create.preview")}>{fmt(xOut)} xSTOCK + {fmt(sValue)} sUSD</Line>
+            <Line label={t("create.start")}>{fmtLev(total * WAD / lev)}</Line>
+          </> : null}
+        </> : null}
+        <p className="text-xs text-white/60">{t("create.rewards")}</p>
       </CardContent></Card>
+
+      {tier !== undefined ? <Card><CardHeader><CardTitle>{t("create.strategy")}</CardTitle></CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex gap-2">
+            <Button size="sm" aria-pressed={!custom} variant={!custom ? "secondary" : "ghost"} onClick={() => setCustom(false)}>{t("create.standard")}</Button>
+            <Button size="sm" aria-pressed={custom} variant={custom ? "secondary" : "ghost"} onClick={() => setCustom(true)}>{t("create.custom")}</Button>
+          </div>
+          {custom ? <>
+            <RatePicker label={t("create.buy")} options={[5, 10, 15]} value={buy} onPick={setBuy} format={(n) => fmtLev(target - BigInt(n) * 10n ** 16n)} />
+            <RatePicker label={t("create.sell")} options={[5, 8, 10]} value={sell} onPick={setSell} format={(n) => fmtLev(target + BigInt(n) * 10n ** 16n)} />
+            <RatePicker label={t("create.commission")} options={FEE_OPTIONS} value={commission} onPick={setCommission} format={fmtBpsPct} />
+            <Line label={t("create.earn")}>{fmtUsd(BigInt(commission) * 100n * WAD)}</Line>
+            <p className="text-xs text-white/60">{t("create.split")}</p>
+          </> : <p className="text-xs text-white/60">{t("create.standardInfo")}</p>}
+          {price > 0n ? <Line label={t("create.effective")}>{fmtLev(lower)} / {fmtLev(effective)} / {fmtLev(upper)}</Line> : null}
+          <p className="text-xs text-white/60">{t("create.algorithm")}</p>
+          <Line label={t("create.fees")}>{fmtBpsPct(custom ? 25 + commission : x.mint[0] + x.mint[1])} / {fmtBpsPct(custom ? 25 + commission : x.redeem[0] + x.redeem[1])}</Line>
+        </CardContent>
+      </Card> : null}
 
       <Card><CardContent className="space-y-3 pt-5">
         <div className="rounded-md border border-white/10 p-3">
@@ -1447,6 +1536,33 @@ async function loadMine(api: Api, sdk: Sdk, me: Address): Promise<MineData> {
     api.factory<bigint>("owed", [me]), api.symbolOf(stakeCoin), loadCoin(api, sdk, me).catch((): CoinData => ({})),
   ]);
   return { rows, coin, owed, stakeSymbol };
+}
+
+// Read all displayed stocks, including settled markets and markets now held by a successor.
+function CreatorFees({ sdk, me, rows, t }: { sdk: Sdk; me: Address; rows: MyRow[]; t: T }) {
+  const tx = useTx(sdk, t);
+  const assets = new Map(rows.map(({ row }) => [row.view.stock, row.symbol] as const));
+  const fees = useLoad(async () => Promise.all([...assets].map(async ([stock, symbol]) => ({
+    stock, symbol, amount: await sdk.readContract<bigint>({
+      address: REVENUE, abi: revenueAbi, functionName: "claimable", args: [me, stock],
+    }),
+  }))), [me, [...assets.keys()].join(",")], REFRESH_MS);
+  const payable = (fees.data ?? []).filter((item) => item.amount > 0n);
+  return <Card><CardHeader><CardTitle>{t("me.fees")}</CardTitle></CardHeader>
+    <CardContent className="space-y-2">
+      {fees.error ? <LoadError error={fees.error} onRetry={fees.reload} t={t} /> : null}
+      {fees.loading && !fees.data ? <Skeleton /> : null}
+      {fees.data && !payable.length ? <p className="text-sm text-white/55">{t("me.noFees")}</p> : null}
+      {payable.map(({ stock, symbol, amount }) => <div key={stock} className="flex items-center justify-between gap-2">
+        <span>{formatUnits(amount, 18)} {symbol}</span>
+        <Button size="sm" variant="secondary" loading={tx.busy} disabled={tx.busy || !canSign(sdk)}
+          onClick={() => { void tx.run(() => tx.send({ address: REVENUE, abi: revenueAbi, functionName: "claim", args: [stock] }), fees.reload); }}>
+          {t("me.claimFees")}
+        </Button>
+      </div>)}
+      <TxNote tx={tx.tx} t={t} />
+    </CardContent>
+  </Card>;
 }
 
 function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void }) {
@@ -1484,6 +1600,7 @@ function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; 
           {x.row.state === MState.Settled ? <SettlementPanel sdk={sdk} api={api} t={t} locale={locale} pool={x.row.pool} row={x.row} onDone={mine.reload} /> : null}
         </div>) : <p className="text-sm text-white/55">{t("me.none")}</p>}
       </CardContent></Card>
+      {me ? <CreatorFees key={me} sdk={sdk} me={me} rows={mine.data.rows} t={t} /> : null}
       <Card><CardHeader><CardTitle>{t("me.opened")}</CardTitle></CardHeader><CardContent className="space-y-2">
         {opened.length ? opened.map((x) => <button type="button" key={x.row.pool} onClick={() => push(`/market/${x.row.pool}`)}
           className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">

@@ -242,7 +242,7 @@ async function main(args) {
   }
   for (const fixture of FLOWS) if (!only || fixture.name === only) runs.push({ kind: "flow", fixture, viewport: VIEWPORTS[2], locale: "zh" });
   const { chromium } = createRequire(path.join(work, "package.json"))("playwright");
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ channel: process.env.MORE_CHROMIUM_CHANNEL || undefined });
   const checks = [];
   try {
     for (let i = 0; i < runs.length; i += 4) checks.push(...await Promise.all(runs.slice(i, i + 4).map((r) => runOne(browser, ctx, r))));

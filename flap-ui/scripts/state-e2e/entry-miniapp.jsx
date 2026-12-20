@@ -8,7 +8,7 @@ import messages from "more:i18n";
 import manifest from "more:manifest";
 import { MiniAppContext, MiniAppRoutingContext } from "more:runtime-store";
 import { encodeErrorResult } from "viem";
-import { coinFactoryAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi, settlementVaultAbi } from "more:abi";
+import { coinFactoryAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi, revenueAbi, settlementVaultAbi } from "more:abi";
 import { FIXTURES, FLOWS, ME, POOL as FIXTURE_POOL, makeWorld, read, resolve } from "more:fixtures";
 import { later, makeI18n, makeWallet, never, notify, recorder, rejection } from "./host-common.mjs";
 
@@ -19,7 +19,7 @@ const world = makeWorld(Math.floor(Date.now() / 1000));
 fixture.setup?.(world);
 
 const ROOTS = new Map([
-  [registryAbi, "registry"], [lensAbi, "lens"], [gatewayAbi, "gateway"], [marketFactoryAbi, "marketFactory"], [settlementVaultAbi, "settlementVault"],
+  [revenueAbi, "revenue"], [registryAbi, "registry"], [lensAbi, "lens"], [gatewayAbi, "gateway"], [marketFactoryAbi, "marketFactory"], [settlementVaultAbi, "settlementVault"],
   [coinFactoryAbi, "coinFactory"], [coinVaultFactoryAbi, "vaultFactory"],
 ]);
 const i18n = makeI18n(messages, spec.locale, manifest.i18n?.[0] ?? "zh");
@@ -85,7 +85,7 @@ const sdk = {
     if (world.reject) throw rejection();
     // An approval counts for that token handle only; the call to the market factory records the market it opens.
     if (request.functionName === "approve") world.allowed[request.contract.id] = request.args[1];
-    if (request.functionName === "createMarket") world.opened[`${String(request.args[0]).toLowerCase()}:${Number(request.args[1])}`] = fixtureOpenedPool;
+    if (["createMarket", "createConfiguredMarket"].includes(request.functionName)) world.opened[`${String(request.args[0]).toLowerCase()}:${Number(request.args[1])}`] = fixtureOpenedPool;
     return `0x${"ab".repeat(32)}`;
   },
   async waitForTx(hash) { note("waitForTx", null, [hash]); return later({ status: "success", transactionHash: hash }); },

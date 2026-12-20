@@ -40,6 +40,8 @@ export const registrySigs = {
     "function marketCount() view returns (uint256)",
     "function poolAt(uint256 i) view returns (address)",
     "function poolOf(address marketContract) view returns (address)",
+    "function tradeFee(address pool, bool mint) view returns (uint16 staker, uint16 other)",
+    "function creatorFee(address pool) view returns (bool configured, uint8 fee)",
   ],
   resolvers: {
     stabilityPool: "function stabilityPoolOf(address marketContract) view returns (address)",
@@ -60,6 +62,9 @@ export const stabilityPoolAbi = parseAbi([...stabilityPoolSigs.read]);
 export const marketFactorySigs = {
   allow: [
     "function createMarket(address stock, uint8 tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut) returns (address pool)",
+    "function createConfiguredMarket(address stock, uint8 tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut, uint8 buyGap, uint8 sellGap, uint8 fee) returns (address pool)",
+    "function changeFee(address pool, uint8 fee)",
+    "function applyFee(address pool)",
     "function requestClose(address pool)",
     "function flag(address pool)",
     "function unflag(address pool)",
@@ -82,12 +87,25 @@ export const marketFactorySigs = {
     "function marketOf(address stock, uint8 tier) view returns (address pool)",
     "function closeStatus(address pool) view returns ((uint8 state, bool canRequestClose, bool inactiveNow, bool inactiveReady, bool delisted, bool stale, bool underbackedNow, bool brokenReady, bool canTakeOver, bool canSettle, uint256 settleAfter, uint256 valueUsd, uint256 dollarSupply, uint256 priceAge) s)",
     "function owed(address account) view returns (uint256 amount)",
+    "function openingInfo(address stock) view returns (uint256 price, uint256 capacity, uint64 ceiling)",
+    "function feeNotice(address) view returns (uint8 next, uint64 at)",
   ],
   resolvers: {
     marketCoin: "function coin() view returns (address)",
   },
 } as const;
 export const marketFactoryAbi = parseAbi([...marketFactorySigs.allow, ...marketFactorySigs.read]);
+
+/** RevenueDistributor: creator commissions by wallet and underlying stock. */
+export const revenueSigs = {
+  allow: [
+    "function claim(address stock) returns (uint256 amount)",
+  ],
+  read: [
+    "function claimable(address creator, address stock) view returns (uint256)",
+  ],
+} as const;
+export const revenueAbi = parseAbi([...revenueSigs.allow, ...revenueSigs.read]);
 
 /** SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share. */
 export const settlementVaultSigs = {
@@ -216,8 +234,10 @@ export const errorsAbi = parseAbi([
   "error InBand()",
   "error IndivisibleLots(uint256 presaleTokens, uint256 lotCount)",
   "error InsufficientStock()",
+  "error InvalidAllocation()",
   "error InvalidData()",
   "error InvalidInitialization()",
+  "error InvalidTerms()",
   "error LaunchActive(address launcher)",
   "error LaunchWindowOver()",
   "error LeverageTooHigh()",
@@ -265,6 +285,7 @@ export const errorsAbi = parseAbi([
   "error NotSoldOut()",
   "error NotTakeable(uint8 reason)",
   "error OffsetTooLarge(uint256 requested, uint256 available)",
+  "error OpeningTooSmall()",
   "error OutOfBounds(bytes32 field)",
   "error PeriodNotElapsed(uint256 readyAt)",
   "error PresaleBalanceMismatch(uint256 got, uint256 expected)",
@@ -288,6 +309,7 @@ export const errorsAbi = parseAbi([
   "error TooManyAuthorities()",
   "error TooManyMarkets()",
   "error TransferAmountMismatch()",
+  "error UnauthorizedDistributor()",
   "error Undercollateralized()",
   "error UnknownMarket()",
   "error UnknownMarket(address pool)",

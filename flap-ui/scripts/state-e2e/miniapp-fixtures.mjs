@@ -85,7 +85,7 @@ function saleOf(now) {
 /** A fresh world: two markets, a coin sale in progress, a funded test wallet. */
 export function makeWorld(nowSeconds) {
   const now = BigInt(nowSeconds);
-  const reserve = 800_000_000n * E18;
+  const reserve = 700_000_000n * E18;
   const rate = reserve / (4n * 365n * 86_400n);
   const markets = MARKETS.map((m) => marketOf(m));
   markets[1].info.creator = ME; // the test wallet opened the TSLA market
@@ -147,7 +147,10 @@ export function lensOut(w, pool, fn, amount) {
 
 /** Answers one read. `target` is a root name or a resolver id; `key` is the resolver argument. */
 export function read(w, target, key, fn, args = []) {
+  if (target === "revenue" && fn === "claimable") return args[1] === w.markets[0]?.stock ? (w.commission ?? 0n) : 0n;
   if (target === "registry") {
+    if (fn === "tradeFee") return w.custom ? [15, 13] : [30, 10];
+    if (fn === "creatorFee") return w.custom ? [true, 3] : [false, 0];
     if (fn === "marketCount") return BigInt(w.markets.length);
     if (fn === "poolAt") return w.markets[Number(args[0])].pool;
     if (fn === "poolOf") return marketAt(w, args[0])?.pool ?? NATIVE;
@@ -179,6 +182,8 @@ export function read(w, target, key, fn, args = []) {
     if (fn === "coin") return COIN;
     if (fn in w.settings) return w.settings[fn];
     if (fn === "owed") return w.owed;
+    if (fn === "openingInfo") return [180n * E18, 1000000n * E18, 21n * E17];
+    if (fn === "feeNotice") return [0, 0n];
     if (fn === "marketInfo") return (marketAt(w, args[0]) ?? { info: { creator: NATIVE, state: 0, reason: 0, stake: 0n, stock: NATIVE, tier: 0, closingAt: 0n,
       settleAfter: 0n, inactiveSince: 0n, underbackedSince: 0n } }).info;
     if (fn === "closeStatus") return marketAt(w, args[0]).cs;
@@ -501,6 +506,7 @@ export const FIXTURES = [
 // Steps: { click: key | [key, n] }, { fill: [selector, n, text] }, { check: n } (n-th checkbox), { wait: ms }.
 // `calls` lists [method, functionName?, args?] that must have been made; `noCalls` lists methods that must not.
 // ---------------------------------------------------------------------------------------------
+const MIN_X = ((1800n * E18 - 1000n) * 995n / 1000n).toString();
 const AMOUNT = 'input[placeholder="0.0"]';
 const LOTS = 'input[placeholder="1"]';
 /** The minimum the Mini App must send: the fresh quote less 0.5%. */
@@ -655,18 +661,26 @@ export const FLOWS = [
   { name: "withdraw-delay-pair", path: MARKET, wallet: "connected", setup: (w) => { delay(w); w.markets[0].gates.redeemX = false; },
     steps: [...withdraw("action.pair", "1"), { click: ["action.requestUnstake", -1] }, { wait: 400 }],
     calls: [["simulateContract", "requestUnstake", [POOL, q("quoteRedeemPair", E18)[0].toString()]]], expect: { texts: ["tx.success"] } },
+  { name: "create-custom", path: "/create", wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { click: "create.custom" }, { click: "1.45x" }, { click: "1.58x" }, { click: "0.05%" }, { click: "create.open" }, { wait: 650 }],
+    calls: [["simulateContract", "createConfiguredMarket", [STOCK, "0", TEN, "0", MIN_X, "5", "8", "5"]], ["writeContract", "createConfiguredMarket"]] },
+  { name: "create-below-minimum", path: "/create", wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "1"] }], expect: { texts: ["create.minimum"], disabled: ["create.open"] }, noCalls: ["simulateContract"] },
+  { name: "custom-fee-change", path: MARKET, wallet: "connected", setup: (w) => { w.custom = true; w.markets[0].info.creator = ME; },
+    steps: [{ click: "0.05%" }, { click: "create.save" }, { wait: 500 }],
+    calls: [["simulateContract", "changeFee", [POOL, "5"]], ["writeContract", "changeFee"]] },
   { name: "create-market", path: "/create", wallet: "connected", setup: (w) => { w.allowance = 0n; },
     steps: [{ fill: [AMOUNT, 0, "10"] }, { fill: [AMOUNT, 1, "4"] }, { wait: 300 }, { click: "create.open" }, { wait: 700 }],
     calls: [["simulateContract", "approve", [FACTORY, STAKE.toString()]], ["simulateContract", "approve", [FACTORY, (14n * E18).toString()]],
-      ["simulateContract", "createMarket", [STOCK, "0", (10n * E18).toString(), (4n * E18).toString(), "0"]], ["writeContract", "createMarket"],
+      ["simulateContract", "createMarket", [STOCK, "0", (10n * E18).toString(), (4n * E18).toString(), MIN_X]], ["writeContract", "createMarket"],
       ["waitForTx"], ["push", `/market/${POOL}`]] },
   { name: "create-market-leverage-only", path: "/create", wallet: "connected",
     steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 700 }],
-    calls: [["simulateContract", "createMarket", [STOCK, "0", (10n * E18).toString(), "0", "0"]]], noCalls: ["approveErc20"] },
+    calls: [["simulateContract", "createMarket", [STOCK, "0", (10n * E18).toString(), "0", MIN_X]]], noCalls: ["approveErc20"] },
   { name: "create-market-free-stock", path: "/create", wallet: "connected", setup: (w) => { w.allowance = 0n; },
     steps: [{ click: "mAAPLB" }, { click: ["2x", 0] }, { fill: [AMOUNT, 0, "10"] }, { fill: [AMOUNT, 1, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 700 }],
     calls: [["simulateContract", "approve", [FACTORY, STAKE.toString()]], ["simulateContract", "approve", [FACTORY, (20n * E18).toString()]],
-      ["simulateContract", "createMarket", [FREE_STOCK, "1", (10n * E18).toString(), (10n * E18).toString(), "0"]]] },
+      ["simulateContract", "createMarket", [FREE_STOCK, "1", (10n * E18).toString(), (10n * E18).toString(), MIN_X]]] },
   { name: "create-dollar-too-big", path: "/create", wallet: "connected",
     steps: [{ fill: [AMOUNT, 0, "10"] }, { fill: [AMOUNT, 1, "6"] }, { wait: 300 }],
     expect: { texts: ["create.dollarTooBig", "create.dolHint"], disabled: ["create.open"] }, noCalls: ["simulateContract"] },
@@ -725,6 +739,8 @@ export const FLOWS = [
   { name: "me-settled-claim", path: "/me", wallet: "connected", setup: (w) => settled(w),
     steps: [{ click: "settle.claim" }, { wait: 600 }],
     calls: [["simulateContract", "claim", [POOL, (200n * E18).toString(), (40n * E18).toString()]], ["writeContract", "claim"]], expect: { texts: ["tx.success"] } },
+  { name: "me-claim-commission", path: "/me", wallet: "connected", setup: (w) => { w.commission = E18; },
+    steps: [{ click: "me.claimFees" }, { wait: 400 }], calls: [["simulateContract", "claim"], ["writeContract", "claim"]], expect: { texts: ["tx.success"] } },
   { name: "me-withdraw-owed", path: "/me", wallet: "connected", setup: (w) => { w.owed = 5n * E18; },
     steps: [{ click: "me.withdrawOwed" }, { wait: 400 }], calls: [["simulateContract", "withdrawOwed"], ["writeContract", "withdrawOwed"]], expect: { texts: ["tx.success"] } },
 ];
