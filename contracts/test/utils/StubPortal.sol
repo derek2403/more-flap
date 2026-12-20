@@ -2,7 +2,7 @@
 pragma solidity 0.8.26;
 
 import {ERC20} from "solady/tokens/ERC20.sol";
-import {CloneAddress} from "../../src/launch/CloneAddress.sol";
+import {CloneAddress} from "../../src/coin/CloneAddress.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 
 import {IPortalTypes} from "../../src/flap/IPortal.sol";
@@ -14,8 +14,8 @@ import {
     GraduationFloorParams,
     GraduationFloorResultV2,
     LaunchAllocationView
-} from "../../src/launch/interfaces/IPortalReads.sol";
-import {PackedFeeConfigV2} from "../../src/launch/interfaces/ITaxProcessor.sol";
+} from "../../src/coin/interfaces/IPortalReads.sol";
+import {PackedFeeConfigV2} from "../../src/coin/interfaces/ITaxProcessor.sol";
 
 /// @notice Plain ERC-20 the stub Portal clones at the predicted token address (no tax).
 contract StubTaxToken is ERC20 {
