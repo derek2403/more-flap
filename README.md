@@ -1,27 +1,40 @@
 # MORE
 
-MORE is a launchpad app on [Flap](https://flap.sh), the token launchpad on BNB Smart Chain. Anyone can
-open an isolated 1.5x or 2x market on a whitelisted tokenized stock (a "bStock", for example NVDAB).
-Each market has two sides:
+MORE is a leveraged-stock product on [Flap](https://flap.sh), the token launchpad on BNB Smart Chain. Each
+market takes a whitelisted tokenized stock (a "bStock", for example NVDAB) and splits it into two tokens:
+**sUSD**, a stock-backed dollar that is staked in the market's StabilityPool, and **xSTOCK**, the leveraged
+side, whose leverage floats from 1.0 up to the sell line (2.10 at the 2x setting).
 
-- **Leverage side.** The market's Flap token (for example NVDA2X) holds leveraged exposure to the stock.
-  It is launched through Flap's Pool Launch, trades in its Flap pool, and can be minted or redeemed at
-  its net asset value through the market's MORE vault.
-- **Dollar side.** MORE's sUSD, a stock-backed dollar, staked in the market's StabilityPool. Stakers
-  earn the funding the leverage side pays, the mint and redeem fees and most of the token's trading tax,
-  and they absorb deleveraging when the stock falls.
+## Version 2 (this branch, `v2-platform-coin`)
 
-A market starts as a two-sided bStock escrow (`MarketLauncher`). After the escrow period anyone can call
-`open()`, which matches the two sides at the chosen tier, seeds the market's `LeveragePool`, launches the
-token through Flap's Portal and creates its `MarketVault`, all in one transaction. Unmatched deposits are
-refunded. The rules are in [docs/SPEC.md](docs/SPEC.md) and the documents it lists. The mechanism, with
-a Chinese summary first, is in [docs/MECHANISM.md](docs/MECHANISM.md).
+Version 2 replaces the per-market Flap token of version 1 with **one platform coin** on Flap and opens markets
+without a Flap launch:
 
-Status: built and tested locally. **Nothing is deployed or audited**, and no transaction has been sent
-to any chain. The contract addresses in the UI sources are placeholders.
+- **Platform coin.** A fixed-price lot sale in BNB creates one Flap tax token for all of MORE
+  (`CoinLauncherFactory`, `CoinLauncher`, `CoinVaultFactory`, `CoinVault`). The vault streams an 80% reserve to
+  sUSD stakers and splits the coin's tax between MORE and buybacks.
+- **Open a market by staking.** Anyone who locks the coin at `MarketFactory` opens a market on a whitelisted stock
+  and setting, live in the same transaction. The stake comes back when the market closes or is taken over.
+- **Closing.** The creator, anyone (inactive or broken markets) or the timelock/Guardian (emergency) can start a
+  close; after the notice the pool settles into `SettlementVault`, where sUSD and xSTOCK holders claim fixed
+  shares forever.
+- **Gateway and lens.** `MoreGateway` is the one approval spender; `MarketLens` gives the app one-call views.
 
+The design is in [docs/SPEC-V2.md](docs/SPEC-V2.md). The earlier core rules are in
+[docs/SPEC-CORE.md](docs/SPEC-CORE.md).
 
-## BSC testnet deployment
+Status (2026-12-20): built and tested locally; `forge test --no-match-path "test/fork/*"` runs 643 tests in 39
+suites and all pass. The fork suite against the live Flap Portal on BSC testnet runs 6 tests and all pass
+(read-only fork, nothing broadcast). **Nothing of version 2 is deployed or audited**; the deploy script
+(`contracts/script/DeployTestnetV2.s.sol`) is a dry run only. The Mini App sources under `flap-ui/` are still
+version 1 and are not yet updated.
+
+**Version 1** (one Flap token per market, two-sided escrow) is on `main` and deployed on BSC testnet; its
+addresses are below. Its source is kept, uncompiled, in `contracts/reference-v1/` and is deleted before this
+branch merges. Everything below this line that mentions launchers, vaults per market, `MarketRouter` or
+`FlapConfig` describes version 1.
+
+## Version 1: BSC testnet deployment
 
 Deployed on 2026-12-10 from `0xCcFbc2c07B5EB353E190f82394a7899647505e51`. Every address and transaction is in
 [deployments/97.json](deployments/97.json). Main contracts:
