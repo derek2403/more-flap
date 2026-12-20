@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MORE · Fee comparison</title>
+<style>
+*{box-sizing:border-box}body{background:#101815;color:#edf4eb;font:16px/1.55 system-ui;margin:auto;max-width:1060px;padding:4vw}h1{font-size:clamp(32px,5vw,55px);letter-spacing:-.045em;margin:.2em 0}h2{font-size:20px;margin:0 0 14px}small,p{color:#b7c9bf}small{display:block}a,b,.tag{color:#c6f781}a{text-underline-offset:4px}.tag{font-weight:700;font-size:13px;letter-spacing:.14em}section{background:#19251f;border:1px solid #33433c;border-radius:16px;padding:22px;margin:18px 0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(198px,1fr));gap:12px}input,select{width:100%;padding:11px;background:#101815;color:inherit;border:1px solid #617665;border-radius:7px;font:inherit;margin-top:6px}label{font-size:14px}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{border-bottom:1px solid #37483e;text-align:left;padding:10px 5px}td:last-child,th:last-child{text-align:right}th{font-size:13px;color:#becfc1}tr:last-child td{border:0}.bar{height:7px;background:#bcf676;border-radius:8px;margin-top:5px}output{display:block;font-size:27px;letter-spacing:-.035em;font-weight:650;margin:18px 0}button{background:#caf98e;border:0;border-radius:8px;padding:9px 15px;color:#132718;font-weight:bold;cursor:pointer}details{margin-top:20px}summary{cursor:pointer} @media(max-width:540px){section{padding:14px}table{font-size:14px}.grid{grid-template-columns:1fr 1fr}label{font-size:13px}input,select{padding:7px;max-width:100%}}
+</style>
+<header><div class="tag">MORE &nbsp; / &nbsp; V2 ECONOMICS</div><h1>Where the fees go</h1>
+<p>Model one standard market over 30 days. Custom market fees are excluded. Change any input to compare scenarios. No wallet connection or live prices.</p></header>
+<form id="model">
+<section><h2>1 &nbsp; Market activity and founder pay</h2>
+<div class="grid">
+<label>Eligible volume per day ($)<input id="volume" type="number" min="0" value="1000000"></label>
+<label>Stock price ($)<input id="price" type="number" min="0.01" step="any" value="100"></label>
+<label>Remaining cap per founder<br>in stock tokens<input id="cap" type="number" min="0" step="any" value="50"></label>
+<label>Days left in approval (0–90)<input id="days" type="number" min="0" max="90" value="90"></label>
+<label>Staker fee per side<select id="rate"><option value="30">0.30% · default</option><option value="20">0.20% · scenario</option><option value="10">0.10% · scenario</option></select></label>
+<label>Market creator<select id="creator"><option value="1">Independent</option><option value="0">Platform</option></select></label>
+</div>
+<p>Counts xSTOCK mints and redemptions together at the underlying stock value. Assumes a funded Stability Pool, active distributor, constant stock price and volume. The 0.10% platform fee stays fixed. Set days or cap to zero for the default inactive founder budget.</p>
+<output id="headline"></output>
+<table><thead><tr><th>Destination</th><th>Share of all fees</th><th>30 days</th></tr></thead><tbody id="split"></tbody></table>
+<p id="capnote"></p><small>Each founder earns up to 5% of the platform fee while approved. Caps apply per stock. The remaining amount stays with operations. USD figures are estimates of stock token amounts. Rounding and swap costs are excluded.</small></section>
+<section><h2>2 &nbsp; Cost to open and close</h2>
+<div class="grid"><label>Capital ($)<input id="capital" type="number" min="0" value="10000"></label><label>Target leverage<select id="lev"><option value="2">2×</option><option value="1.5">1.5×</option></select></label></div>
+<p>Equal entry and exit values for comparison. MORE charges the deposited or redeemed amount. Perpetuals charge leveraged exposure. MORE’s leverage floats. Only the base fees are shown. Spreads, funding, borrowing, price impact, taxes, gas and oracle fees are excluded.</p>
+<table><thead><tr><th>Market or benchmark</th><th>Base rate</th><th>Round trip</th></tr></thead><tbody id="costs"></tbody></table>
+<small>Gains and Ostium quote NVDA. Other perpetual rates illustrate venue pricing on supported assets. Hyperliquid uses base taker pricing. Builder markets may cost more. GMX shows the low and high bounds. Ostium charges at entry only.</small></section>
+<section><h2>3 &nbsp; MORE token tax and burn</h2>
+<div class="grid"><label>Taxable MORE volume per day ($)<input id="coin" type="number" min="0" value="100000"></label><label>Assumed MORE price ($)<input id="token" type="number" min="0.00000001" step="any" value="0.01"></label></div>
+<p>For the 3% buy or sell tax, this scenario uses the repo’s observed 10% Flap fee on tax, then a 2% commission on the remainder to MORE. The vault splits the net amount equally. Actual deductions depend on the deployed processor.</p>
+<table><tbody id="tax"></tbody></table>
+<p id="burn"></p><small>Reward purchases refill the vault. Market-funded buybacks send tokens to 0xdead. ERC-20 totalSupply stays unchanged. Purchase estimates assume a fixed price before swap costs or buy taxes. Execution requires an operator.</small></section>
+<button type="reset">Reset example</button>
+</form>
+<section><h2>Hylo’s published examples</h2>
+<table><thead><tr><th>xAsset zone</th><th>Mint</th><th>Redeem</th></tr></thead><tbody><tr><td>Normal</td><td>1%</td><td>1%</td></tr><tr><td>Sell zone 1</td><td>0.5%</td><td>4%</td></tr><tr><td>Sell zone 2</td><td>0%</td><td>8%</td></tr><tr><td>Destabilized</td><td>Blocked</td><td>Blocked</td></tr></tbody></table>
+<p>The <a href="https://docs.hylo.so/technical-addendum/hylo-equations">example fee table</a> illustrates how the protocol can discourage exits under stress. Live pool settings may differ. Hylo targets 3× and sends mint and redeem fees to its <a href="https://docs.hylo.so/protocol-overview/protocol-revenue">treasury</a>.</p>
+<small>Reference material • <a href="SPEC-V2.md">MORE specification</a> · <a href="research/flap-pool-launch.md">Flap fee observations</a> · <a href="https://docs.flap.sh/en/flap/v2/developers/bonding-curve/basic-and-mechanism/bonding-curve-tax-token-v3">Commission schedule</a></small></section>
+<script>
+const el=id=>document.getElementById(id), num=id=>Math.max(0,Number(el(id).value)||0);
+const usd=x=>x.toLocaleString('en-US',{style:'currency',currency:'USD'});
+function update(){
+ const d=Math.min(num('days'),30),v=num('volume'),base=v*30*.001,s=base*num('rate')/10,c=base*.3*num('creator'),b=base*.3,r=base*.1,cap=num('cap')*num('price'),f=Math.min(cap,v*d*.00005),ops=base-c-b-r-2*f;
+ el('headline').textContent=usd(f)+' per founder in 30 days';
+ el('split').innerHTML=[['sUSD stakers',s],['Market creator',c],['Buyback and burn',b],['Platform operations',ops],['Risk reserve',r],['You',f],['Derek',f]].map(([name,x])=>{
+ const pct=100*x/(base+s||1);return '<tr><td>'+name+'<div class="bar" style="width:'+pct+'%"></div></td><td>'+pct.toFixed(2)+'%</td><td>'+usd(x)+'</td></tr>'}).join('');
+ el('capnote').textContent=(!d||!cap)?'Founder accrual is off.':('Each remaining cap is worth '+usd(cap)+' at this price. '+(v&&cap<=v*d*.00005?'The cap is reached after '+(cap/(v*.00005)).toFixed(2)+' days.':'The cap does not bind during the modeled approval window.'));
+ const a=num('capital'),n=a*num('lev'),rate=(num('rate')+10)/10000;
+ el('costs').innerHTML=[['MORE','', (rate*100).toFixed(2)+'% each way',2*a*rate],['Gains NVDA','https://docs.gains.trade/gains-leveraged-trading/fees-and-spread','0.04% each way',n*.0008],['Ostium NVDA','https://docs.ostium.com/traders/reference/markets','0.06% entry',n*.0006],['Hyperliquid','https://hyperliquid.gitbook.io/hyperliquid-docs/trading/fees','0.045% each way',n*.0009],['GMX','https://docs.gmx.io/docs/trading/fees/','0.04–0.06% each way',n*.0008,n*.0012],['Jupiter','https://docs.jup.ag/user-docs/trade/perps/fees','0.06% each way',n*.0012]].map(([name,url,rate,x,y])=>'<tr><td>'+(url?'<a href="'+url+'">'+name+'</a>':name)+'</td><td>'+rate+'</td><td>'+usd(x)+(y?' – '+usd(y):'')+'</td></tr>').join('');
+ const tax=num('coin')*.03*30,net=tax*.9*.98;
+ el('tax').innerHTML=[['Gross tax over 30 days',tax],['Flap fee',tax*.1],['MORE commission',tax*.9*.02],['MORE treasury via vault',net/2],['Reward buyback budget',net/2],['Separate market-funded burn budget',b]].map(([name,x])=>'<tr><td>'+name+'</td><td>'+usd(x)+'</td></tr>').join('');
+ el('burn').textContent=num('token')?'Estimated monthly burn before costs ≈ '+Math.floor(b/num('token')).toLocaleString('en-US')+' MORE.':'Enter a positive price to estimate the burn.';
+}
+el('model').oninput=update;el('model').onreset=()=>setTimeout(update,0);el('model').onsubmit=e=>e.preventDefault();update();
+</script></html>

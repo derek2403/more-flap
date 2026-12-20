@@ -95,9 +95,10 @@ A fixed-price lot sale in BNB funds the coin's pool. All of the BNB raised becom
 |---|---|---|
 | `name`, `symbol`, `meta` | "MORE", "MORE", "" | symbol 1 to 16 of A–Z 0–9 |
 | `totalSupply` | 1,000,000,000e18 | 1e24 to 1e33 |
-| `poolBps` | 1,000 (10%) | 500 to 5,000 |
+| `poolBps` | 1,000 (10%) | 500 to 4,499 |
 | `presaleBps` | 1,000 (10%) | must equal `poolBps`, so buyers pay the pool's opening price |
-| reward reserve | the rest (80%) | `totalSupply − poolToken − presaleTokens`, sent to the vault |
+| founder grants | 5% each | each grant equals floor(totalSupply / 20), held in FounderVesting |
+| reward reserve | the rest (70%) | total supply less pool, presale and both founder grants |
 | `lotCount` | 1,250 | 10 to 100,000 |
 | `lotPrice` | 0.01 BNB | > 0; `lotCount × lotPrice` is the raise and the pool quote |
 | `maxLotsPerWallet` | 0 (no limit) | 0 or ≥ 1 |
@@ -166,7 +167,9 @@ the address the launcher predicted. Guardian-only `upgradeVaultImplementation`. 
 It holds the reward reserve, pays it out to sUSD stakers, and handles the coin's tax.
 
 **Reserve intake.** `initializeDistribution(token, amount, configData, salt)`: Portal only, once,
-exact amount; it sends `presaleTokens` to the launcher and keeps the rest as the reserve.
+exact amount; it sends `presaleTokens` to the launcher and funds both founder grants before booking staking rewards.
+The launcher and vault config field `reserveTokens` is gross before vesting. Use `rewardInfo().reserve`
+for the net balance. Pool and presale each top out at 44.99% to leave a positive staking allocation.
 
 **Emission.** The reserve is paid out linearly.
 - The clock starts at the first `setMarkets` call that sets a non-empty list (`rewardStart`), and ends
@@ -273,7 +276,7 @@ live in the same transaction. MORE opens its own markets the same way.
   settled.
 - `createMarket(stock, tier, leverageStock, dollarStock, minXOut) → pool`: anyone. Reverts
   `MarketExists` if the slot is taken. Pulls `launchStake` coin from the caller (exact amount,
-  balance-checked). The caller chooses nothing else: the label is the stock's symbol followed by `2X`
+  balance-checked). The label is the stock's symbol followed by `2X`
   or `15X`, the opening value is 1e18, the capacity is the stock's value cap in `RiskConfig`, the salt
   is derived from a nonce. It calls `registry.createMarket` (`leverageOpen: true`,
   `extraRewardToken: coin`), `pool.bind(address(0), gateway)`, pulls `leverageStock + dollarStock` of
@@ -285,6 +288,34 @@ live in the same transaction. MORE opens its own markets the same way.
 - Views: `marketInfo(pool)` (creator, stake, state, close reason, when closing began, earliest
   settlement time, the two flag times), `marketOf(stock, tier)`, `closeStatus(pool)` (which closing
   paths are open right now and why).
+
+### Custom markets
+
+Both factory paths require at least $1,000 in total opening stock value at execution. The same
+stock backs both sides. The leverage deposit mints xSTOCK. The optional dollar deposit mints
+sUSD to the creator, who can stake it separately for rewards. The MORE bond is separate.
+Opening leverage equals total stock divided by leverage-side stock. With equal deposits it is
+2×, allowed only in the 2× tier. With zero dollar deposit it is 1× in either tier.
+The Mini App uses `openingInfo` for an indicative preview. Execution still enforces current
+oracle, exposure, capacity and minimum output checks.
+
+`createConfiguredMarket` adds three inputs to the standard factory call. Buy and sell gaps are
+hundredths of leverage below and above target, fixed at creation. Buy accepts 5–15 and sell
+accepts 5–10. At 2× with gaps of 10 and 5, the thresholds are 1.90× and 2.05×. The risk
+ceiling can move the entire band down. A caller must submit a rebalance transaction.
+Execution depends on liquidity, reserves, trading permissions and risk checks.
+
+The third input is the creator fee in basis points, 0–15. For standalone xSTOCK mints and
+redemptions, both the lens and pool use 15 bp for stakers, 10 bp for the platform and the
+chosen creator fee. This replaces the standard schedule. With distribution enabled, the 10 bp
+funds buyback and burn (40%), reserve (15%) and operations (45% before founder compensation).
+Each approved founder budget can draw up to 5% of that platform amount from operations.
+There is no second creator split. The eligibility and fallback rules below still apply.
+
+The live creator calls `changeFee`. Lowering the rate takes effect immediately. Setting the
+current rate cancels a pending notice. An increase replaces any pending notice and starts
+a fresh seven-day wait. Anyone can call `applyFee` after the deadline. Closing clears the
+notice. A takeover preserves the active rate and previously earned commissions.
 
 ## 9. Closing a market
 
@@ -385,3 +416,94 @@ claims continue as normal until settlement.
 8. Fork test: add a launch with Flap's multiplier at 1 and the default raise, and one with the raise
    one lot short of the floor.
 
+
+## Founder grants and compensation
+
+Set public addresses `MORE_FOUNDER_A` and `MORE_FOUNDER_B` before deploying the V2 vault
+implementation. Neither defaults to the deployer. Using the same multisig in both fields sends both
+grants and both compensation shares to that wallet. Its signers must manage any subsequent division.
+Configure the protocol pauser and operating recipient separately with `MORE_MULTISIG` and
+`MORE_FEE_RECIPIENT`. Verify all addresses before accepting presale funds.
+
+At distribution, the vault creates a standalone FounderVesting contract with fixed recipients.
+For the 1 billion default, each receives a grant of 50 million. The cliff ends after 365 days,
+when 12.5 million per grant become available. The other 36 monthly tranches use equal fractions
+of a 365-day year. All remaining units vest at day 1,460. Call `CoinVault.vesting()` to locate
+the contract, then `release(0)` or `release(1)`. Anyone can trigger payment only to the original
+recipient. The two slots track withdrawals independently even for a shared multisig.
+
+Compensation is off by default. After reviewing expenses, the timelock can call
+`RevenueDistributor.setBudget(stock, limitEach, expires)` for a maximum 90-day period.
+The cap uses raw bStock units per founder per approval. A new approval replaces the remaining cap.
+A zero cap stops accrual. While active, each slot accrues up to 5% of eligible platform fees,
+leaving 20% for operations with the default split and a third-party creator. Unused portions
+remain treasury revenue. Expiration does not erase earned balances. Anyone may call
+`payFounders(stock)` to settle both slots to the fixed recipients. Their transfers are atomic.
+Creator commissions follow separate eligibility rules. Designate protocol-funded wallets
+with `setPlatformCreator` before opening their markets.
+
+## Market revenue sharing
+
+This extension applies to standalone xSTOCK mints and redemptions once the timelock activates
+`Treasury.revenueDistributor`. The following example uses a standard market. Its platform share
+follows the Treasury schedule and defaults to 10 basis points of the underlying bStock.
+At the default rates a trade on 10,000 bStock pays 40 bStock in total.
+
+| Destination | bStock | Rule |
+| --- | ---: | --- |
+| Stability Pool | 30 | If empty, MORE retains all 30 outside the split |
+| Market creator | 3 | Only while Live, paid in bStock |
+| MORE buyback budget | 3 | Accumulate by stock until conversion |
+| MORE treasury | 3 | With a fully funded compensation budget, 2 go to operations and 0.5 to each founder |
+| Protocol reserve | 1 | Held in the original bStock |
+
+Pair exits, sUSD mint and redeem charges, funding, the bond and the token-tax split are unchanged.
+`PoolSwapLib` rounds the eligible platform share down, and any rounding dust stays with MORE.
+Only current trades are eligible. Retried treasury transfers never enter the split again.
+The pool grants the distributor an allowance capped at the eligible amount and clears it after
+the call. If collection reverts, the treasury keeps that trade's platform fee and the pool emits
+`DistributionSkipped`. Monitor this event and reconcile `Allocated` with the pool's `FeesPaid`,
+which reports the staker and **retained** treasury amounts.
+
+### Creator payments and controls
+
+`RevenueDistributor` includes the CreatorRewards and ProtocolReserve accounting modules.
+For each stock its balance must cover `outstanding + reserve + pendingBuyback + 2 × dueEach`.
+No swap or payment to an individual creator runs inside a trade.
+
+- Creators call `claim(stock)` from their own wallet. My Positions groups commissions by stock
+  across the Mini App's displayed markets (first 50 registry entries). The contract also accepts
+  direct claims for stocks outside that list. Prior commissions survive takeover and settlement.
+- During Closing the commission returns to MORE. The successor earns future commissions after
+  takeover. The treasury recipient and accounts marked by `setPlatformCreator` earn no commission.
+  The initial MORE multisig is marked at deployment. Update the list explicitly after wallet changes.
+- Timelock-only `setSplit(creator, buyback, risk)` uses basis points of the platform fee.
+  Caps are 4,000, 5,000 and 3,000 respectively, with a combined maximum of 9,000.
+  Changes only affect future trades. These caps are engineering defaults for review.
+- The timelock can draw only the stock's booked reserve with
+  `drawReserve(stock, recipient, amount, incident)`. Use a nonzero incident reference and
+  publish the loss assessment with the proposal. No automatic insurance payout is implied.
+
+### Setup and buyback operations
+
+1. After launching the coin and deploying MarketFactory, set `MORE_TREASURY`, `MORE_MARKET_FACTORY`
+   and `MORE_COIN_VAULT` (initialized proxy). From contracts run
+   `forge script script/DeployRevenue.s.sol --rpc-url bsc_testnet --sender <deployer>`
+   for a dry run. The script prints the activation calldata. It does not schedule governance.
+2. Check the factory, vault, stock routes and operator addresses. Include
+   `Treasury.setRevenueDistributor(distributor)` in the timelock batch before opening markets.
+   Set the Mini App's more-revenue address in the manifest and Component.tsx. Zero disables
+   new allocations. Convert pending stock before rotation because the vault accepts new buyback
+   funding only from the active distributor. Past claims and reserves stay in the original contract.
+3. Use direct PancakeSwap V2 stock/WBNB liquidity or configure one bridge with timelocked
+   `setIntermediate(stock, mid)`. Confirm sufficient liquidity for each stock. The testnet mock
+   stock does not automatically have a live pair. The treasury pauser or Guardian batches
+   `convert(stock, amount, minBnb, deadline)` using a fresh quote and a nonzero minimum in wei.
+   The contract checks actual BNB received and exact stock spent. Failed conversions roll back.
+4. `CoinVault.fundBuyback` credits all converted BNB to `marketBudget`. The operator calls
+   `buybackMarket(bnbIn, minCoinOut)` to send the actual MORE purchased to 0xdead. The vault
+   measures the received balance and the dead-address increase. This burns tokens by sending them to 0xdead
+   while ERC-20 totalSupply stays unchanged. `retired` records the cumulative token amount.
+   The separate `buyback(bnbIn, minCoinOut)` spends only the tax budget and replenishes staking
+   rewards. Both routes share one cooldown and maximum. Conversion and purchases require
+   operator transactions.

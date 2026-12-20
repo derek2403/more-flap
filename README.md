@@ -11,23 +11,33 @@ Version 2 replaces the per-market Flap token of version 1 with **one platform co
 without a Flap launch:
 
 - **Platform coin.** A fixed-price lot sale in BNB creates one Flap tax token for all of MORE
-  (`CoinLauncherFactory`, `CoinLauncher`, `CoinVaultFactory`, `CoinVault`). The vault streams an 80% reserve to
-  sUSD stakers and splits the coin's tax between MORE and buybacks.
+  (`CoinLauncherFactory`, `CoinLauncher`, `CoinVaultFactory`, `CoinVault`). The defaults allocate 70% to sUSD
+  staking rewards, 10% each to liquidity and presale and 5% per founder with four-year vesting.
+  Tax buybacks refill rewards. Market fees fund buyback and burn via 0xdead. Reported total supply stays unchanged.
 - **Open a market by staking.** Anyone who locks the coin at `MarketFactory` opens a market on a whitelisted stock
   and setting, live in the same transaction. The stake comes back when the market closes or is taken over.
+- **Custom markets.** Both creation paths require at least $1,000 of stock in total. The Mini App
+  previews opening collateral, tokens and leverage. [Custom settings](docs/SPEC-V2.md#custom-markets)
+  let creators choose rebalance thresholds and a 0–0.15% commission. Eligible xSTOCK trades cost
+  0.25–0.40% in total. Increases require seven days of notice and a separate transaction.
+- **Standard market fees.** Once activated, [revenue sharing](docs/SPEC-V2.md#market-revenue-sharing) allocates the
+  platform share of xSTOCK mints and redemptions to creator commissions (30%), buybacks (30%),
+  MORE (30%) and the protocol reserve (10%). A timelock-approved budget can pay each founder
+  up to 5% of the platform fee from MORE's share. The default user fee remains 0.4%.
 - **Closing.** The creator, anyone (inactive or broken markets) or the timelock/Guardian (emergency) can start a
   close; after the notice the pool settles into `SettlementVault`, where sUSD and xSTOCK holders claim fixed
   shares forever.
 - **Gateway and lens.** `MoreGateway` is the one approval spender; `MarketLens` gives the app one-call views.
 
+The [interactive fee calculator](docs/more-fees.html) models standard markets and compares founder budgets, trading costs and burns. Open the HTML file locally.
+
 The design is in [docs/SPEC-V2.md](docs/SPEC-V2.md). The earlier core rules are in
 [docs/SPEC-CORE.md](docs/SPEC-CORE.md).
 
-Status (2026-12-20): built and tested locally; `forge test --no-match-path "test/fork/*"` runs 643 tests in 39
-suites and all pass. The fork suite against the live Flap Portal on BSC testnet runs 6 tests and all pass
-(read-only fork, nothing broadcast). **Nothing of version 2 is deployed or audited**; the deploy script
-(`contracts/script/DeployTestnetV2.s.sol`) is a dry run only. The Mini App sources under `flap-ui/` are still
-version 1 and are not yet updated.
+V2 is under development. Run `forge test --no-match-path "test/fork/*"` in contracts for local tests.
+The Mini App, launcher and vault sources target V2 and still use placeholder addresses. The revenue
+extension has local mock-router coverage. Live integration and an audit are pending. The testnet scripts
+default to dry runs.
 
 **Version 1** (one Flap token per market, two-sided escrow) is on `main` and deployed on BSC testnet; its
 addresses are below. Its source is kept, uncompiled, in `contracts/reference-v1/` and is deleted before this
