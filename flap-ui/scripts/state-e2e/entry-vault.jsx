@@ -30,7 +30,7 @@ async function gate() {
 
 const sdk = {
   context: {
-    chainId: 97, vaultAddress: VAULT, tokenAddress: TOKEN, tokenSymbol: "NVDA2X", userAddress: wallet.isConnected ? ME : undefined, host,
+    chainId: 97, vaultAddress: VAULT, tokenAddress: TOKEN, tokenSymbol: "MORE", userAddress: wallet.isConnected ? ME : undefined, host,
   },
   i18n,
   notify,

@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Builds the MORE Vault UI package with Flap's own template commands.
 //
-// The Vault UI source lives in flap-ui/vault/more-market (the four files Flap accepts). Flap only accepts
+// The Vault UI is the CoinVault panel of MORE's platform coin (the vault shown on the coin's token page). Its source
+// lives in flap-ui/vault/more-market (the four files Flap accepts; the folder and artifactId keep the v1 name because
+// the artifactId must contain the folder name and is immutable once published). Flap only accepts
 // packages made by an unmodified official checkout of flap-sh/flap-vault-component-template (main), so this
 // script keeps a separate checkout outside the source tree, resets it to origin/main, copies the four files
 // in, and runs the template's commands there:
 //
-//   gen-ui-abis.mjs --check              (VaultABI.ts equals the compiled MarketVault ABI)
+//   gen-ui-abis.mjs --check              (VaultABI.ts equals the compiled CoinVault ABI)
 //   yarn vault:register more-market      (local preview route, the template's own tool)
 //   yarn vault:check more-market
 //   yarn typecheck
@@ -18,19 +20,18 @@
 // The package and its QA report are copied to flap-ui/dist/. Nothing is sent to any chain.
 //
 // Usage:
-//   node flap-ui/scripts/build-vault.mjs [--work DIR] [--cache DIR] [--factory 0x..] [--token 0x..] [--bstock 0x..] [--vault 0x..]
+//   node flap-ui/scripts/build-vault.mjs [--work DIR] [--cache DIR] [--factory 0x..] [--token 0x..] [--vault 0x..]
 //
 //   --work     template checkout used for the build (default: flap-ui/.template/vault, git-ignored);
 //              env FLAP_VAULT_WORK_DIR
 //   --cache    an existing template checkout whose node_modules may be cloned when the lockfiles match
 //              (saves a full install); env FLAP_TEMPLATE_CACHE_DIR
-//   --factory  MarketVaultFactory on chain 97 (default: the placeholder in manifest.json)
-//   --token    a deployed market token ending in 7777 on chain 97, used as the package's test token
-//   --bstock   the whitelisted bStock (mNVDAB) on chain 97
-//   --vault    a deployed MarketVault for the e2e run (optional)
+//   --factory  CoinVaultFactory on chain 97 (default: the placeholder in manifest.json)
+//   --token    the deployed platform coin ending in 7777 on chain 97, used as the package's test token
+//   --vault    the deployed CoinVault for the e2e run (optional)
 //
 // Until the MORE contracts are deployed, the defaults are placeholders: Flap's public testnet demo vault
-// factory and test token, and a stand-in bStock address. A package built with any default is a preview
+// factory and test token. A package built with any default is a preview
 // build and must not be submitted; the script says so in its summary and in dist/more-market.build.json.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -45,7 +46,6 @@ const CHAIN_ID = "97";
 const PLACEHOLDERS = {
   factory: "0xb89113e16c78989b7bccf5d0e13e99bf2c58dc32",
   token: "0xf8ac72e7adefbce6ff22d9a9238512933e247777",
-  bstock: "0x000000000000000000000000000000000000b570",
 };
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
@@ -80,7 +80,6 @@ const cacheDir = args.cache || process.env.FLAP_TEMPLATE_CACHE_DIR ? path.resolv
 const addresses = {
   factory: (args.factory || PLACEHOLDERS.factory).toLowerCase(),
   token: (args.token || PLACEHOLDERS.token).toLowerCase(),
-  bstock: (args.bstock || PLACEHOLDERS.bstock).toLowerCase(),
   vault: args.vault ? args.vault.toLowerCase() : null,
 };
 for (const [key, value] of Object.entries(addresses)) {
@@ -151,7 +150,7 @@ fs.mkdirSync(targetDir, { recursive: true });
 for (const file of SOURCE_FILES) {
   let text = fs.readFileSync(path.join(sourceDir, file), "utf8");
   if (file === "manifest.json" || file === "Component.tsx") {
-    for (const key of ["factory", "token", "bstock"]) {
+    for (const key of ["factory", "token"]) {
       text = text.split(PLACEHOLDERS[key]).join(addresses[key]);
     }
   }
