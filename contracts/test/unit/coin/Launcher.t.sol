@@ -24,7 +24,7 @@ contract LauncherTest is LauncherFixture {
     // ---------------------------------------------------------------- lot arithmetic
 
     function test_lotArithmetic() public view {
-        // 1,000,000,000 coin: pool 10% = 100M, presale 10% = 100M in 1,250 lots of 80,000 coin, reserve 80%
+        // 1,000,000,000 coin: pool 10% = 100M, presale 10% = 100M in 1,250 lots of 80,000 coin, gross vault allocation 80% before vesting
         assertEq(l.poolToken(), 100_000_000e18);
         assertEq(l.presaleTokens(), 100_000_000e18);
         assertEq(l.tokensPerLot(), 80_000e18);

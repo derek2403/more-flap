@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {FounderVesting} from "./FounderVesting.sol";
 import {Initializable} from "solady/utils/Initializable.sol";
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
@@ -106,8 +107,30 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
     uint256 internal _bnbSpent;
     uint256 internal _coinBought;
     uint256 internal _lastBuyback;
+    uint256 public marketBuybackBnb;
+    uint256 public marketBudget;
+    uint256 public retired;
+    address public constant DEAD = address(0xdead);
+    address public immutable founderA;
+    address public immutable founderB;
+    FounderVesting public vesting;
+    event VestingFunded(address indexed vesting, address indexed first, address indexed second, uint256 each);
+    event MarketBuyback(uint256 bnbSpent, uint256 retiredAmount);
+    error InvalidAllocation();
 
-    constructor(address registry_, address treasury_, address router_) {
+    /// @notice Market revenue has already been split. Never run it through cycle() as tax.
+    function fundBuyback() external payable nonReentrant {
+        if (msg.sender != ITreasury(treasury).revenueDistributor()) revert UnauthorizedDistributor();
+        if (msg.value == 0) revert ZeroAmount();
+        marketBuybackBnb += msg.value;
+        marketBudget += msg.value;
+        emit BuybackFunded(msg.sender, msg.value);
+    }
+
+    constructor(address registry_, address treasury_, address router_, address first, address second) {
+        if (first == address(0) || second == address(0) || first == DEAD || second == DEAD) revert InvalidAllocation();
+        founderA = first;
+        founderB = second;
         if (registry_ == address(0) || treasury_ == address(0) || router_ == address(0)) revert ZeroAddress();
         registry = registry_;
         treasury = treasury_;
@@ -134,7 +157,7 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
 
     /// @inheritdoc IStrategy
     /// @dev Hub only, once, inside the launch: pulls exactly the reserve plus the presale tokens, sends the presale
-    ///      tokens to the launcher and keeps the rest as the reserve.
+    ///      tokens to the launcher, funds both vesting grants and keeps the net staking reserve.
     function initializeDistribution(address token_, uint256 amount, bytes calldata, bytes32)
         external
         onlyHub
@@ -149,9 +172,17 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
         distributionInitialized = true;
         _pull(token_, msg.sender, amount);
         token_.safeTransfer(v.launcher, v.presaleTokens);
-        reserve = v.reserveTokens;
-        totalIn = v.reserveTokens;
-        emit ReserveReceived(v.reserveTokens, v.presaleTokens);
+        // The launcher enforces equal pool and presale amounts. The Portal may still be seeding liquidity.
+        uint256 each = (amount + v.presaleTokens) / 20;
+        if (each == 0 || v.reserveTokens <= 2 * each) revert InvalidAllocation();
+        vesting = new FounderVesting(token_, founderA, founderB, each);
+        uint256 before = token_.balanceOf(address(vesting));
+        token_.safeTransfer(address(vesting), 2 * each);
+        if (token_.balanceOf(address(vesting)) - before != 2 * each) revert InvalidAllocation();
+        emit VestingFunded(address(vesting), founderA, founderB, each);
+        reserve = v.reserveTokens - 2 * each;
+        totalIn = reserve;
+        emit ReserveReceived(reserve, v.presaleTokens);
         emit FlapDistributionInitialized(token_, amount);
     }
 
@@ -381,14 +412,28 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
 
     /// @inheritdoc ICoinVault
     function buyback(uint256 bnbIn, uint256 minCoinOut) external nonReentrant returns (uint256 coinOut) {
+        return _purchase(bnbIn, minCoinOut, false);
+    }
+
+    /// @notice Only market fees can fund burns. The tax budget always refills rewards.
+    function buybackMarket(uint256 bnbIn, uint256 minCoinOut) external nonReentrant returns (uint256) {
+        return _purchase(bnbIn, minCoinOut, true);
+    }
+
+    function _purchase(uint256 bnbIn, uint256 minCoinOut, bool market) private returns (uint256 coinOut) {
         _onlyPauserOrGuardian();
         if (bnbIn == 0 || minCoinOut == 0) revert ZeroAmount();
-        uint256 limit = _buybackBudget < maxBuybackWei ? _buybackBudget : maxBuybackWei;
+        uint256 budget = market ? marketBudget : _buybackBudget;
+        uint256 limit = budget < maxBuybackWei ? budget : maxBuybackWei;
         if (bnbIn > limit) revert BuybackTooLarge(bnbIn, limit);
         uint256 last = _lastBuyback;
         if (last != 0 && block.timestamp < last + BUYBACK_COOLDOWN) revert BuybackCooldown(last + BUYBACK_COOLDOWN);
-        _buybackBudget -= bnbIn;
-        _bnbSpent += bnbIn;
+        if (market) {
+            marketBudget -= bnbIn;
+        } else {
+            _buybackBudget -= bnbIn;
+            _bnbSpent += bnbIn;
+        }
         _lastBuyback = block.timestamp;
 
         address coin = _v.token;
@@ -401,6 +446,17 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
         );
         coinOut = coin.balanceOf(address(this)) - before;
         if (coinOut < minCoinOut) revert BuybackOutputLow(coinOut, minCoinOut);
+        if (market) {
+            // Flap uses DEAD for deflation. This does not decrement ERC-20 totalSupply.
+            uint256 prior = coin.balanceOf(DEAD);
+            coin.safeTransfer(DEAD, coinOut);
+            if (coin.balanceOf(DEAD) - prior != coinOut || coin.balanceOf(address(this)) != before) {
+                revert InvalidAllocation();
+            }
+            retired += coinOut;
+            emit MarketBuyback(bnbIn, coinOut);
+            return coinOut;
+        }
         _coinBought += coinOut;
         _addToReserve(coinOut);
         emit BoughtBack(bnbIn, coinOut);
@@ -424,7 +480,7 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
 
     /// @dev Books BNB above what is already accounted for (unsplit, parked, buyback budget). One balance read.
     function _book() internal returns (uint256 booked) {
-        uint256 accounted = _unsplit + _parked + _buybackBudget;
+        uint256 accounted = _unsplit + _parked + _buybackBudget + marketBudget;
         uint256 bal = address(this).balance;
         if (bal <= accounted) return 0;
         booked = bal - accounted;
@@ -444,7 +500,9 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
         if (amount == 0) revert ZeroAmount();
         if (asset == _v.token) revert RescueCoin();
         if (asset == address(0)) {
-            if (address(this).balance < _unsplit + _parked + _buybackBudget + amount) revert RescueBooked();
+            if (address(this).balance < _unsplit + _parked + _buybackBudget + marketBudget + amount) {
+                revert RescueBooked();
+            }
             SafeTransferLib.forceSafeTransferETH(to, amount);
         } else {
             asset.safeTransfer(to, amount);
@@ -578,7 +636,7 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
 
     /// @notice BNB received but not yet booked (what `sync()` would book).
     function unbookedBnb() external view returns (uint256) {
-        uint256 accounted = _unsplit + _parked + _buybackBudget;
+        uint256 accounted = _unsplit + _parked + _buybackBudget + marketBudget;
         uint256 bal = address(this).balance;
         return bal > accounted ? bal - accounted : 0;
     }

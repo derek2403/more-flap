@@ -281,8 +281,8 @@ contract LauncherFactoryTest is LauncherFixture {
 
     function test_bound_poolBps_high() public {
         CoinConfig memory c = _cfg();
-        c.poolBps = 5001;
-        c.presaleBps = 5001;
+        c.poolBps = 4500;
+        c.presaleBps = 4500;
         _expectCreateRevert(c, abi.encodeWithSelector(ICoinLauncherFactory.BadPoolBps.selector));
     }
 
@@ -536,8 +536,8 @@ contract LauncherFactoryTest is LauncherFixture {
             symbol: "ABCDEFGHIJKLMNO0",
             meta: string(new bytes(128)),
             totalSupply: 1e33,
-            poolBps: 5000,
-            presaleBps: 5000,
+            poolBps: 4499,
+            presaleBps: 4499,
             lotCount: 100_000,
             lotPrice: 100 ether,
             maxLotsPerWallet: 100_000,
@@ -547,9 +547,9 @@ contract LauncherFactoryTest is LauncherFixture {
             salt: SALT0
         });
         CoinLauncher l = _create(c);
-        assertEq(l.tokensPerLot(), 1e33 / 2 / 100_000);
-        assertEq(l.presaleTokens(), 5e32);
-        assertEq(l.poolToken(), 5e32);
+        assertEq(l.tokensPerLot(), 4499e29 / 100_000);
+        assertEq(l.presaleTokens(), 4499e29);
+        assertEq(l.poolToken(), 4499e29);
     }
 
     // ---------------------------------------------------------------- views and constructor

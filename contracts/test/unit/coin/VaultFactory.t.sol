@@ -100,7 +100,7 @@ contract VaultFactoryTest is Test {
         treasury = new VaultMockTreasury(feeTo);
         lf = new VaultMockLauncherFactory(address(treasury));
         launcher = new VaultMockLauncher();
-        impl = new CoinVault(makeAddr("registry"), address(treasury), makeAddr("router"));
+        impl = new CoinVault(makeAddr("registry"), address(treasury), makeAddr("router"), address(0xF001), address(0xF002));
         factory = new CoinVaultFactory(address(lf), address(impl));
         token = new MockERC20("MORE", "MORE", 18);
         VaultMockPortal(HUB).set(address(launcher), address(lf));
@@ -205,8 +205,8 @@ contract VaultFactoryTest is Test {
         CoinVault(payable(v)).initializeDistribution(address(token), SUPPLY - POOL, "", bytes32(0));
         vm.stopPrank();
         assertEq(token.balanceOf(address(launcher)), PRESALE);
-        assertEq(token.balanceOf(v), RESERVE);
-        assertEq(CoinVault(payable(v)).reserve(), RESERVE);
+        assertEq(token.balanceOf(v), RESERVE - SUPPLY / 10);
+        assertEq(CoinVault(payable(v)).reserve(), RESERVE - SUPPLY / 10);
     }
 
     function test_NewVault_OnlyOncePerToken() public {
@@ -415,7 +415,7 @@ contract VaultFactoryTest is Test {
 
     function test_Upgrade_OnlyTheFlapGuardianMovesTheBeacon() public {
         address v = _createDefault();
-        CoinVault newImpl = new CoinVault(makeAddr("registry2"), address(treasury), makeAddr("router2"));
+        CoinVault newImpl = new CoinVault(makeAddr("registry2"), address(treasury), makeAddr("router2"), address(0xF001), address(0xF002));
 
         address[3] memory nope = [stranger, address(this), feeTo];
         for (uint256 i; i < nope.length; ++i) {

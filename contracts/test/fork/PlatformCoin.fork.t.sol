@@ -76,7 +76,7 @@ contract PlatformCoinForkTest is Test {
     uint256 internal constant STAKE = 1_000_000e18;
 
     uint256 internal constant SUPPLY = 1_000_000_000e18;
-    uint256 internal constant RESERVE = 800_000_000e18;
+    uint256 internal constant RESERVE = 700_000_000e18;
     uint256 internal constant LOTS = 1250;
     uint256 internal constant LOT_PRICE = 0.01 ether;
     uint256 internal constant TOKENS_PER_LOT = 80_000e18;
@@ -171,6 +171,24 @@ contract PlatformCoinForkTest is Test {
         vm.expectRevert();
         vm.prank(buyerA);
         launcher.claim();
+    }
+
+    function test_fork_marketBuybackRetiresWithoutChangingSupply() public {
+        _runSaleAndLaunch();
+        address source = makeAddr("marketRevenue");
+        vm.mockCall(source, abi.encodeWithSignature("treasury()"), abi.encode(address(treasury)));
+        vm.prank(address(timelock));
+        treasury.setRevenueDistributor(source);
+        vm.deal(source, 0.1 ether);
+        vm.prank(source);
+        coinVault.fundBuyback{value: 0.1 ether}();
+        uint256 before = IERC20(coin).balanceOf(address(0xdead));
+        vm.prank(multisig);
+        uint256 bought = coinVault.buybackMarket(0.1 ether, 1);
+        assertEq(IERC20(coin).balanceOf(address(0xdead)) - before, bought);
+        assertEq(IERC20(coin).totalSupply(), SUPPLY);
+        assertEq(coinVault.reserve(), RESERVE);
+        assertEq(coinVault.marketBudget(), 0);
     }
 
     function test_fork_taxCycleAndBuyback() public {
@@ -392,7 +410,7 @@ contract PlatformCoinForkTest is Test {
     }
 
     function _deployCoinFactories() internal {
-        CoinVault vaultImpl = new CoinVault(address(registry), address(treasury), V2_ROUTER);
+        CoinVault vaultImpl = new CoinVault(address(registry), address(treasury), V2_ROUTER, address(0xF001), address(0xF002));
         CoinLauncher launcherImpl = new CoinLauncher();
         address predicted = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
         vaultFactory = new CoinVaultFactory(predicted, address(vaultImpl));

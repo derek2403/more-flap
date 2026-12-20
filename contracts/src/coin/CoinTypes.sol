@@ -16,7 +16,7 @@ uint256 constant MIN_COIN_SUPPLY = 1e24;
 uint256 constant MAX_COIN_SUPPLY = 1e33;
 
 uint16 constant MIN_POOL_BPS = 500;
-uint16 constant MAX_POOL_BPS = 5000;
+uint16 constant MAX_POOL_BPS = 4499;
 
 uint256 constant MIN_LOT_COUNT = 10;
 uint256 constant MAX_LOT_COUNT = 100_000;
@@ -67,7 +67,7 @@ struct CoinConfig {
     string symbol; // 1..16 chars of [A-Z0-9]
     string meta; // Flap metadata CID, 0..128 bytes
     uint256 totalSupply; // 1e24 .. 1e33, 18 decimals
-    uint16 poolBps; // share of supply paired with the raise in the pool, 500 .. 5,000
+    uint16 poolBps; // share of supply paired with the raise in the pool, 500 .. 4,499
     uint16 presaleBps; // share of supply sold in lots; must equal poolBps
     uint256 lotCount; // 10 .. 100,000; `presaleTokens` must divide by it exactly
     uint256 lotPrice; // BNB per lot (wei), > 0; lotCount x lotPrice is the raise and the pool quote
@@ -134,7 +134,7 @@ struct CoinVaultInit {
     address token; // the coin
     address launcher; // receives `presaleTokens` in `initializeDistribution`
     uint256 presaleTokens;
-    uint256 reserveTokens; // expected reserve: Distribution.amount - presaleTokens
+    uint256 reserveTokens; // gross before vesting: Distribution.amount - presaleTokens
     uint256 rewardDuration;
 }
 

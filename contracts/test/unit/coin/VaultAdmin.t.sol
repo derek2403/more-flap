@@ -352,11 +352,11 @@ contract VaultAdminTest is VaultBase {
 
     function test_Constructor_RejectsZeroAddresses() public {
         vm.expectRevert(ICoinVault.ZeroAddress.selector);
-        new CoinVault(address(0), address(treasury), address(pcs));
+        new CoinVault(address(0), address(treasury), address(pcs), address(0xF001), address(0xF002));
         vm.expectRevert(ICoinVault.ZeroAddress.selector);
-        new CoinVault(address(registry), address(0), address(pcs));
+        new CoinVault(address(registry), address(0), address(pcs), address(0xF001), address(0xF002));
         vm.expectRevert(ICoinVault.ZeroAddress.selector);
-        new CoinVault(address(registry), address(treasury), address(0));
+        new CoinVault(address(registry), address(treasury), address(0), address(0xF001), address(0xF002));
     }
 
     // ------------------------------------------------------------------
@@ -397,8 +397,8 @@ contract VaultAdminTest is VaultBase {
     function test_Schema_ListsTheKeeperActions() public view {
         VaultUISchema memory s = cv.vaultUISchema();
         assertEq(s.vaultType, "MorePlatformCoinVault");
-        string[9] memory names =
-            ["drip", "fund", "sync", "cycle", "buyback", "rewardSummary", "taxInfo", "rescue", "version"];
+        string[10] memory names =
+            ["drip", "fund", "sync", "cycle", "buyback", "rewardSummary", "taxInfo", "rescue", "version", "buybackMarket"];
         assertEq(s.methods.length, names.length);
         for (uint256 i; i < names.length; ++i) {
             assertEq(s.methods[i].name, names[i]);

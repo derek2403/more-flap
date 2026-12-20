@@ -24,6 +24,16 @@ contract Treasury is MoreAuth, ITreasury {
     FeeSchedule internal _fees;
     /// @notice Receiver of MORE's fees (the MORE multisig).
     address public feeRecipient;
+    address public revenueDistributor;
+
+    /// @notice Zero disables revenue sharing. Funding and coin tax always use feeRecipient.
+    function setRevenueDistributor(address distributor) external onlyTimelock {
+        if (distributor != address(0) && IRevenueSource(distributor).treasury() != address(this)) {
+            revert InvalidDistributor();
+        }
+        revenueDistributor = distributor;
+        emit DistributorSet(distributor);
+    }
 
     constructor(
         address timelock_,
@@ -109,4 +119,8 @@ contract Treasury is MoreAuth, ITreasury {
         if (uint256(f.taxMoreBps) + f.taxStakerBps + f.taxCushionBps != BPS) revert BadSplit();
         if (f.fundingAtBuy < f.fundingAtTarget || f.fundingAtTarget < f.fundingAtSell) revert BadCurve();
     }
+}
+
+interface IRevenueSource {
+    function treasury() external view returns (address);
 }

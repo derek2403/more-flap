@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
+import {FounderVesting} from "../../../src/coin/FounderVesting.sol";
 
 import {ERC20} from "solady/tokens/ERC20.sol";
 
@@ -40,7 +41,7 @@ contract EndToEndTest is CoreFixture {
 
     uint256 internal constant SUPPLY = 1_000_000_000e18;
     uint256 internal constant POOL_TOKENS = 100_000_000e18;
-    uint256 internal constant RESERVE = 800_000_000e18;
+    uint256 internal constant RESERVE = 700_000_000e18;
     uint256 internal constant REWARD_DURATION = 4 * 365 days;
     uint256 internal constant STREAM_PERIOD = 3 days;
 
@@ -76,7 +77,8 @@ contract EndToEndTest is CoreFixture {
         portal.setTokenImpl(TOKEN_IMPL);
         portal.setQuote(address(0), true, BNB_PRICE);
 
-        CoinVault vaultImpl = new CoinVault(address(registry), address(treasury), PCS_ROUTER);
+        CoinVault vaultImpl =
+            new CoinVault(address(registry), address(treasury), PCS_ROUTER, address(0xF001), address(0xF002));
         CoinLauncher launcherImpl = new CoinLauncher();
         address predicted = vm.computeCreateAddress(address(this), vm.getNonce(address(this)) + 1);
         vaultFactory = new CoinVaultFactory(predicted, address(vaultImpl));
@@ -239,7 +241,7 @@ contract EndToEndTest is CoreFixture {
         assertEq(platformCoin.balanceOf(buyerB), 450 * 80_000e18, "buyer B coin");
         assertEq(
             platformCoin.balanceOf(address(coinVault)) + platformCoin.balanceOf(buyerA) + platformCoin.balanceOf(buyerB)
-                + POOL_TOKENS,
+                + POOL_TOKENS + platformCoin.balanceOf(address(coinVault.vesting())),
             SUPPLY,
             "supply accounted"
         );
@@ -253,6 +255,44 @@ contract EndToEndTest is CoreFixture {
     // ------------------------------------------------------------------
     // Market, stakers, emission, claim
     // ------------------------------------------------------------------
+
+    function test_sharedMultisigGrantsRemainIndependent() public {
+        FounderVesting v = new FounderVesting(address(platformCoin), multisig, multisig, 101);
+        vm.prank(buyerA);
+        platformCoin.transfer(address(v), 202);
+        uint256 before = platformCoin.balanceOf(multisig);
+        vm.warp(v.start() + 365 days);
+        assertEq(v.release(0), 25);
+        assertEq(v.released(1), 0);
+        assertEq(v.release(1), 25);
+        vm.warp(v.start() + 1460 days);
+        assertEq(v.release(0), 76);
+        assertEq(v.release(1), 76);
+        assertEq(platformCoin.balanceOf(multisig), before + 202);
+    }
+
+    function test_founderGrants() public {
+        FounderVesting v = coinVault.vesting();
+        assertEq(platformCoin.balanceOf(address(v)), 100_000_000e18);
+        assertEq(v.grant(), 50_000_000e18);
+        uint256 start = v.start();
+        vm.warp(start + 365 days - 1);
+        vm.expectRevert(FounderVesting.NothingDue.selector);
+        v.release(0);
+        vm.warp(start + 365 days);
+        assertEq(v.release(0), 12_500_000e18);
+        vm.expectRevert(FounderVesting.NothingDue.selector);
+        v.release(0);
+        vm.warp(start + 396 days);
+        assertEq(v.vested(), uint256(50_000_000e18) * 13 / 48);
+        vm.warp(start + 1460 days);
+        v.release(0);
+        v.release(1);
+        assertEq(platformCoin.balanceOf(v.beneficiary(0)), v.grant());
+        assertEq(platformCoin.balanceOf(v.beneficiary(1)), v.grant());
+        assertEq(platformCoin.balanceOf(address(v)), 0);
+        assertEq(coinVault.reserve(), RESERVE);
+    }
 
     function test_openStakeSetMarketsDripClaimThroughGateway() public {
         _openMarket(100e18, 0);

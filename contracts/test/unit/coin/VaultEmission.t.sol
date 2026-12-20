@@ -15,12 +15,12 @@ contract VaultEmissionTest is VaultBase {
     // ------------------------------------------------------------------
 
     function test_Intake_KeepsReserveAndSendsPresaleToLauncher() public {
-        mcoin.mint(HUB, PRESALE + RESERVE);
+        mcoin.mint(HUB, PRESALE + GROSS);
         vm.startPrank(HUB);
-        mcoin.approve(address(cv), PRESALE + RESERVE);
+        mcoin.approve(address(cv), PRESALE + GROSS);
         vm.expectEmit(address(cv));
         emit ICoinVault.ReserveReceived(RESERVE, PRESALE);
-        cv.initializeDistribution(address(mcoin), PRESALE + RESERVE, "", bytes32(0));
+        cv.initializeDistribution(address(mcoin), PRESALE + GROSS, "", bytes32(0));
         vm.stopPrank();
 
         assertEq(mcoin.balanceOf(launcherAddr), PRESALE, "launcher got the lots");
@@ -38,47 +38,47 @@ contract VaultEmissionTest is VaultBase {
     }
 
     function test_Intake_OnlyHub() public {
-        mcoin.mint(stranger, PRESALE + RESERVE);
+        mcoin.mint(stranger, PRESALE + GROSS);
         vm.startPrank(stranger);
-        mcoin.approve(address(cv), PRESALE + RESERVE);
+        mcoin.approve(address(cv), PRESALE + GROSS);
         vm.expectRevert(abi.encodeWithSignature("NotHub(address)", stranger));
-        cv.initializeDistribution(address(mcoin), PRESALE + RESERVE, "", bytes32(0));
+        cv.initializeDistribution(address(mcoin), PRESALE + GROSS, "", bytes32(0));
         vm.stopPrank();
     }
 
     function test_Intake_WrongTokenAndAmount() public {
-        mcoin.mint(HUB, 2 * (PRESALE + RESERVE));
+        mcoin.mint(HUB, 2 * (PRESALE + GROSS));
         vm.startPrank(HUB);
         mcoin.approve(address(cv), type(uint256).max);
         vm.expectRevert(abi.encodeWithSelector(ICoinVault.WrongToken.selector, address(usd), address(mcoin)));
-        cv.initializeDistribution(address(usd), PRESALE + RESERVE, "", bytes32(0));
+        cv.initializeDistribution(address(usd), PRESALE + GROSS, "", bytes32(0));
         vm.expectRevert(
-            abi.encodeWithSelector(ICoinVault.WrongReserveAmount.selector, PRESALE + RESERVE - 1, PRESALE + RESERVE)
+            abi.encodeWithSelector(ICoinVault.WrongReserveAmount.selector, PRESALE + GROSS - 1, PRESALE + GROSS)
         );
-        cv.initializeDistribution(address(mcoin), PRESALE + RESERVE - 1, "", bytes32(0));
+        cv.initializeDistribution(address(mcoin), PRESALE + GROSS - 1, "", bytes32(0));
         vm.expectRevert(
-            abi.encodeWithSelector(ICoinVault.WrongReserveAmount.selector, PRESALE + RESERVE + 1, PRESALE + RESERVE)
+            abi.encodeWithSelector(ICoinVault.WrongReserveAmount.selector, PRESALE + GROSS + 1, PRESALE + GROSS)
         );
-        cv.initializeDistribution(address(mcoin), PRESALE + RESERVE + 1, "", bytes32(0));
+        cv.initializeDistribution(address(mcoin), PRESALE + GROSS + 1, "", bytes32(0));
         vm.stopPrank();
     }
 
     function test_Intake_OnlyOnce() public {
         _intake();
-        mcoin.mint(HUB, PRESALE + RESERVE);
+        mcoin.mint(HUB, PRESALE + GROSS);
         vm.startPrank(HUB);
-        mcoin.approve(address(cv), PRESALE + RESERVE);
+        mcoin.approve(address(cv), PRESALE + GROSS);
         vm.expectRevert(ICoinVault.AlreadyInitialized.selector);
-        cv.initializeDistribution(address(mcoin), PRESALE + RESERVE, "", bytes32(0));
+        cv.initializeDistribution(address(mcoin), PRESALE + GROSS, "", bytes32(0));
         vm.stopPrank();
     }
 
     function test_Intake_RevertsIfTheHubSendsLess() public {
-        mcoin.mint(HUB, PRESALE + RESERVE);
+        mcoin.mint(HUB, PRESALE + GROSS);
         vm.startPrank(HUB);
-        mcoin.approve(address(cv), PRESALE + RESERVE - 1);
+        mcoin.approve(address(cv), PRESALE + GROSS - 1);
         vm.expectRevert();
-        cv.initializeDistribution(address(mcoin), PRESALE + RESERVE, "", bytes32(0));
+        cv.initializeDistribution(address(mcoin), PRESALE + GROSS, "", bytes32(0));
         vm.stopPrank();
     }
 

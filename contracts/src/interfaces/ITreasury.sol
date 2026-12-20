@@ -5,6 +5,13 @@ import {FeeSchedule, FundingCurve} from "../core/MoreTypes.sol";
 
 /// @notice Shared fee schedule and fee recipient (SPEC-CORE §8).
 interface ITreasury {
+    event DistributorSet(address indexed distributor);
+    error InvalidDistributor();
+
+    /// @notice Optional distributor for the platform share of standalone leverage trades.
+    function revenueDistributor() external view returns (address);
+    function setRevenueDistributor(address distributor) external;
+
     event FeesSet(FeeSchedule fees);
     event FeeRecipientSet(address recipient);
 

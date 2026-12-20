@@ -80,7 +80,7 @@ library CoinVaultInfo {
             _amt(d.maxBuybackWei),
             " BNB per buyback, one every 10 minutes, by MORE or the Flap Guardian). "
         );
-        return string.concat(a, b, _totals(d));
+        return string.concat(a, b, _totals(d), " Market fees fund buybacks and burns via 0xdead. Total supply stays unchanged.");
     }
 
     function _totals(VaultDisclosure memory d) private pure returns (string memory) {

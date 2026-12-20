@@ -22,7 +22,9 @@ abstract contract VaultBase is CoreFixture {
     address internal constant FLAP_GUARDIAN = 0x00004d58290854c5E9880F4b5B1993c6Ad8b0000;
     address internal constant WBNB = address(0xBB);
 
-    uint256 internal constant PRESALE = 100_000e18;
+    // Net reserve = gross - 10% of (gross + two equal pool/presale allocations).
+    uint256 internal constant PRESALE = RESERVE / 2;
+    uint256 internal constant GROSS = RESERVE * 11 / 9;
     uint256 internal constant DURATION = 1000 days;
     /// @dev reserve = 1e12 per second over DURATION: the emission arithmetic is exact in whole wei.
     uint256 internal constant RESERVE = 1e12 * 1000 days;
@@ -51,7 +53,7 @@ abstract contract VaultBase is CoreFixture {
         super.setUp();
         mcoin = new MockTaxCoin();
         pcs = new MockV2EthRouter(mcoin, WBNB);
-        impl = new CoinVault(address(registry), address(treasury), address(pcs));
+        impl = new CoinVault(address(registry), address(treasury), address(pcs), address(0xF001), address(0xF002));
         beacon = new UpgradeableBeacon(address(this), address(impl));
         cv = CoinVault(payable(LibClone.deployERC1967BeaconProxy(address(beacon))));
         vm.prank(vaultFactory);
@@ -60,7 +62,7 @@ abstract contract VaultBase is CoreFixture {
                 token: address(mcoin),
                 launcher: launcherAddr,
                 presaleTokens: PRESALE,
-                reserveTokens: RESERVE,
+                reserveTokens: GROSS,
                 rewardDuration: DURATION
             })
         );
@@ -100,10 +102,10 @@ abstract contract VaultBase is CoreFixture {
 
     /// @dev What the Portal does inside `launchTaxTokenV2`: sends presale + reserve to the vault and calls it.
     function _intake() internal {
-        mcoin.mint(HUB, PRESALE + RESERVE);
+        mcoin.mint(HUB, PRESALE + GROSS);
         vm.startPrank(HUB);
-        mcoin.approve(address(cv), PRESALE + RESERVE);
-        cv.initializeDistribution(address(mcoin), PRESALE + RESERVE, "", bytes32(0));
+        mcoin.approve(address(cv), PRESALE + GROSS);
+        cv.initializeDistribution(address(mcoin), PRESALE + GROSS, "", bytes32(0));
         vm.stopPrank();
     }
 

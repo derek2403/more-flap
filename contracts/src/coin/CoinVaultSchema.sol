@@ -10,8 +10,8 @@ library CoinVaultSchema {
     function schema() external pure returns (VaultUISchema memory u) {
         u.vaultType = "MorePlatformCoinVault";
         u.description = "MORE platform coin vault: streams the coin reserve to sUSD stakers, books the coin's BNB "
-            "tax, pays MORE its share and buys the coin back into the reserve. Keeper actions are open to anyone.";
-        VaultMethodSchema[] memory m = new VaultMethodSchema[](9);
+            "tax, pays MORE its share and buys the coin back into the reserve. Market-fee buybacks send coins to 0xdead.";
+        VaultMethodSchema[] memory m = new VaultMethodSchema[](10);
         FieldDescriptor[] memory none = new FieldDescriptor[](0);
         FieldDescriptor[] memory amountIn = new FieldDescriptor[](1);
         amountIn[0] = FieldDescriptor("amount", "uint256", "coin to add to the reward reserve", 18);
@@ -49,6 +49,7 @@ library CoinVaultSchema {
         m[6].outputs = t;
         m[7] = _w("rescue", "Flap Guardian: rescue stray tokens or unbooked BNB", _rescueIn());
         m[8] = _r("version", "Implementation version", none);
+        m[9] = _w("buybackMarket", "MORE or the Flap Guardian can spend market fees to burn coins via 0xdead", buyIn);
         u.methods = m;
     }
 

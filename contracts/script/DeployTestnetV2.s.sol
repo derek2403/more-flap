@@ -133,7 +133,13 @@ contract DeployTestnetV2 is Script {
             PORTAL == LaunchVaultAddresses.hub() && GUARDIAN == LaunchVaultAddresses.guardian(),
             "Flap registry mismatch"
         );
-        k.vaultImpl = new CoinVault(address(c.registry), address(c.treasury), V2_ROUTER);
+        k.vaultImpl = new CoinVault(
+            address(c.registry),
+            address(c.treasury),
+            V2_ROUTER,
+            vm.envAddress("MORE_FOUNDER_A"),
+            vm.envAddress("MORE_FOUNDER_B")
+        );
         k.launcherImpl = new CoinLauncher();
         address predicted = vm.computeCreateAddress(deployer, vm.getNonce(deployer) + 1);
         k.vaultFactory = new CoinVaultFactory(predicted, address(k.vaultImpl));
@@ -218,6 +224,8 @@ contract DeployTestnetV2 is Script {
         console2.log("3. The sale fills; anyone calls launch(); the coin and the CoinVault exist.");
         console2.log("4. Deploy MarketFactory(registry, gateway, coin, settlementVault, riskConfig, lens, timelock,");
         console2.log("   guardian, pauser) with the coin as the stake; its address is not known before the launch.");
+        console2.log("5. Run DeployRevenue.s.sol with the Treasury, MarketFactory and CoinVault proxy addresses.");
+        console2.log("   Include Treasury.setRevenueDistributor(<RevenueDistributor>) in the timelock batch.");
         console2.log("--- timelock batch still to schedule (delay 1 day; proposer: the multisig) ---");
         console2.log("target", address(c.registry));
         console2.log("  call  setCreator(<MarketFactory>, true)");

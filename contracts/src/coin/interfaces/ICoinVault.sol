@@ -16,6 +16,15 @@ interface ICoinVault {
     event MarketSkipped(address indexed pool, uint256 share);
     event Funded(address indexed from, uint256 amount, uint256 rate, uint256 end);
     event MarketsSet(address[] pools, uint16[] weightsBps);
+    event BuybackFunded(address indexed source, uint256 amount);
+    error UnauthorizedDistributor();
+    /// @notice BNB received for buybacks from underlying market fees, excluding token tax.
+    function marketBuybackBnb() external view returns (uint256);
+    function fundBuyback() external payable;
+    function marketBudget() external view returns (uint256);
+    function retired() external view returns (uint256);
+    function buybackMarket(uint256 bnbIn, uint256 minCoinOut) external returns (uint256);
+
     event TaxBooked(uint256 amount);
     event Cycled(uint256 toMore, uint256 toBudget, uint256 parked);
     event MoreTransferFailed(uint256 amount);

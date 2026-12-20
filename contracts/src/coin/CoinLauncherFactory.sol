@@ -88,7 +88,7 @@ contract CoinLauncherFactory is LauncherFactoryBase, ReentrancyGuardTransient, I
         f[1] = FieldDescriptor("symbol", "string", "1-16 characters A-Z 0-9", 0);
         f[2] = FieldDescriptor("meta", "string", "metadata CID, up to 128 bytes", 0);
         f[3] = FieldDescriptor("totalSupply", "uint256", "total supply, 1e6 to 1e15 coins", 18);
-        f[4] = FieldDescriptor("poolBps", "uint16", "share of supply paired in the pool (500-5000)", 0);
+        f[4] = FieldDescriptor("poolBps", "uint16", "share of supply paired in the pool (500-4499)", 0);
         f[5] = FieldDescriptor("presaleBps", "uint16", "share of supply sold in lots; equals poolBps", 0);
         f[6] = FieldDescriptor("lotCount", "uint256", "number of lots (10-100000)", 0);
         f[7] = FieldDescriptor("lotPrice", "uint256", "BNB per lot", 18);
