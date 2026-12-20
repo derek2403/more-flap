@@ -12,67 +12,66 @@ import path from "node:path";
 import { createRequire } from "node:module";
 
 const LAUNCHER = "0x" + "a1".repeat(20);
-const STOCK = "0x" + "b2".repeat(20);
 const TOKEN = "0x" + "c3".repeat(16) + "00007777";
 const ACCOUNT = "0x" + "d4".repeat(20);
 const E18 = "000000000000000000";
-const DEADLINE = "1767225600"; // fixed so screenshots are stable
+const FUTURE = "4102444800"; // 2100: the sale is still running
+const PAST = "1767225600"; // 2026-01-01: the sale and its launch window are over
 
+// 1,250 lots of 80,000 coins each (the SPEC-V2 4.1 defaults).
 const base = {
-  stock: STOCK, tier: "20000", deadline: DEADLINE, status: "0", levTotal: "120" + E18, usdTotal: "80" + E18,
-  levMatched: "70" + E18, priceFresh: true, canOpen: false, blocker: "1", token: null,
-  myLev: null, myUsd: null, myWithdrawable: null, myTokens: null, myStake: null,
+  state: "0", lotsSold: "600", tokensPerLot: "80000" + E18, presaleTokens: "100000000" + E18, deadline: FUTURE,
+  coin: null, expectedCoin: TOKEN, floorOk: true, myLots: null,
 };
-const mine = { myLev: "5" + E18, myUsd: "0", myWithdrawable: "5" + E18, myTokens: "0", myStake: "0" };
+const soldOut = { ...base, lotsSold: "1250" };
 const guest = { account: null, chainId: null };
 const connected = { account: ACCOUNT, chainId: 97 };
+const allActions = ["launch", "claim", "refund", "fail"];
+const without = (...keep) => allActions.filter((a) => !keep.includes(a));
 
 // expect.buttons / expect.absent / expect.texts / expect.absentTexts hold i18n keys; the harness looks them up per locale.
 export const FIXTURES = [
-  { name: "escrow-guest", snapshot: base, wallet: guest,
-    expect: { buttons: ["goLev", "goUsd", "wallet.connect"], absent: ["open", "abort", "withdraw", "trade"], texts: ["status.escrow", "riskUpgrade", "hint.escrow"] } },
-  { name: "escrow-connected", snapshot: { ...base, ...mine }, wallet: connected,
-    expect: { buttons: ["goLev", "goUsd", "withdraw"], absent: ["open", "abort", "trade"], texts: ["status.escrow"] } },
-  { name: "locked", snapshot: { ...base, ...mine, status: "1", myWithdrawable: "0" }, wallet: connected,
-    expect: { buttons: ["goLev", "goUsd"], absent: ["withdraw", "open", "abort"], texts: ["status.locked", "hint.locked", "openBy"] } },
-  { name: "ready-open", snapshot: { ...base, status: "2", tier: "15000", canOpen: true, blocker: "0" }, wallet: connected,
-    expect: { buttons: ["open"], absent: ["abort", "goLev", "withdraw"], texts: ["status.ready", "openBy"] } },
-  { name: "ready-stale-price", snapshot: { ...base, status: "2", priceFresh: false, blocker: "3" }, wallet: connected,
-    expect: { buttons: [], absent: ["open", "abort"], texts: ["blocker.3", "blocker.wait", "price.stale"] } },
-  { name: "ready-abort", snapshot: { ...base, status: "2", blocker: "15" }, wallet: connected,
-    expect: { buttons: ["abort"], absent: ["open"], texts: ["blocker.15"] } },
-  // review fix: price-dependent blockers (10-14) wait; no abort
-  { name: "ready-price-wait", snapshot: { ...base, status: "2", blocker: "12" }, wallet: connected,
-    expect: { buttons: [], absent: ["open", "abort"], texts: ["blocker.12", "blocker.waitPrice"] } },
-  // review fix: blocker 5 (price not yet confirmed) keeps Open, which records the price
-  { name: "ready-confirm-price", snapshot: { ...base, status: "2", blocker: "5" }, wallet: connected,
-    expect: { buttons: ["open"], absent: ["abort"], texts: ["blocker.5", "blocker.wait"] } },
-  // review fix: a dollar-side contributor after open gets a way to claim the stake
-  { name: "opened-dollar", snapshot: { ...base, status: "3", token: TOKEN, myLev: "0", myUsd: "100" + E18, myWithdrawable: "0", myTokens: "0",
-    myStake: "99" + E18 }, wallet: connected,
-    expect: { buttons: ["trade", "claimStake"], absent: ["withdraw", "open", "abort"], texts: ["hint.claimStake"] } },
-  // review fix: once the stake is claimed (stakeClaimableOf = 0) the claim redirect and its hint are gone
-  { name: "opened-dollar-claimed", snapshot: { ...base, status: "3", token: TOKEN, myLev: "0", myUsd: "100" + E18, myWithdrawable: "0",
-    myTokens: "0", myStake: "0" }, wallet: connected,
-    expect: { buttons: ["trade"], absent: ["claimStake", "withdraw", "open", "abort"], texts: ["status.opened"],
-      absentTexts: ["hint.claimStake"] } },
-  { name: "opened", snapshot: { ...base, ...mine, status: "3", token: TOKEN, myWithdrawable: "2" + E18, myTokens: "1234" + E18 },
-    wallet: connected,
-    expect: { buttons: ["trade", "withdraw"], absent: ["goLev", "open", "abort"], texts: ["status.opened", "hint.opened"] } },
-  { name: "failed", snapshot: { ...base, ...mine, status: "4" }, wallet: connected,
-    expect: { buttons: ["withdraw"], absent: ["goLev", "open", "abort", "trade"], texts: ["status.failed"] } },
-  { name: "wrong-network", snapshot: { ...base, status: "2", canOpen: true, blocker: "0" }, wallet: { account: ACCOUNT, chainId: 56 },
-    expect: { buttons: ["wallet.switch"], absent: ["open"], texts: ["status.ready"] } },
+  { name: "open-guest", snapshot: base, wallet: guest,
+    expect: { buttons: ["buy", "wallet.connect"], absent: allActions, texts: ["st.open", "riskUpgrade", "hint.buy", "rule.pool", "rule.refund", "rule.fee"] } },
+  { name: "open-connected", snapshot: { ...base, myLots: "3" }, wallet: connected,
+    expect: { buttons: ["buy"], absent: allActions, texts: ["st.open", "myLots", "myCoins"] } },
+  { name: "sold-out-launch", snapshot: { ...soldOut, myLots: "3" }, wallet: connected,
+    expect: { buttons: ["launch"], absent: without("launch").concat(["buy"]), texts: ["st.soldOut", "hint.soldOut"] } },
+  { name: "sold-out-guest", snapshot: soldOut, wallet: guest,
+    expect: { buttons: ["wallet.connect"], absent: allActions.concat(["buy"]), texts: ["st.soldOut"] } },
+  { name: "sold-out-floor", snapshot: { ...soldOut, floorOk: false }, wallet: connected,
+    expect: { buttons: [], absent: allActions.concat(["buy"]), texts: ["st.soldOut", "floor.fail"], absentTexts: ["hint.soldOut"] } },
+  { name: "expired", snapshot: { ...base, deadline: PAST, myLots: "3" }, wallet: connected,
+    expect: { buttons: ["fail"], absent: without("fail").concat(["buy"]), texts: ["st.expired", "hint.expired"] } },
+  { name: "launch-late", snapshot: { ...soldOut, deadline: PAST }, wallet: connected,
+    expect: { buttons: ["fail"], absent: without("fail").concat(["buy"]), texts: ["st.launchLate", "hint.launchLate"] } },
+  { name: "launched-claim", snapshot: { ...soldOut, state: "1", coin: TOKEN, myLots: "3" }, wallet: connected,
+    expect: { buttons: ["claim", "openApp"], absent: without("claim").concat(["buy"]), texts: ["st.launched", "hint.launched", "myCoins"] } },
+  { name: "launched-no-lots", snapshot: { ...soldOut, state: "1", coin: TOKEN, myLots: "0" }, wallet: connected,
+    expect: { buttons: ["openApp"], absent: allActions, texts: ["st.launched"] } },
+  { name: "failed-refund", snapshot: { ...base, state: "2", myLots: "3" }, wallet: connected,
+    expect: { buttons: ["refund"], absent: without("refund").concat(["buy"]), texts: ["st.failed", "hint.failed"] } },
+  { name: "cancelled-refund", snapshot: { ...base, state: "3", myLots: "3" }, wallet: connected,
+    expect: { buttons: ["refund"], absent: without("refund").concat(["buy"]), texts: ["st.cancelled", "hint.cancelled"] } },
+  { name: "failed-no-lots", snapshot: { ...base, state: "2", myLots: "0" }, wallet: connected,
+    expect: { buttons: [], absent: allActions.concat(["buy"]), texts: ["st.failed"] } },
+  { name: "wrong-network", snapshot: soldOut, wallet: { account: ACCOUNT, chainId: 56 },
+    expect: { buttons: ["wallet.switch"], absent: ["launch"], texts: ["st.soldOut"] } },
   { name: "no-instance", launcherAddress: null, snapshot: null, wallet: guest,
-    expect: { buttons: [], absent: ["goLev", "open"], texts: ["noInstance"] } },
+    expect: { buttons: [], absent: ["buy", "launch"], texts: ["noInstance"] } },
   { name: "rpc-error", snapshot: null, wallet: connected,
-    expect: { buttons: ["refresh"], absent: ["goLev", "open"], texts: ["noData"] } },
+    expect: { buttons: ["refresh"], absent: ["buy", "launch"], texts: ["noData"] } },
   { name: "no-host-bridge", snapshot: base, wallet: null, noRedirect: true,
-    expect: { buttons: [], absent: ["goLev", "wallet.connect", "open"], texts: ["redirectFailed"] } },
-  { name: "config", surface: "config", wallet: null,
-    expect: { buttons: ["config.go"], absent: [], texts: ["config.title", "config.body"] } },
-  { name: "config-no-redirect", surface: "config", wallet: null, noRedirect: true,
-    expect: { buttons: [], absent: ["config.go"], texts: ["redirectFailed"] } },
+    expect: { buttons: [], absent: ["buy", "wallet.connect", "launch"], texts: ["redirectFailed"] } },
+  { name: "config-guest", surface: "config", wallet: guest,
+    expect: { buttons: ["create.review", "config.go"], absent: ["create.prepare", "create.confirm"],
+      texts: ["config.title", "config.body", "config.creator", "floor.note", "draft.ready"] } },
+  { name: "config-connected", surface: "config", wallet: connected,
+    expect: { buttons: ["create.review", "config.go"], absent: ["create.prepare", "create.confirm"], texts: ["config.title"] } },
+  { name: "config-no-wallet", surface: "config", wallet: null,
+    expect: { buttons: ["create.review", "config.go"], absent: ["create.prepare", "create.confirm"], texts: ["config.creator"] } },
+  { name: "config-no-redirect", surface: "config", wallet: guest, noRedirect: true,
+    expect: { buttons: ["create.review"], absent: ["config.go"], texts: ["redirectFailed"] } },
 ];
 
 export const VIEWPORTS = [
@@ -108,8 +107,15 @@ function Root() {
       if (spec.submitError) throw new Error(spec.submitError);
       return { status: "pending", hash: "0x" + "ab".repeat(32) };
     };
-    host.checkReceipt = async (hash) => { note("checkReceipt", [hash]); return { status: "success", hash }; };
+    host.checkReceipt = async (hash) => { note("checkReceipt", [hash]); return { status: "success", hash, launcherAddress: "${LAUNCHER}" }; };
     host.refresh = () => note("refresh", []);
+    host.quote = async () => { note("quote", []); return "100000000000000000"; };
+    host.findSalt = async () => { note("findSalt", []); return "0x" + "7a".repeat(32); };
+    host.encode = (params, values) => {
+      note("encode", [JSON.parse(JSON.stringify(values[0], (k, x) => (typeof x === "bigint" ? x.toString() : x)))]);
+      return "0x" + "12".repeat(64);
+    };
+    host.openLauncher = (address) => note("openLauncher", [address]);
   }
   if (spec.name === "rpc-error") host.refresh = () => note("refresh", []);
   if (spec.surface === "config") {
@@ -208,31 +214,39 @@ const byName = (name) => FIXTURES.find((f) => f.name === name);
 const PENDING_HASH = "0x" + "ab".repeat(32);
 
 // Each flow: fixture, extra spec fields, steps (click a button by i18n key), expected host calls and texts.
+const CONFIG = { name: "MORE", symbol: "MORE", meta: "", totalSupply: "1000000000" + E18, poolBps: 1000, presaleBps: 1000,
+  lotCount: "1250", lotPrice: "10000000000000000", maxLotsPerWallet: "0", saleDuration: "259200", taxBps: 300,
+  rewardDuration: "126144000", salt: "0x" + "7a".repeat(32) };
+const submitted = (action) => [["submit", { kind: "action", action }], ["checkReceipt", PENDING_HASH], ["refresh"]];
+
 export const FLOWS = [
-  { name: "escrow-redirect-lev", fixture: "escrow-connected", clicks: ["goLev"],
-    calls: [["redirect", `/apps/more/launch/${LAUNCHER}?side=lev`]] },
-  { name: "escrow-redirect-usd", fixture: "escrow-connected", clicks: ["goUsd"],
-    calls: [["redirect", `/apps/more/launch/${LAUNCHER}?side=usd`]] },
-  { name: "redirect-refused", fixture: "escrow-guest", extra: { redirectResult: false }, clicks: ["goLev"],
-    texts: ["redirectFailed"] },
-  { name: "connect", fixture: "escrow-guest", clicks: ["wallet.connect"], calls: [["connect"]] },
-  { name: "switch-network", fixture: "wrong-network", clicks: ["wallet.switch", "open"], calls: [["switchChain"]],
-    texts: ["hint.open"] },
-  { name: "open", fixture: "ready-open", clicks: ["open", "confirm"],
-    calls: [["submit", { kind: "action", action: "open" }], ["checkReceipt", PENDING_HASH], ["refresh"]],
-    texts: ["tx.success"], absentAfter: ["open"] },
-  { name: "abort", fixture: "ready-abort", clicks: ["abort", "confirm"],
-    calls: [["submit", { kind: "action", action: "abort" }], ["checkReceipt", PENDING_HASH], ["refresh"]],
-    texts: ["tx.success"] },
-  { name: "withdraw-review", fixture: "opened", clicks: ["withdraw"], texts: ["review.receive", "review.noApproval"] },
-  { name: "withdraw", fixture: "opened", clicks: ["withdraw", "confirm"],
-    calls: [["submit", { kind: "action", action: "withdraw" }], ["checkReceipt", PENDING_HASH], ["refresh"]],
-    texts: ["tx.success"] },
-  { name: "review-back", fixture: "ready-open", clicks: ["open", "back"], calls: [], presentAfter: ["open"], noSubmit: true },
-  { name: "trade", fixture: "opened", clicks: ["trade"], calls: [["redirect", `/apps/more/market/${TOKEN}`]] },
-  { name: "wallet-rejected", fixture: "ready-open", extra: { submitError: "walletRejected" }, clicks: ["open", "confirm"],
+  { name: "buy-redirect", fixture: "open-connected", clicks: ["buy"], calls: [["redirect", "/apps/more/coin"]] },
+  { name: "redirect-refused", fixture: "open-guest", extra: { redirectResult: false }, clicks: ["buy"], texts: ["redirectFailed"] },
+  { name: "connect", fixture: "open-guest", clicks: ["wallet.connect"], calls: [["connect"]] },
+  { name: "switch-network", fixture: "wrong-network", clicks: ["wallet.switch", "launch"], calls: [["switchChain"]], texts: ["hint.launch"] },
+  { name: "launch", fixture: "sold-out-launch", clicks: ["launch", "confirm"], calls: submitted("launch"),
+    texts: ["tx.success"], absentAfter: ["launch"] },
+  { name: "fail", fixture: "expired", clicks: ["fail", "confirm"], calls: submitted("fail"), texts: ["tx.success"] },
+  { name: "claim-review", fixture: "launched-claim", clicks: ["claim"], texts: ["review.receive", "review.noApproval", "hint.claim"] },
+  { name: "claim", fixture: "launched-claim", clicks: ["claim", "confirm"], calls: submitted("claim"),
+    texts: ["tx.success"], absentAfter: ["claim"] },
+  { name: "refund-review", fixture: "failed-refund", clicks: ["refund"], texts: ["review.receive"] },
+  { name: "refund", fixture: "failed-refund", clicks: ["refund", "confirm"], calls: submitted("refund"),
+    texts: ["tx.success"], absentAfter: ["refund"] },
+  { name: "review-back", fixture: "sold-out-launch", clicks: ["launch", "back"], calls: [], presentAfter: ["launch"], noSubmit: true },
+  { name: "open-app", fixture: "launched-claim", clicks: ["openApp"], calls: [["redirect", "/apps/more/coin"]] },
+  { name: "wallet-rejected", fixture: "sold-out-launch", extra: { submitError: "walletRejected" }, clicks: ["launch", "confirm"],
     texts: ["tx.rejected"] },
-  { name: "config-redirect", fixture: "config", clicks: ["config.go"], calls: [["redirect", "/apps/more/create"]] },
+  { name: "config-redirect", fixture: "config-guest", clicks: ["config.go"], calls: [["redirect", "/apps/more/coin"]] },
+  { name: "config-create", fixture: "config-connected", clicks: ["create.review", "create.prepare", "create.confirm"],
+    calls: [["quote"], ["findSalt"], ["encode", CONFIG],
+      ["submit", { kind: "create", configuration: "0x" + "12".repeat(64), valueWei: "100000000000000000" }], ["checkReceipt", PENDING_HASH]],
+    texts: ["tx.success", "r.fee"] },
+  { name: "config-edit-after-review", fixture: "config-connected", clicks: ["create.review", "create.edit"], presentAfter: ["create.review"] },
+  { name: "config-bad-symbol", fixture: "config-connected", fill: { symbol: "more!" }, texts: ["bad.symbol", "draft.incomplete"], noSubmit: true },
+  { name: "config-bad-lots", fixture: "config-connected", fill: { lots: "1249" }, texts: ["bad.lots"], noSubmit: true },
+  { name: "config-rejected", fixture: "config-connected", extra: { submitError: "walletRejected" },
+    clicks: ["create.review", "create.prepare", "create.confirm"], texts: ["tx.rejected"] },
 ];
 
 async function runFlow(browser, script, flow, messages) {
@@ -244,7 +258,8 @@ async function runFlow(browser, script, flow, messages) {
   try {
     await p.setContent(page(script, spec), { waitUntil: "load" });
     await p.waitForSelector("#root section", { timeout: 5000 });
-    for (const key of flow.clicks) {
+    for (const [name, text] of Object.entries(flow.fill ?? {})) await p.fill(`input[name="${name}"]`, text);
+    for (const key of flow.clicks ?? []) {
       await p.getByRole("button", { name: messages[key], exact: true }).click({ timeout: 3000 });
     }
     await p.waitForTimeout(150);

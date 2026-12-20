@@ -1,8 +1,9 @@
 import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 
-// MORE Launcher UI (launcher-config-preview/v1). Reads, actions and status codes follow
-// docs/SPEC-FLAP.md §4 and docs/UI-PLAN.md §3. Escrow needs an amount and a bStock approval, which a
-// Launcher page cannot do, so the two escrow buttons hand off to the MORE Mini App.
+// MORE Launcher UI (launcher-config-preview/v1) for the platform coin's presale (CoinLauncher, made by
+// CoinLauncherFactory). Reads and actions are zero-argument getters and methods of CoinLauncher (SPEC-V2 4.3).
+// Lots are bought in the MORE Mini App: a Launcher action cannot know the lot price (no single-value getter
+// exists for it), so "buy" is a redirect. Creating the launch is only possible for MORE's own address.
 
 type Messages = Record<string, string>;
 type Identity = Readonly<{ chainId: number; factoryAddress: string }>;
@@ -13,8 +14,9 @@ type Wallet = Readonly<{
   connect(): void;
   switchChain(): Promise<void>;
 }>;
-type Action = "open" | "abort" | "withdraw";
-type Submission = { status: "success" | "pending" | "reverted" | "unverified"; hash: string };
+type Action = "launch" | "claim" | "refund" | "fail";
+type Submission = { status: "success" | "pending" | "reverted" | "unverified"; hash: string; launcherAddress?: string };
+type AbiParameter = { name: string; type: string; components?: readonly AbiParameter[] };
 type DetailHost = Readonly<{
   available?: boolean;
   wallet?: Wallet;
@@ -23,23 +25,26 @@ type DetailHost = Readonly<{
   refresh?(): void;
   redirect?(path: string): boolean;
 }>;
+type ConfigHost = Readonly<{
+  wallet?: Wallet;
+  quote?(): Promise<string | null>;
+  findSalt?(): Promise<string>;
+  encode?(parameters: readonly AbiParameter[], values: readonly unknown[]): string;
+  submit?(input: { kind: "create"; configuration: string; valueWei: string }): Promise<Submission>;
+  checkReceipt?(hash: string): Promise<Submission>;
+  redirect?(path: string): boolean;
+  openLauncher?(address: string): void;
+}>;
 type Snapshot = Readonly<{
-  stock?: string | null;
-  tier?: string | null;
+  state?: string | null;
+  lotsSold?: string | null;
+  tokensPerLot?: string | null;
+  presaleTokens?: string | null;
   deadline?: string | null;
-  status?: string | null;
-  levTotal?: string | null;
-  usdTotal?: string | null;
-  levMatched?: string | null;
-  priceFresh?: boolean | null;
-  canOpen?: boolean | null;
-  blocker?: string | null;
-  token?: string | null;
-  myLev?: string | null;
-  myUsd?: string | null;
-  myWithdrawable?: string | null;
-  myTokens?: string | null;
-  myStake?: string | null;
+  coin?: string | null;
+  expectedCoin?: string | null;
+  floorOk?: boolean | null;
+  myLots?: string | null;
 }>;
 type DetailProps = {
   context: Readonly<{
@@ -54,20 +59,16 @@ type DetailProps = {
 type ConfigProps = {
   context: Readonly<{ identity: Identity; locale: string; previewOnly?: boolean }>;
   messages: Messages;
-  host?: Readonly<{ redirect?(path: string): boolean }>;
+  host?: ConfigHost;
 };
 
 const APP_ROOT = "/apps/more";
 const BPS = 10_000n;
 const WAD = 10n ** 18n;
-const OPEN_WINDOW = 4n * 86_400n; // SPEC-FLAP §2.2
-// openBlocker() codes that allow abort(): whitelist, quote or route, factory disabled, capacity (no price move
-// can fix them). Price-dependent codes 10-14 wait for prices, a creator cancel or the end of the open window.
-const ABORTABLE = [15n, 16n, 17n, 18n];
-const PRICE_UNCONFIRMED = 5n; // open() records the price and opens on a later call (review fix)
-const BLOCKER_CODES = ["1", "2", "3", "4", "5", "10", "11", "12", "13", "14", "15", "16", "17", "18"];
-const STATUS_KEYS = ["status.escrow", "status.locked", "status.ready", "status.opened", "status.failed"];
-const ESCROW = 0, LOCKED = 1, READY = 2, OPENED = 3, FAILED = 4;
+const DAY = 86_400n;
+// LAUNCH_GRACE in CoinTypes.sol: after the deadline a sold-out sale can still be launched for this long.
+const LAUNCH_GRACE = 3n * DAY;
+const SALE = 0, LAUNCHED = 1, FAILED = 2, CANCELLED = 3;
 const addressPattern = /^0x(?!0{40}$)[0-9a-f]{40}$/;
 const hashPattern = /^0x[0-9a-f]{64}$/i;
 const unsigned = /^(0|[1-9][0-9]{0,77})$/;
@@ -77,8 +78,8 @@ const muted = "#9aa5b4";
 const line = "#2b333d";
 const panel = "#161b22";
 const ground = "#0f1317";
-const levColor = "#f0b90b";
-const usdColor = "#38c79c";
+const gold = "#f0b90b";
+const green = "#38c79c";
 const warn = "#ffb86b";
 const bad = "#ff7a7a";
 const mono = '"IBM Plex Mono", "SFMono-Regular", Menlo, monospace';
@@ -95,13 +96,13 @@ const grid: CSSProperties = {
 const small: CSSProperties = { margin: 0, color: muted, fontSize: 13 };
 const value: CSSProperties = { margin: 0, fontFamily: mono, fontVariantNumeric: "tabular-nums", fontSize: 15 };
 const row: CSSProperties = { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" };
+const box: CSSProperties = { border: `1px solid ${line}`, borderRadius: 12, padding: 14, background: panel, display: "grid", gap: 10 };
 
-function buttonStyle(kind: "primary" | "secondary" | "danger", disabled = false): CSSProperties {
-  const fill = kind === "primary" ? levColor : kind === "danger" ? "#3a1d1d" : "transparent";
+function buttonStyle(kind: "primary" | "secondary", disabled = false): CSSProperties {
   return {
     minHeight: 44, borderRadius: 10, padding: "8px 16px", font: "inherit", fontSize: 14, fontWeight: 700,
-    border: kind === "secondary" ? `1px solid ${line}` : kind === "danger" ? `1px solid ${bad}` : 0,
-    background: fill, color: kind === "primary" ? "#16120a" : kind === "danger" ? bad : ink,
+    border: kind === "secondary" ? `1px solid ${line}` : 0,
+    background: kind === "primary" ? gold : "transparent", color: kind === "primary" ? "#16120a" : ink,
     opacity: disabled ? 0.5 : 1, cursor: disabled ? "default" : "pointer",
     display: "inline-flex", alignItems: "center", gap: 6, maxWidth: "100%",
   };
@@ -130,18 +131,6 @@ function amount(raw: bigint, places = 4) {
   const fraction = (raw % WAD).toString().padStart(18, "0").slice(0, places).replace(/0+$/, "");
   if (whole === "0" && !fraction && raw > 0n) return `< 0.${"0".repeat(places - 1)}1`;
   return fraction ? `${whole}.${fraction}` : whole;
-}
-
-/** Basis points as a plain decimal: 15000 -> "1.5", 10000 -> "1". */
-function bpsText(bps: bigint) {
-  const fraction = (bps % BPS).toString().padStart(4, "0").replace(/0+$/, "");
-  return fraction ? `${bps / BPS}.${fraction}` : `${bps / BPS}`;
-}
-
-function percent(part: bigint, whole: bigint) {
-  if (whole <= 0n) return 0;
-  const scaled = part >= whole ? BPS : (part * BPS) / whole;
-  return Number(scaled) / 100;
 }
 
 /** Formats a unix time with Intl (timers are not allowed on Launcher pages; the page refreshes on demand). */
@@ -175,11 +164,6 @@ function errorText(cause: unknown, m: Messages) {
   };
   const code = cause instanceof Error ? cause.message : "";
   return tr(m, Object.hasOwn(codes, code) ? codes[code] : "tx.error");
-}
-
-function blockerText(code: bigint, m: Messages) {
-  const key = code.toString();
-  return BLOCKER_CODES.includes(key) ? tr(m, "blocker." + key) : tr(m, "blocker.other", { code: key });
 }
 
 function Icon({ path }: { path: string }) {
@@ -222,43 +206,6 @@ function Bar({ filled, color, label }: { filled: number; color: string; label: s
   );
 }
 
-type SideProps = {
-  title: string;
-  gets: string;
-  color: string;
-  total: bigint | null;
-  matched: bigint | null;
-  matchedLabel: string;
-  mine: bigint | null;
-  m: Messages;
-};
-
-function SideBox({ title, gets, color, total, matched, matchedLabel, mine, m }: SideProps) {
-  const unit = tr(m, "unit.stock");
-  const shown = (v: bigint | null) => (v === null ? tr(m, "unknown") : `${amount(v)} ${unit}`);
-  const filled = total !== null && matched !== null ? percent(matched, total) : 0;
-  return (
-    <div style={{ border: `1px solid ${line}`, borderTop: `3px solid ${color}`, borderRadius: 12, padding: 14,
-      background: panel, display: "grid", gap: 10, minWidth: 0 }}>
-      <div style={{ ...row, justifyContent: "space-between" }}>
-        <strong style={{ fontSize: 16 }}>{title}</strong>
-        <span style={small}>{gets}</span>
-      </div>
-      <dl style={{ margin: 0, display: "grid", gap: 8 }}>
-        <Datum label={tr(m, "total")}>{shown(total)}</Datum>
-        <Datum label={matchedLabel}>{shown(matched)}</Datum>
-      </dl>
-      <Bar filled={filled} color={color} label={matchedLabel} />
-      {mine !== null && (
-        <p style={{ ...small, display: "flex", gap: 8, flexWrap: "wrap" }}>
-          <span>{tr(m, "myEscrow")}</span>
-          <span style={{ ...value, fontSize: 13, color: ink }}>{shown(mine)}</span>
-        </p>
-      )}
-    </div>
-  );
-}
-
 function Notice({ children, color }: { children: ReactNode; color: string }) {
   return (
     <p role="status" style={{ margin: 0, padding: "8px 12px", borderRadius: 10, border: `1px solid ${color}`,
@@ -275,8 +222,9 @@ function isHash(raw: unknown): raw is string {
   return typeof raw === "string" && hashPattern.test(raw);
 }
 
-function statusColor(status: number | null) {
-  return status === READY ? levColor : status === OPENED ? usdColor : status === FAILED ? muted : "#6cb6ff";
+function stateColor(shown: string) {
+  return shown === "open" ? gold : shown === "launched" ? green : shown === "soldOut" ? green
+    : shown === "expired" || shown === "launchLate" ? warn : muted;
 }
 
 export function Launcher({ context, messages, host }: DetailProps) {
@@ -290,29 +238,32 @@ export function Launcher({ context, messages, host }: DetailProps) {
 
   const { identity, locale, snapshot } = context;
   const launcher = cleanAddress(context.launcherAddress);
-  const statusRaw = units(snapshot?.status);
-  const status = statusRaw !== null && statusRaw <= 4n ? Number(statusRaw) : null;
-  const tier = units(snapshot?.tier);
+  const stateRaw = units(snapshot?.state);
+  const state = stateRaw !== null && stateRaw <= 3n ? Number(stateRaw) : null;
+  const lotsSold = units(snapshot?.lotsSold);
+  const perLot = units(snapshot?.tokensPerLot);
+  const presale = units(snapshot?.presaleTokens);
   const deadline = units(snapshot?.deadline);
-  const levTotal = units(snapshot?.levTotal);
-  const usdTotal = units(snapshot?.usdTotal);
-  const levMatched = units(snapshot?.levMatched);
-  const blocker = units(snapshot?.blocker);
-  const myLev = units(snapshot?.myLev);
-  const myUsd = units(snapshot?.myUsd);
-  const myWithdrawable = units(snapshot?.myWithdrawable);
-  const myTokens = units(snapshot?.myTokens);
-  const stock = cleanAddress(snapshot?.stock);
-  const token = cleanAddress(snapshot?.token);
-  const myStake = units(snapshot?.myStake);
-  // Staked sUSD still to claim (stakeClaimableOf); 0 once settled. Without the read, fall back to having a dollar deposit.
-  const stakeToClaim = myStake !== null ? myStake > 0n : (myUsd ?? 0n) > 0n;
+  const myLots = units(snapshot?.myLots);
+  const coin = cleanAddress(snapshot?.coin);
+  const expected = cleanAddress(snapshot?.expectedCoin);
+  // Lots in total = coin sold in lots / coin per lot (the factory requires an exact division).
+  const lotCount = presale !== null && perLot !== null && perLot > 0n ? presale / perLot : null;
+  const soldOut = lotCount !== null && lotCount > 0n && lotsSold !== null && lotsSold >= lotCount;
+  const now = BigInt(Math.floor(Date.now() / 1000));
+  const lastLaunch = deadline !== null ? deadline + LAUNCH_GRACE : null;
+  const pastDeadline = deadline !== null && now >= deadline;
+  const pastLaunch = lastLaunch !== null && now >= lastLaunch;
 
-  // The dollar side matches (L* + backingUsed) x (T - 1); backingUsed is not a Launcher read, so the page
-  // shows L* x (T - 1) as a lower bound (the Mini App shows the exact preview()).
-  const gap = tier !== null && tier > BPS ? tier - BPS : null;
-  const usdFloor = levMatched !== null && gap !== null ? (levMatched * gap) / BPS : null;
-  const usdMatched = usdFloor !== null && usdTotal !== null && usdFloor > usdTotal ? usdTotal : usdFloor;
+  // open: buying; soldOut: every lot sold, anyone can launch; expired: time is up with lots unsold;
+  // launchLate: sold out but the launch window is over; both late states wait for fail().
+  let shown: string | null = null;
+  if (state === LAUNCHED) shown = "launched";
+  else if (state === FAILED) shown = "failed";
+  else if (state === CANCELLED) shown = "cancelled";
+  else if (state === SALE && lotCount !== null && lotsSold !== null && deadline !== null) {
+    shown = soldOut ? (pastLaunch ? "launchLate" : "soldOut") : pastDeadline ? "expired" : "open";
+  }
 
   const wallet = host?.wallet;
   const account = cleanAddress(wallet?.account);
@@ -324,17 +275,18 @@ export function Launcher({ context, messages, host }: DetailProps) {
     ? { status: "pending", hash: pendingHash } : current?.receipt ?? null;
   const waiting = receipt?.status === "pending" || receipt?.status === "unverified";
 
-  const hasEscrow = (myLev ?? 0n) > 0n || (myUsd ?? 0n) > 0n;
-  const hasClaim = (myWithdrawable ?? 0n) > 0n || (myTokens ?? 0n) > 0n;
+  const hasLots = (myLots ?? 0n) > 0n;
   const allowed: Record<Action, boolean> = {
-    open: status === READY && (snapshot?.canOpen === true || blocker === PRICE_UNCONFIRMED),
-    abort: status === READY && blocker !== null && ABORTABLE.includes(blocker),
-    withdraw: account !== null && ((status === ESCROW && (hasEscrow || hasClaim))
-      || ((status === OPENED || status === FAILED) && hasClaim)),
+    launch: account !== null && shown === "soldOut" && snapshot?.floorOk !== false,
+    fail: account !== null && (shown === "expired" || shown === "launchLate"),
+    claim: account !== null && shown === "launched" && hasLots,
+    refund: account !== null && (shown === "failed" || shown === "cancelled") && hasLots,
   };
-  const labels: Record<Action, string> = { open: tr(m, "open"), abort: tr(m, "abort"), withdraw: tr(m, "withdraw") };
+  const labels: Record<Action, string> = {
+    launch: tr(m, "launch"), claim: tr(m, "claim"), refund: tr(m, "refund"), fail: tr(m, "fail"),
+  };
   const hints: Record<Action, string> = {
-    open: tr(m, "hint.open"), abort: tr(m, "hint.abort"), withdraw: tr(m, "hint.withdraw"),
+    launch: tr(m, "hint.launch"), claim: tr(m, "hint.claim"), refund: tr(m, "hint.refund"), fail: tr(m, "hint.fail"),
   };
 
   function actionReady(action: Action) {
@@ -408,10 +360,11 @@ export function Launcher({ context, messages, host }: DetailProps) {
 
   const reviewStale = !!review && (review.account !== account || wrongChain || !actionReady(review.action));
   const unknown = tr(m, "unknown");
-  const stockUnit = tr(m, "unit.stock");
-  const raising = status === ESCROW || status === LOCKED;
-  const visibleActions = (["open", "abort", "withdraw"] as const).filter(action => actionReady(action));
-  const shownStock = (v: bigint | null) => (v === null ? unknown : `${amount(v)} ${stockUnit}`);
+  const unitCoin = tr(m, "unit.coin");
+  const visibleActions = (["launch", "fail", "claim", "refund"] as const).filter(action => actionReady(action));
+  const myCoins = myLots !== null && perLot !== null ? myLots * perLot : null;
+  const progress = lotCount !== null && lotCount > 0n && lotsSold !== null
+    ? Number((lotsSold >= lotCount ? BPS : (lotsSold * BPS) / lotCount)) / 100 : 0;
   const refreshButton = host?.refresh ? (
     <button type="button" disabled={busy} style={buttonStyle("secondary", busy)} onClick={() => host?.refresh?.()}>
       <Icon path={REFRESH} />{tr(m, "refresh")}
@@ -424,8 +377,7 @@ export function Launcher({ context, messages, host }: DetailProps) {
         <div style={{ ...row, justifyContent: "space-between" }}>
           <h2 style={{ margin: 0, fontSize: "clamp(20px, 4.5vw, 28px)", lineHeight: 1.2 }}>{tr(m, "title")}</h2>
           <div style={row}>
-            {tier !== null && <Chip color={levColor}>{tr(m, "tier", { x: bpsText(tier) })}</Chip>}
-            {status !== null && <Chip color={statusColor(status)}>{tr(m, STATUS_KEYS[status])}</Chip>}
+            {shown !== null && <Chip color={stateColor(shown)}>{tr(m, "st." + shown)}</Chip>}
             <Chip color={muted}>{tr(m, identity.chainId === 56 ? "net.mainnet" : "net.testnet")}</Chip>
           </div>
         </div>
@@ -442,88 +394,68 @@ export function Launcher({ context, messages, host }: DetailProps) {
           <Notice color={warn}>{tr(m, "noData")}</Notice>
         ) : (
           <>
-            <dl style={{ ...grid, margin: 0 }}>
-              <Datum label={tr(m, "deadline")}>{when(deadline, locale, unknown)}</Datum>
-              {(status === LOCKED || status === READY) && deadline !== null && (
-                <Datum label={tr(m, "openBy")}>{when(deadline + OPEN_WINDOW, locale, unknown)}</Datum>
-              )}
-              {status !== OPENED && (
-                <Datum label={tr(m, "price")}>
-                  <span style={{ color: snapshot.priceFresh === true ? usdColor : warn }}>
-                    {tr(m, snapshot.priceFresh === true ? "price.fresh" : "price.stale")}
-                  </span>
-                </Datum>
-              )}
-              <Datum label={tr(m, "stock")}>{stock ? shortAddress(stock) : unknown}</Datum>
-            </dl>
-
-            <div style={grid}>
-              <SideBox title={tr(m, "side.lev")} gets={tr(m, "side.lev.gets")} color={levColor} total={levTotal}
-                matched={levMatched} matchedLabel={tr(m, "matched")} mine={account ? myLev : null} m={m} />
-              <SideBox title={tr(m, "side.usd")} gets={tr(m, "side.usd.gets")} color={usdColor} total={usdTotal}
-                matched={usdMatched} matchedLabel={tr(m, "matchedMin")} mine={account ? myUsd : null} m={m} />
+            <div style={box}>
+              <div style={{ ...row, justifyContent: "space-between" }}>
+                <strong style={{ fontSize: 16 }}>{tr(m, "lots")}</strong>
+                <span style={{ ...value, fontSize: 14 }}>
+                  {lotsSold !== null && lotCount !== null ? tr(m, "lots.of", { sold: group(lotsSold.toString()), total: group(lotCount.toString()) }) : unknown}
+                </span>
+              </div>
+              <Bar filled={progress} color={green} label={tr(m, "lots")} />
             </div>
 
+            <dl style={{ ...grid, margin: 0 }}>
+              <Datum label={tr(m, "perLot")}>{perLot !== null ? `${amount(perLot)} ${unitCoin}` : unknown}</Datum>
+              <Datum label={tr(m, "price")}>{tr(m, "inApp")}</Datum>
+              <Datum label={tr(m, "raise")}>{tr(m, "inApp")}</Datum>
+              <Datum label={tr(m, "deadline")}>{when(deadline, locale, unknown)}</Datum>
+              {(shown === "open" || shown === "soldOut" || shown === "expired" || shown === "launchLate") && (
+                <Datum label={tr(m, "launchBy")}>{when(lastLaunch, locale, unknown)}</Datum>
+              )}
+              {account && (
+                <>
+                  <Datum label={tr(m, "myLots")}>{myLots === null ? unknown : group(myLots.toString())}</Datum>
+                  {myCoins !== null && myCoins > 0n && (shown === "launched" || shown === "open" || shown === "soldOut") && (
+                    <Datum label={tr(m, "myCoins")}>{`${amount(myCoins)} ${unitCoin}`}</Datum>
+                  )}
+                </>
+              )}
+            </dl>
+
             <ul style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 2, color: muted, fontSize: 13 }}>
-              <li style={{ color: ink }}>
-                {gap !== null && tier !== null ? tr(m, "rule.tier", { x: bpsText(tier), g: bpsText(gap) }) : tr(m, "rule")}
-              </li>
-              <li>{tr(m, "rule.backing")}</li>
+              <li style={{ color: ink }}>{tr(m, "rule.pool")}</li>
               <li>{tr(m, "rule.refund")}</li>
-              <li>{tr(m, "rule.fail")}</li>
+              <li>{tr(m, "rule.fee")}</li>
+              <li>{tr(m, "rule.claim")}</li>
             </ul>
 
-            {status === READY && blocker !== null && blocker > 0n && (
-              <Notice color={ABORTABLE.includes(blocker) ? bad : warn}>
-                {blockerText(blocker, m)}
-                {ABORTABLE.includes(blocker) ? "" : ` · ${tr(m, blocker >= 10n ? "blocker.waitPrice" : "blocker.wait")}`}
-              </Notice>
-            )}
-            {status === LOCKED && <Notice color={warn}>{tr(m, "hint.locked")}</Notice>}
-            {status === OPENED && <p style={small}>{tr(m, "hint.opened")}</p>}
+            {shown === "open" && <p style={small}>{tr(m, "hint.buy")}</p>}
+            {shown === "soldOut" && snapshot.floorOk === false && <Notice color={warn}>{tr(m, "floor.fail")}</Notice>}
+            {shown === "soldOut" && snapshot.floorOk !== false && <Notice color={green}>{tr(m, "hint.soldOut")}</Notice>}
+            {shown === "expired" && <Notice color={warn}>{tr(m, "hint.expired")}</Notice>}
+            {shown === "launchLate" && <Notice color={warn}>{tr(m, "hint.launchLate")}</Notice>}
+            {shown === "failed" && <Notice color={muted}>{tr(m, "hint.failed")}</Notice>}
+            {shown === "cancelled" && <Notice color={muted}>{tr(m, "hint.cancelled")}</Notice>}
+            {shown === "launched" && <p style={small}>{tr(m, "hint.launched")}</p>}
 
-            {account && (
-              <dl style={{ ...grid, margin: 0, padding: 14, border: `1px solid ${line}`, borderRadius: 12 }}>
-                <Datum label={tr(m, "wallet.account")}>{shortAddress(account)}</Datum>
-                <Datum label={tr(m, "withdrawable")}>{shownStock(myWithdrawable)}</Datum>
-                <Datum label={tr(m, "claimable")}>
-                  {myTokens === null ? unknown : `${amount(myTokens)} ${tr(m, "unit.token")}`}
-                </Datum>
-              </dl>
-            )}
-
-            {raising && (
+            {shown === "open" && (
               <div style={{ display: "grid", gap: 8 }}>
                 {host?.redirect ? (
                   <div style={row}>
-                    <button type="button" style={buttonStyle("primary")}
-                      onClick={() => go(`${APP_ROOT}/launch/${launcher}?side=lev`)}>
-                      {tr(m, "goLev")}<Icon path={ARROW} />
-                    </button>
-                    <button type="button" style={{ ...buttonStyle("secondary"), borderColor: usdColor }}
-                      onClick={() => go(`${APP_ROOT}/launch/${launcher}?side=usd`)}>
-                      {tr(m, "goUsd")}<Icon path={ARROW} />
+                    <button type="button" style={buttonStyle("primary")} onClick={() => go(`${APP_ROOT}/coin`)}>
+                      {tr(m, "buy")}<Icon path={ARROW} />
                     </button>
                   </div>
                 ) : <Notice color={warn}>{tr(m, "redirectFailed")}</Notice>}
-                <p style={small}>{tr(m, "hint.escrow")}</p>
               </div>
             )}
-
-            {status === OPENED && token && host?.redirect && (
+            {shown === "launched" && host?.redirect && (
               <div style={row}>
-                <button type="button" style={buttonStyle("primary")} onClick={() => go(`${APP_ROOT}/market/${token}`)}>
-                  {tr(m, "trade")}<Icon path={ARROW} />
+                <button type="button" style={buttonStyle("secondary")} onClick={() => go(`${APP_ROOT}/coin`)}>
+                  {tr(m, "openApp")}<Icon path={ARROW} />
                 </button>
-                {stakeToClaim && (
-                  <button type="button" style={{ ...buttonStyle("secondary"), borderColor: usdColor }}
-                    onClick={() => go(`${APP_ROOT}/launch/${launcher}`)}>
-                    {tr(m, "claimStake")}<Icon path={ARROW} />
-                  </button>
-                )}
               </div>
             )}
-            {status === OPENED && stakeToClaim && <p style={small}>{tr(m, "hint.claimStake")}</p>}
             {redirectFailed && <Notice color={warn}>{tr(m, "redirectFailed")}</Notice>}
 
             {canTransact && !review && !waiting && (
@@ -538,7 +470,7 @@ export function Launcher({ context, messages, host }: DetailProps) {
                   </button>
                 ) : visibleActions.map(action => (
                   <button key={action} type="button" disabled={busy}
-                    style={buttonStyle(action === "abort" ? "danger" : action === "open" ? "primary" : "secondary", busy)}
+                    style={buttonStyle(action === "launch" || action === "claim" || action === "refund" ? "primary" : "secondary", busy)}
                     onClick={() => startAction(action)}>
                     {busy ? tr(m, "working") : labels[action]}
                   </button>
@@ -546,18 +478,17 @@ export function Launcher({ context, messages, host }: DetailProps) {
               </div>
             )}
 
-            {review && (
-              <div role="dialog" aria-label={labels[review.action]}
-                style={{ border: `1px solid ${line}`, borderRadius: 12, padding: 14, background: panel, display: "grid", gap: 10 }}>
+            {review && launcher && (
+              <div role="dialog" aria-label={labels[review.action]} style={box}>
                 <strong style={{ fontSize: 16 }}>{labels[review.action]}</strong>
                 <p style={small}>{hints[review.action]}</p>
                 <dl style={{ ...grid, margin: 0 }}>
                   <Datum label={tr(m, "review.contract")}>{shortAddress(launcher)}</Datum>
-                  {review.action === "withdraw" && (
-                    <Datum label={tr(m, "review.receive")}>
-                      {shownStock(myWithdrawable)}
-                      {myTokens !== null && myTokens > 0n ? ` · ${amount(myTokens)} ${tr(m, "unit.token")}` : ""}
-                    </Datum>
+                  {review.action === "claim" && myCoins !== null && (
+                    <Datum label={tr(m, "review.receive")}>{`${amount(myCoins)} ${unitCoin}`}</Datum>
+                  )}
+                  {review.action === "refund" && myLots !== null && (
+                    <Datum label={tr(m, "review.receive")}>{tr(m, "review.refund", { n: group(myLots.toString()) })}</Datum>
                   )}
                 </dl>
                 <p style={small}>{tr(m, "review.noApproval")}</p>
@@ -576,7 +507,7 @@ export function Launcher({ context, messages, host }: DetailProps) {
             {error && <p role="alert" style={{ margin: 0, color: bad, fontSize: 13 }}>{error}</p>}
             {receipt && (
               <div role="status" style={{ display: "grid", gap: 6 }}>
-                <span style={{ color: receipt.status === "success" ? usdColor : receipt.status === "reverted" ? bad : warn }}>
+                <span style={{ color: receipt.status === "success" ? green : receipt.status === "reverted" ? bad : warn }}>
                   {tr(m, receiptKey(receipt.status))}
                 </span>
                 {isHash(receipt.hash) && <span style={{ ...value, fontSize: 12, color: muted, userSelect: "all" }}>{receipt.hash}</span>}
@@ -595,8 +526,11 @@ export function Launcher({ context, messages, host }: DetailProps) {
               <dl style={{ margin: "12px 0 0", display: "grid", gap: 10 }}>
                 <Datum label={tr(m, "launcher")}><span style={{ userSelect: "all", fontSize: 13 }}>{launcher}</span></Datum>
                 <Datum label={tr(m, "factory")}><span style={{ userSelect: "all", fontSize: 13 }}>{identity.factoryAddress}</span></Datum>
-                {stock && <Datum label={tr(m, "stock")}><span style={{ userSelect: "all", fontSize: 13 }}>{stock}</span></Datum>}
-                {token && <Datum label={tr(m, "token")}><span style={{ userSelect: "all", fontSize: 13 }}>{token}</span></Datum>}
+                {(coin || expected) && (
+                  <Datum label={tr(m, coin ? "coin" : "coin.expected")}>
+                    <span style={{ userSelect: "all", fontSize: 13 }}>{coin ?? expected}</span>
+                  </Datum>
+                )}
               </dl>
             </details>
           </>
@@ -607,35 +541,341 @@ export function Launcher({ context, messages, host }: DetailProps) {
   );
 }
 
-export function LauncherConfig({ context, messages, host }: ConfigProps) {
-  const [failed, setFailed] = useState(false);
-  const canRedirect = typeof host?.redirect === "function";
-  const network = context.identity.chainId === 56 ? "net.mainnet" : "net.testnet";
+// ---------------------------------------------------------------------------------------------
+// Creating the launch: CoinConfig of CoinTypes.sol, sent as abi.encode(CoinConfig) through the host.
+// ---------------------------------------------------------------------------------------------
 
-  function continueInApp() {
-    setFailed(host?.redirect?.(`${APP_ROOT}/create`) !== true);
+// CoinTypes.sol bounds (the factory checks them again and reverts on any miss).
+const MIN_SUPPLY = 10n ** 24n, MAX_SUPPLY = 10n ** 33n;
+const MIN_POOL_BPS = 500n, MAX_POOL_BPS = 5000n;
+const MIN_LOTS = 10n, MAX_LOTS = 100_000n;
+const MIN_SALE = 3600n, MAX_SALE = 14n * DAY;
+const MIN_TAX = 100n, MAX_TAX = 500n;
+const MIN_REWARD = 90n * DAY, MAX_REWARD = 3650n * DAY;
+
+const COIN_CONFIG: readonly AbiParameter[] = [
+  { name: "config", type: "tuple", components: [
+    { name: "name", type: "string" },
+    { name: "symbol", type: "string" },
+    { name: "meta", type: "string" },
+    { name: "totalSupply", type: "uint256" },
+    { name: "poolBps", type: "uint16" },
+    { name: "presaleBps", type: "uint16" },
+    { name: "lotCount", type: "uint256" },
+    { name: "lotPrice", type: "uint256" },
+    { name: "maxLotsPerWallet", type: "uint256" },
+    { name: "saleDuration", type: "uint256" },
+    { name: "taxBps", type: "uint16" },
+    { name: "rewardDuration", type: "uint256" },
+    { name: "salt", type: "bytes32" },
+  ] },
+];
+
+type Form = {
+  name: string; symbol: string; supply: string; pool: string; lots: string; price: string;
+  limit: string; days: string; tax: string; reward: string;
+};
+// SPEC-V2 4.1 defaults (placeholders the owner confirms before deployment).
+const initialForm: Form = {
+  name: "MORE", symbol: "MORE", supply: "1000000000", pool: "10", lots: "1250", price: "0.01",
+  limit: "0", days: "3", tax: "3", reward: "1460",
+};
+type Values = {
+  name: string; symbol: string; supply: bigint; poolBps: bigint; lots: bigint; price: bigint; limit: bigint;
+  duration: bigint; taxBps: bigint; rewardDuration: bigint; raise: bigint; perLot: bigint;
+};
+
+function whole(text: string, max = 12): bigint | null {
+  return /^[0-9]+$/.test(text) && text.length <= max ? BigInt(text) : null;
+}
+
+/** "0.01" -> wei. At most 18 decimals. */
+function decimal(text: string): bigint | null {
+  const hit = /^([0-9]{1,12})(?:\.([0-9]{1,18}))?$/.exec(text);
+  return hit ? BigInt(hit[1]) * WAD + BigInt((hit[2] ?? "").padEnd(18, "0")) : null;
+}
+
+/** "10" -> 1000 bps, "2.5" -> 250 bps. */
+function percentBps(text: string): bigint | null {
+  const hit = /^([0-9]{1,2})(?:\.([0-9]{1,2}))?$/.exec(text);
+  return hit ? BigInt(hit[1]) * 100n + BigInt((hit[2] ?? "").padEnd(2, "0")) : null;
+}
+
+/** The form as contract values, or the key of the first field that is wrong. */
+function readForm(f: Form): { values: Values } | { bad: string } {
+  const name = f.name.trim();
+  if (!/^[\x20-\x7e]{1,32}$/.test(name)) return { bad: "name" };
+  if (!/^[A-Z0-9]{1,16}$/.test(f.symbol)) return { bad: "symbol" };
+  const supplyCoins = whole(f.supply, 16);
+  const supply = supplyCoins === null ? null : supplyCoins * WAD;
+  if (supply === null || supply < MIN_SUPPLY || supply > MAX_SUPPLY) return { bad: "supply" };
+  const poolBps = percentBps(f.pool);
+  if (poolBps === null || poolBps < MIN_POOL_BPS || poolBps > MAX_POOL_BPS) return { bad: "pool" };
+  const lots = whole(f.lots);
+  if (lots === null || lots < MIN_LOTS || lots > MAX_LOTS) return { bad: "lots" };
+  const price = decimal(f.price);
+  if (price === null || price === 0n) return { bad: "price" };
+  const limit = whole(f.limit);
+  if (limit === null) return { bad: "limit" };
+  const days = whole(f.days, 3);
+  const duration = days === null ? null : days * DAY;
+  if (duration === null || duration < MIN_SALE || duration > MAX_SALE) return { bad: "days" };
+  const taxBps = percentBps(f.tax);
+  if (taxBps === null || taxBps < MIN_TAX || taxBps > MAX_TAX) return { bad: "tax" };
+  const rewardDays = whole(f.reward, 5);
+  const rewardDuration = rewardDays === null ? null : rewardDays * DAY;
+  if (rewardDuration === null || rewardDuration < MIN_REWARD || rewardDuration > MAX_REWARD) return { bad: "reward" };
+  // Tokens sold in lots must divide by the lot count exactly (the factory reverts otherwise).
+  const presale = (supply * poolBps) / BPS;
+  if (presale % lots !== 0n) return { bad: "lots" };
+  return { values: { name, symbol: f.symbol, supply, poolBps, lots, price, limit, duration, taxBps, rewardDuration,
+    raise: lots * price, perLot: presale / lots } };
+}
+
+type Draft = { values: Values; fee: string | null };
+
+function Field({ label, hint, bad: wrong, children }: { label: string; hint?: string; bad?: boolean; children: ReactNode }) {
+  return (
+    <label style={{ display: "grid", gap: 4, minWidth: 0 }}>
+      <span style={{ fontSize: 13, fontWeight: 700, color: wrong ? bad : ink }}>{label}</span>
+      {children}
+      {hint && <span style={small}>{hint}</span>}
+    </label>
+  );
+}
+
+const inputStyle: CSSProperties = {
+  minHeight: 44, borderRadius: 10, border: `1px solid ${line}`, background: panel, color: ink,
+  padding: "8px 12px", font: "inherit", fontSize: 14, boxSizing: "border-box", width: "100%", minWidth: 0,
+};
+
+export function LauncherConfig({ context, messages, host }: ConfigProps) {
+  const m = messages;
+  const [form, setForm] = useState<Form>(initialForm);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [prepared, setPrepared] = useState<{ configuration: string; account: string; valueWei: string } | null>(null);
+  const [result, setResult] = useState<{ account: string; receipt: Submission } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [redirectFailed, setRedirectFailed] = useState(false);
+  const lock = useRef(false);
+
+  const { identity } = context;
+  const wallet = host?.wallet;
+  const account = cleanAddress(wallet?.account);
+  const wrongChain = !!wallet && wallet.chainId !== identity.chainId;
+  const canTransact = !!wallet && !!host?.quote && !!host?.findSalt && !!host?.encode && !!host?.submit;
+  const parsed = readForm(form);
+  const wrongField = "bad" in parsed ? parsed.bad : null;
+  const sameWallet = !!account && prepared?.account === account;
+  const pendingHash = wallet?.pendingHash;
+  const receipt: Submission | null = isHash(pendingHash) && result?.receipt.hash !== pendingHash
+    ? { status: "pending", hash: pendingHash } : result?.account === account ? result.receipt : null;
+  const waiting = receipt?.status === "pending" || receipt?.status === "unverified";
+  const finished = receipt?.status === "success";
+  const created = finished && typeof receipt?.launcherAddress === "string" ? cleanAddress(receipt.launcherAddress) : null;
+  const unknown = tr(m, "unknown");
+  const network = identity.chainId === 56 ? "net.mainnet" : "net.testnet";
+
+  function update(key: keyof Form, text: string) {
+    setForm(prev => ({ ...prev, [key]: text }));
+    setDraft(null);
+    setPrepared(null);
+    setError(null);
   }
 
+  async function showReview() {
+    if (!("values" in parsed) || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const fee = canTransact ? await host?.quote?.() : null;
+      if (canTransact && (fee == null || !unsigned.test(fee))) setError(tr(m, "feeUnavailable"));
+      setDraft({ values: parsed.values, fee: fee != null && unsigned.test(fee) ? fee : null });
+    } catch {
+      setError(tr(m, "feeUnavailable"));
+      setDraft({ values: parsed.values, fee: null });
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function prepare() {
+    if (!canTransact || !draft || finished || waiting || lock.current) return;
+    if (!account) { wallet?.connect(); return; }
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    setPrepared(null);
+    try {
+      if (wrongChain) { await wallet?.switchChain(); return; }
+      const fee = await host?.quote?.();
+      if (fee == null || !unsigned.test(fee)) { setError(tr(m, "feeUnavailable")); return; }
+      if (fee !== draft.fee) { setDraft({ ...draft, fee }); setError(tr(m, "feeChanged")); return; }
+      const salt = await host?.findSalt?.();
+      if (!isHash(salt)) { setError(tr(m, "saltError")); return; }
+      const v = draft.values;
+      const configuration = host?.encode?.(COIN_CONFIG, [{
+        name: v.name, symbol: v.symbol, meta: "", totalSupply: v.supply, poolBps: Number(v.poolBps),
+        presaleBps: Number(v.poolBps), lotCount: v.lots, lotPrice: v.price, maxLotsPerWallet: v.limit,
+        saleDuration: v.duration, taxBps: Number(v.taxBps), rewardDuration: v.rewardDuration, salt,
+      }]);
+      if (!configuration) { setError(tr(m, "prepareError")); return; }
+      setPrepared({ configuration, account, valueWei: fee });
+    } catch (cause) {
+      setError(errorText(cause, m));
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function confirm() {
+    if (!canTransact || !prepared || !account || !sameWallet || wrongChain || finished || waiting || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    setResult(null);
+    try {
+      let next = await host?.submit?.({ kind: "create", configuration: prepared.configuration, valueWei: prepared.valueWei });
+      if (next && (next.status === "pending" || next.status === "unverified") && isHash(next.hash)) {
+        try { next = (await host?.checkReceipt?.(next.hash)) ?? next; }
+        catch { /* keep the pending result; "check result" retries */ }
+      }
+      if (next) setResult({ account, receipt: next });
+      setPrepared(null);
+    } catch (cause) {
+      setPrepared(null);
+      setError(errorText(cause, m));
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function checkAgain() {
+    if (!account || !receipt || !isHash(receipt.hash) || lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await host?.checkReceipt?.(receipt.hash);
+      if (next) setResult({ account, receipt: next });
+    } catch (cause) {
+      setError(errorText(cause, m));
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
+
+  function field(key: keyof Form, label: string, hint?: string, mode: "text" | "numeric" | "decimal" = "numeric") {
+    return (
+      <Field label={tr(m, label)} hint={hint ? tr(m, hint) : undefined} bad={wrongField === key}>
+        <input name={key} value={form[key]} inputMode={mode} autoComplete="off" maxLength={key === "name" ? 32 : 24}
+          aria-invalid={wrongField === key} style={inputStyle} onChange={event => update(key, event.target.value)} />
+      </Field>
+    );
+  }
+
+  const v = draft?.values;
   return (
-    <section style={shell} aria-label={tr(messages, "config.title")}>
+    <section style={shell} aria-label={tr(m, "config.title")}>
       <div style={{ ...section, background: panel }}>
         <div style={{ ...row, justifyContent: "space-between" }}>
-          <h2 style={{ margin: 0, fontSize: "clamp(20px, 4.5vw, 28px)", lineHeight: 1.2 }}>{tr(messages, "config.title")}</h2>
-          <Chip color={muted}>{tr(messages, network)}</Chip>
+          <h2 style={{ margin: 0, fontSize: "clamp(20px, 4.5vw, 28px)", lineHeight: 1.2 }}>{tr(m, "config.title")}</h2>
+          <Chip color={muted}>{tr(m, network)}</Chip>
         </div>
-        <p style={{ margin: 0, fontSize: 15 }}>{tr(messages, "config.body")}</p>
-        <ul style={{ margin: 0, paddingInlineStart: 18, color: muted, fontSize: 13 }}>
-          <li>{tr(messages, "rule")}</li>
-          <li>{tr(messages, "rule.fail")}</li>
-        </ul>
-        {canRedirect && (
-          <div style={row}>
-            <button type="button" style={buttonStyle("primary")} onClick={continueInApp}>
-              {tr(messages, "config.go")}<Icon path={ARROW} />
-            </button>
+        <p style={{ margin: 0, fontSize: 15 }}>{tr(m, "config.body")}</p>
+        <Notice color={warn}>{tr(m, "config.creator")}</Notice>
+      </div>
+
+      <div style={section}>
+        <fieldset disabled={busy || waiting || finished} style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 14, minWidth: 0 }}>
+          <div style={grid}>
+            {field("name", "f.name", undefined, "text")}
+            {field("symbol", "f.symbol", "f.symbol.hint", "text")}
+            {field("supply", "f.supply", "f.supply.hint")}
+            {field("pool", "f.pool", "f.pool.hint", "decimal")}
+            {field("lots", "f.lots", "f.lots.hint")}
+            {field("price", "f.price", "f.price.hint", "decimal")}
+            {field("limit", "f.limit", "f.limit.hint")}
+            {field("days", "f.days", "f.days.hint")}
+            {field("tax", "f.tax", "f.tax.hint", "decimal")}
+            {field("reward", "f.reward", "f.reward.hint")}
+          </div>
+        </fieldset>
+        {wrongField && <Notice color={warn}>{tr(m, "bad." + wrongField)}</Notice>}
+        <p style={small}>{tr(m, "floor.note")}</p>
+
+        {v && (
+          <dl style={{ ...grid, margin: 0, ...box }}>
+            <Datum label={tr(m, "f.name")}>{`${v.name} (${v.symbol})`}</Datum>
+            <Datum label={tr(m, "r.lots")}>{tr(m, "r.lots.of", { n: group(v.lots.toString()), price: amount(v.price, 6) })}</Datum>
+            <Datum label={tr(m, "raise")}>{`${amount(v.raise, 6)} BNB`}</Datum>
+            <Datum label={tr(m, "perLot")}>{`${amount(v.perLot)} ${tr(m, "unit.coin")}`}</Datum>
+            <Datum label={tr(m, "f.days")}>{tr(m, "r.days", { n: (v.duration / DAY).toString() })}</Datum>
+            <Datum label={tr(m, "f.tax")}>{`${Number(v.taxBps) / 100}%`}</Datum>
+            <Datum label={tr(m, "r.fee")}>{draft?.fee ? `${amount(BigInt(draft.fee), 6)} BNB` : unknown}</Datum>
+            {sameWallet && account && <Datum label={tr(m, "wallet.account")}>{shortAddress(account)}</Datum>}
+          </dl>
+        )}
+
+        <p role="status" style={small}>
+          {!draft ? tr(m, wrongField ? "draft.incomplete" : "draft.ready")
+            : canTransact ? tr(m, sameWallet ? "confirm.ready" : "prepare.help") : tr(m, "review.only")}
+        </p>
+        {error && <p role="alert" style={{ margin: 0, color: bad, fontSize: 13 }}>{error}</p>}
+        {receipt && (
+          <div role="status" style={{ display: "grid", gap: 6 }}>
+            <span style={{ color: receipt.status === "success" ? green : receipt.status === "reverted" ? bad : warn }}>
+              {tr(m, receiptKey(receipt.status))}
+            </span>
+            {isHash(receipt.hash) && <span style={{ ...value, fontSize: 12, color: muted, userSelect: "all" }}>{receipt.hash}</span>}
           </div>
         )}
-        {(!canRedirect || failed) && <Notice color={warn}>{tr(messages, "redirectFailed")}</Notice>}
+        {created && (
+          <div style={{ display: "grid", gap: 8 }}>
+            <p style={{ ...value, fontSize: 13, userSelect: "all" }}>{created}</p>
+            {host?.openLauncher && (
+              <div style={row}>
+                <button type="button" style={buttonStyle("primary")} onClick={() => host?.openLauncher?.(created)}>
+                  {tr(m, "openLauncher")}<Icon path={ARROW} />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div style={row}>
+          {waiting && host?.checkReceipt && (
+            <button type="button" disabled={busy} style={buttonStyle("secondary", busy)} onClick={() => void checkAgain()}>
+              {tr(m, "tx.check")}
+            </button>
+          )}
+          {!waiting && !finished && draft && canTransact && (
+            <button type="button" disabled={busy} style={buttonStyle("primary", busy)}
+              onClick={sameWallet && !wrongChain ? () => void confirm() : () => void prepare()}>
+              {busy ? tr(m, "working") : !account ? tr(m, "wallet.connect") : wrongChain ? tr(m, "wallet.switch")
+                : sameWallet ? tr(m, "create.confirm") : tr(m, "create.prepare")}
+            </button>
+          )}
+          {!waiting && !finished && (
+            <button type="button" disabled={busy || (!draft && wrongField !== null)} style={buttonStyle(draft ? "secondary" : "primary", busy || (!draft && wrongField !== null))}
+              onClick={draft ? () => { setDraft(null); setPrepared(null); setError(null); } : () => void showReview()}>
+              {draft ? tr(m, "create.edit") : busy ? tr(m, "working") : tr(m, "create.review")}
+            </button>
+          )}
+          {host?.redirect && (
+            <button type="button" style={buttonStyle("secondary")}
+              onClick={() => setRedirectFailed(host?.redirect?.(`${APP_ROOT}/coin`) !== true)}>
+              {tr(m, "config.go")}<Icon path={ARROW} />
+            </button>
+          )}
+        </div>
+        {(!host?.redirect || redirectFailed) && <Notice color={warn}>{tr(m, "redirectFailed")}</Notice>}
       </div>
     </section>
   );

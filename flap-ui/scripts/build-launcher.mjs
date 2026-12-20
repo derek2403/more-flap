@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Checks, tests and packages the MORE Launcher UI with Flap's official template tooling.
+// Checks, tests and packages the MORE Launcher UI (the platform coin's presale) with Flap's official template tooling.
 //
 //   FLAP_TEMPLATE_DIR=<official flap-vault-component-template checkout on main, with node_modules>
 //   node flap-ui/scripts/build-launcher.mjs [--keep-work]
@@ -81,7 +81,8 @@ function checkManifestAgainstAbi(manifest, abi) {
       && f.inputs.every((i, n) => i.type === inputs[n]));
     if (!fn) problems.push(`read ${key}: ${read.functionName}(${inputs.join(",")}) not in the ABI`);
     else if (!["view", "pure"].includes(fn.stateMutability)) problems.push(`read ${key}: ${fn.name} is not a view`);
-    else if (fn.outputs.length !== 1 || fn.outputs[0].type !== read.returns) problems.push(`read ${key}: ${fn.name} returns ${fn.outputs.map((o) => o.type)} not ${read.returns}`);
+    else if (fn.outputs.length !== 1 || !(fn.outputs[0].type === read.returns
+      || (read.returns === "uint256" && String(fn.outputs[0].internalType).startsWith("enum ")))) problems.push(`read ${key}: ${fn.name} returns ${fn.outputs.map((o) => o.type)} not ${read.returns}`);
   }
   for (const [action, mutability] of Object.entries(manifest.transactions?.actions ?? {})) {
     const fn = fns.find((f) => f.name === action && f.inputs.length === 0);
