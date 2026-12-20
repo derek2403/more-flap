@@ -1,34 +1,33 @@
 #!/usr/bin/env bash
 # Generates the standard-input.json files Flap asks for at its step 5 ("post factory addresses and
-# standard-input.json, identical to the audited build") from a DeployTestnet run.
+# standard-input.json, identical to the audited build") from a DeployTestnetV2 run.
 #
 #   ./script/standard-input.sh [chainId] [run-json]
 #
 # chainId defaults to 97. run-json defaults to the dry-run output
-# broadcast/DeployTestnet.s.sol/<chainId>/dry-run/run-latest.json (use the non-dry-run file after a real deployment).
+# broadcast/DeployTestnetV2.s.sol/<chainId>/dry-run/run-latest.json (use the non-dry-run file after a real deployment).
 # Writes standard-input/<Contract>.json. Read-only: it compiles locally and sends nothing.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 CHAIN="${1:-97}"
-RUN="${2:-broadcast/DeployTestnet.s.sol/${CHAIN}/dry-run/run-latest.json}"
-[ -f "$RUN" ] || { echo "missing $RUN: run forge script script/DeployTestnet.s.sol first (no --broadcast)"; exit 1; }
+RUN="${2:-broadcast/DeployTestnetV2.s.sol/${CHAIN}/dry-run/run-latest.json}"
+[ -f "$RUN" ] || { echo "missing $RUN: run forge script script/DeployTestnetV2.s.sol first (no --broadcast)"; exit 1; }
 mkdir -p standard-input
 
-# "<path>:<Contract>" for every MORE contract the launcher and vault call or that holds user funds: the Flap
-# side, the core (implementations cloned by the registry, governance, lens) and every linked library.
+# "<path>:<Contract>" for every MORE v2 contract that holds user funds or that Flap's factories call: the coin
+# side, the periphery, the core (implementations cloned by the registry, governance, lens) and every linked library.
+# MarketFactory is deployed after the coin launches (SPEC-V2 section 5 step 4), not by the deploy script; its entry is
+# skipped when the run has no address for it. Pass a later run file once it is deployed.
 TARGETS=(
-  "src/launch/MarketLauncherFactory.sol:MarketLauncherFactory"
-  "src/launch/MarketVaultFactory.sol:MarketVaultFactory"
-  "src/launch/MarketLauncher.sol:MarketLauncher"
-  "src/launch/MarketVault.sol:MarketVault"
-  "src/launch/MarketRouter.sol:MarketRouter"
-  "src/launch/FlapConfig.sol:FlapConfig"
-  "src/launch/LaunchMath.sol:LaunchMath"
-  "src/launch/LauncherInfo.sol:LauncherInfo"
-  "src/launch/LauncherOpen.sol:LauncherOpen"
-  "src/launch/VaultCycleLib.sol:VaultCycleLib"
-  "src/launch/MarketVaultInfo.sol:MarketVaultInfo"
-  "src/launch/MarketVaultSchema.sol:MarketVaultSchema"
+  "src/coin/CoinLauncherFactory.sol:CoinLauncherFactory"
+  "src/coin/CoinVaultFactory.sol:CoinVaultFactory"
+  "src/coin/CoinLauncher.sol:CoinLauncher"
+  "src/coin/CoinVault.sol:CoinVault"
+  "src/coin/CoinVaultInfo.sol:CoinVaultInfo"
+  "src/coin/CoinVaultSchema.sol:CoinVaultSchema"
+  "src/periphery/MoreGateway.sol:MoreGateway"
+  "src/periphery/SettlementVault.sol:SettlementVault"
+  "src/periphery/MarketFactory.sol:MarketFactory"
   "src/core/MarketRegistry.sol:MarketRegistry"
   "src/core/RiskConfig.sol:RiskConfig"
   "src/core/Treasury.sol:Treasury"
@@ -47,11 +46,25 @@ LIBS=$(python3 -I -c 'import json,sys; print(" ".join("--libraries " + l for l i
 
 for t in "${TARGETS[@]}"; do
   name="${t##*:}"
+  # Address of the contract: its creation transaction, else the linked-library list of the run. Forge labels the
+  # LeverageToken implementation "DollarToken" (identical creation code shape), so it is the second DollarToken
+  # created, as in the MarketRegistry constructor arguments.
   addr=$(python3 -I -c 'import json,sys
 d = json.load(open(sys.argv[1]))
-a = [x["contractAddress"] for x in d["transactions"] if x.get("contractName") == sys.argv[2] and x.get("contractAddress")]
+name = sys.argv[2]
+want = "DollarToken" if name == "LeverageToken" else name
+a = [x["contractAddress"] for x in d["transactions"] if x.get("contractName") == want and x.get("contractAddress")]
+if name == "LeverageToken":
+    a = a[1:2]
+elif name == "DollarToken":
+    a = a[0:1]
+if not a:
+    a = [l.split(":")[2] for l in d.get("libraries", []) if l.split(":")[1] == name]
 print(a[-1] if a else "")' "$RUN" "$name")
-  [ -n "$addr" ] || { echo "no address for $name in $RUN"; exit 1; }
+  if [ -z "$addr" ]; then
+    if [ "$name" = "MarketFactory" ]; then echo "skip $name (deployed after the coin launches)"; continue; fi
+    echo "no address for $name in $RUN"; exit 1
+  fi
   # shellcheck disable=SC2086
   forge verify-contract --show-standard-json-input $LIBS "$addr" "$t" > "standard-input/${name}.json"
   echo "$name $addr -> standard-input/${name}.json"
