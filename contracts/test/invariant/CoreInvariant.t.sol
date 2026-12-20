@@ -11,12 +11,20 @@ import {console2} from "forge-std/console2.sol";
 contract CoreInvariantTest is StdInvariant, CoreFixture {
     CoreHandler internal h;
     address[] internal actors;
+    /// @dev The account that holds and trades xSTOCK in the handler (the vault in a v1 market).
+    address internal xHolder;
+
+    /// @dev Opens the market under test and returns the xSTOCK holder.
+    function _openMarket() internal virtual returns (address) {
+        _openCore(Tier.X2);
+        return vault;
+    }
 
     function setUp() public override {
         super.setUp();
         vm.prank(address(timelock));
         risk.setReserveAsset(address(stock), address(usd));
-        _openCore(Tier.X2);
+        xHolder = _openMarket();
         vm.prank(address(timelock));
         risk.setDexRoute(address(stock), 0, address(v2), address(0), 0, 0, 100, 2000e18, 300);
         v2.setRate(address(stock), address(usd), P0);
@@ -28,15 +36,15 @@ contract CoreInvariantTest is StdInvariant, CoreFixture {
         actors.push(bob);
         actors.push(carol);
         actors.push(dave);
-        h = new CoreHandler(pool, stock, usd, feed, v2, registry, risk, vault, multisig, address(timelock), actors);
+        h = new CoreHandler(pool, stock, usd, feed, v2, registry, risk, xHolder, multisig, address(timelock), actors);
         feed.setPusher(address(h), true);
         for (uint256 i; i < actors.length; ++i) {
             stock.mint(actors[i], 1e24);
             vm.prank(actors[i]);
             stock.approve(address(pool), type(uint256).max);
         }
-        stock.mint(vault, 1e24);
-        vm.prank(vault);
+        stock.mint(xHolder, 1e24);
+        vm.prank(xHolder);
         stock.approve(address(pool), type(uint256).max);
         // Carol (the dollar side) stakes most of her sUSD, as at a Flap open
         _stake(carol, 8000e18);
@@ -61,7 +69,8 @@ contract CoreInvariantTest is StdInvariant, CoreFixture {
         assertEq(h.lastViolation(), "");
         assertFalse(h.navDropped());
         assertFalse(h.mintDollarAboveSell());
-        assertFalse(h.mintLeverageBelowBuy());
+        assertFalse(h.mintLeverageRaisedLeverage());
+        assertFalse(h.equityLost());
         assertFalse(h.redeemAboveLimit());
         assertFalse(h.rebalanceOvershoot());
         assertFalse(h.fundingTooLarge());
@@ -117,7 +126,7 @@ contract CoreInvariantTest is StdInvariant, CoreFixture {
 
     /// @dev Prints how many handler actions actually succeeded (run with -vv).
     function afterInvariant() public view {
-        bytes32[12] memory k = [
+        bytes32[14] memory k = [
             bytes32("mintDollar"),
             "redeemDollar",
             "mintLeverage",
@@ -129,7 +138,9 @@ contract CoreInvariantTest is StdInvariant, CoreFixture {
             "deposit",
             "withdraw",
             "claim",
-            "movePrice"
+            "movePrice",
+            "actorMintLeverage",
+            "actorRedeemLeverage"
         ];
         for (uint256 i; i < k.length; ++i) {
             console2.log(string(abi.encodePacked(k[i])), h.succeeded(k[i]), h.calls(k[i]));

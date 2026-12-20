@@ -37,7 +37,8 @@ contract CoreHandler is Test {
     // ---- ghost flags (each must stay false) ----
     bool public navDropped; // §3.12 inv 3 and 6
     bool public mintDollarAboveSell; // inv 4
-    bool public mintLeverageBelowBuy; // inv 4
+    bool public mintLeverageRaisedLeverage; // a leverage mint never lifts leverage above max(before, 1.0)
+    bool public equityLost; // a successful op never turns non-negative equity negative
     bool public redeemAboveLimit; // inv 5
     bool public rebalanceOvershoot; // inv 7
     bool public fundingTooLarge; // inv 10
@@ -111,6 +112,7 @@ contract CoreHandler is Test {
         address a = _actor(seed);
         amt = bound(amt, 1e15, 5e18);
         calls["mintDollar"]++;
+        PoolState memory before_ = pool.state();
         vm.prank(a);
         bool ok;
         if (stake) {
@@ -128,6 +130,7 @@ contract CoreHandler is Test {
             mintDollarAboveSell = true;
             _flag(true, "mintDollar above sell");
         }
+        if (ok) _checkEquity(before_, pool.state(), "mintDollar lost equity");
     }
 
     function redeemDollar(uint256 seed, uint256 amt) external {
@@ -155,11 +158,66 @@ contract CoreHandler is Test {
                 navDropped = true;
                 _flag(true, "mintLeverage lowered NAV");
             }
-            if (s.leverage < pool.effectiveBand().buy) {
-                mintLeverageBelowBuy = true;
-                _flag(true, "mintLeverage below buy");
+            if (s.leverage > _max(b.leverage, WAD) + TOL) {
+                mintLeverageRaisedLeverage = true;
+                _flag(true, "mintLeverage raised leverage");
             }
+            _checkEquity(b, s, "mintLeverage lost equity");
         } catch {}
+    }
+
+    /// @dev Open markets only: any actor mints xSTOCK to itself.
+    function actorMintLeverage(uint256 seed, uint256 amt) external {
+        if (!pool.leverageOpen()) return;
+        address a = _actor(seed);
+        amt = bound(amt, 1e15, 10e18);
+        pool.accrue();
+        PoolState memory b = pool.state();
+        calls["actorMintLeverage"]++;
+        vm.prank(a);
+        try pool.mintLeverage(amt, 0, a) {
+            succeeded["actorMintLeverage"]++;
+            PoolState memory s = pool.state();
+            if (s.nav + 1 < b.nav) {
+                navDropped = true;
+                _flag(true, "actor mintLeverage lowered NAV");
+            }
+            if (s.leverage > _max(b.leverage, WAD) + TOL) {
+                mintLeverageRaisedLeverage = true;
+                _flag(true, "actor mintLeverage raised leverage");
+            }
+            _checkEquity(b, s, "actor mintLeverage lost equity");
+        } catch {}
+    }
+
+    /// @dev Open markets only: any actor redeems part of its xSTOCK.
+    function actorRedeemLeverage(uint256 seed, uint256 amt) external {
+        if (!pool.leverageOpen()) return;
+        address a = _actor(seed);
+        uint256 bal = xT.balanceOf(a);
+        if (bal == 0) return;
+        amt = bound(amt, 1, bal);
+        pool.accrue();
+        PoolState memory b = pool.state();
+        calls["actorRedeemLeverage"]++;
+        vm.prank(a);
+        try pool.redeemLeverage(amt, 0, a) {
+            succeeded["actorRedeemLeverage"]++;
+            PoolState memory s = pool.state();
+            if (s.nav + 1 < b.nav) {
+                navDropped = true;
+                _flag(true, "actor redeemLeverage lowered NAV");
+            }
+            _checkEquity(b, s, "actor redeemLeverage lost equity");
+        } catch {}
+    }
+
+    /// @dev Collateral value never falls below the sUSD supply across an operation that started solvent.
+    function _checkEquity(PoolState memory b, PoolState memory s, string memory what) internal {
+        if (b.equityUsd >= 0 && s.leverageSupply > 0 && s.equityUsd < -int256(TOL)) {
+            equityLost = true;
+            _flag(true, what);
+        }
     }
 
     function redeemLeverage(uint256 amt) external {
@@ -182,6 +240,7 @@ contract CoreHandler is Test {
                 navDropped = true;
                 _flag(true, "redeemLeverage lowered NAV");
             }
+            _checkEquity(b, s, "redeemLeverage lost equity");
             if (s.leverageSupply > 0 && s.leverage > _sat(lLim, TOL)) {
                 redeemAboveLimit = true;
                 _flag(true, "redeemLeverage above limit");
@@ -218,6 +277,7 @@ contract CoreHandler is Test {
                 navDropped = true;
                 _flag(true, "redeemPair lowered NAV");
             }
+            _checkEquity(b, s, "redeemPair lost equity");
         } catch {}
     }
 
@@ -415,6 +475,11 @@ contract CoreHandler is Test {
         c = bound(c, 1.3e18, 2.1e18);
         vm.prank(pauser);
         try risk.setCeiling(address(stock), uint64(c)) {} catch {}
+    }
+
+    /// @dev With a reserve and little sUSD, leverage can sit below 1.0; a mint then lifts it toward 1.0 but no higher.
+    function _max(uint256 a, uint256 b) internal pure returns (uint256) {
+        return a > b ? a : b;
     }
 
     function _sat(uint256 a, uint256 b) internal pure returns (uint256) {

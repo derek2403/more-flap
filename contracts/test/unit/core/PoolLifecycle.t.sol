@@ -45,7 +45,7 @@ contract PoolLifecycleTest is CoreFixture {
         assertEq(s.backing, 3e18);
     }
 
-    /// U-C01: ratio off by one wei reverts BadOpeningRatio.
+    /// U-C01: the dollar side may be anything up to the target ratio; one wei above it reverts BadOpeningRatio.
     function test_seed_badRatio() public {
         _create(Tier.X2, false, "r");
         vm.prank(creator);
@@ -55,8 +55,6 @@ contract PoolLifecycleTest is CoreFixture {
         stock.approve(address(pool), type(uint256).max);
         vm.expectRevert(ILeveragePool.BadOpeningRatio.selector);
         pool.seed(100e18, 100e18 + 1, vault, carol);
-        vm.expectRevert(ILeveragePool.BadOpeningRatio.selector);
-        pool.seed(100e18, 100e18 - 1, vault, carol);
         vm.expectRevert(ILeveragePool.ZeroAmount.selector);
         pool.seed(0, 0, vault, carol);
         vm.expectRevert(ILeveragePool.ZeroAddress.selector);
@@ -64,7 +62,13 @@ contract PoolLifecycleTest is CoreFixture {
         // $10 minimum on the leverage side.
         vm.expectRevert(ILeveragePool.SeedTooSmall.selector);
         pool.seed(0.09e18, 0.09e18, vault, carol);
+        // One wei under the target ratio opens the market, below the target leverage.
+        pool.seed(100e18, 100e18 - 1, vault, carol);
         vm.stopPrank();
+        PoolState memory s = pool.state();
+        assertEq(s.dollarSupply, 10_000e18 - 100);
+        assertLt(s.leverage, 2e18);
+        assertTrue(pool.seeded());
     }
 
     function test_seed_capacity() public {

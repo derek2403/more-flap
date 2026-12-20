@@ -51,18 +51,21 @@ contract PoolMintRedeemTest is CoreFixture {
         assertLt(_lev(), 2.1e18);
     }
 
-    function test_mintLeverage_headroomToBuyLine() public {
+    /// The buy line no longer limits leverage mints: the only headroom is the market value cap.
+    function test_mintLeverage_headroomToValueCap() public {
         uint256 maxIn = lens.maxMintLeverage(address(pool));
-        // E_max - E = 10,000 / 0.85 - 10,000 = 1,764.71 USD of net value.
-        assertApproxEqRel(maxIn * 9960 / 10_000 * 100, 1764.705882352941e18, 1e15);
-        _fund(vault, 100e18, address(pool));
+        // (CAP - V) / P grossed up for the 0.4% fee: (1,000,000 - 20,000) / 100 / 0.996 bStock.
+        assertApproxEqAbs(maxIn, uint256(9800e18) * 10_000 / 9960, 1e3);
+        _fund(vault, maxIn, address(pool));
         vm.prank(vault);
         pool.mintLeverage(maxIn, 0, vault);
-        assertGe(_lev(), 1.85e18);
-        assertApproxEqAbs(_lev(), 1.85e18, 1e12);
+        assertLt(_lev(), 1.85e18, "below the old buy line");
+        assertLe(pool.state().valueUsd, CAP);
+        assertApproxEqAbs(pool.state().valueUsd, CAP, 1e18);
+        _fund(vault, 1e18, address(pool));
         vm.prank(vault);
-        vm.expectRevert(ILeveragePool.LeverageTooLow.selector);
-        pool.mintLeverage(1e15, 0, vault);
+        vm.expectRevert(ILeveragePool.CapacityExceeded.selector);
+        pool.mintLeverage(1e18, 0, vault);
     }
 
     function test_lens_maxMintDollar_matchesGate() public {

@@ -35,6 +35,7 @@ abstract contract CoreFixture is Test {
     address internal carol = acct(12);
     address internal dave = acct(13);
     address internal keeper = acct(14);
+    address internal closer = acct(6);
 
     TimelockController internal timelock;
     Treasury internal treasury;
@@ -44,6 +45,7 @@ abstract contract CoreFixture is Test {
     MockBStock internal stock;
     MockFeed internal feed;
     MockERC20 internal usd;
+    MockERC20 internal coin;
     MockV2Router internal v2;
     MockV3Router internal v3;
 
@@ -99,6 +101,8 @@ abstract contract CoreFixture is Test {
         lens = new MarketLens();
         vm.prank(address(timelock));
         registry.setCreator(creator, true);
+        vm.prank(address(timelock));
+        registry.setCloser(closer);
     }
 
     function _defaultFees() internal pure returns (FeeSchedule memory f) {
@@ -152,6 +156,13 @@ abstract contract CoreFixture is Test {
     // ------------------------------------------------------------------
 
     function _create(Tier tier, bool leverageOpen, bytes32 salt) internal returns (MarketAddresses memory m) {
+        return _createWithExtra(tier, leverageOpen, salt, address(usd));
+    }
+
+    function _createWithExtra(Tier tier, bool leverageOpen, bytes32 salt, address extra)
+        internal
+        returns (MarketAddresses memory m)
+    {
         MarketParams memory p = MarketParams({
             stock: address(stock),
             tier: tier,
@@ -160,7 +171,7 @@ abstract contract CoreFixture is Test {
             leverageOpen: leverageOpen,
             label: "NVDA2X",
             salt: salt,
-            extraRewardToken: address(usd)
+            extraRewardToken: extra
         });
         vm.prank(creator);
         m = registry.createMarket(p);
@@ -183,6 +194,26 @@ abstract contract CoreFixture is Test {
         vm.prank(creator);
         pool.bind(address(0), address(0));
         _seed(100e18, tier == Tier.X2 ? 100e18 : 50e18, alice, carol);
+    }
+
+    /// @dev The platform coin of v2 markets: a plain ERC-20 used as the StabilityPool's extra reward token.
+    ///      Created on first use so fixtures that never open a v2 market keep their addresses.
+    function _platformCoin() internal returns (MockERC20) {
+        if (address(coin) == address(0)) coin = new MockERC20("MORE", "MORE", 18);
+        return coin;
+    }
+
+    /// @dev Opens a v2-style market: `leverageOpen` true, `bind(address(0), operator_)`, the platform coin as
+    ///      the extra reward token, `leverageStock` of stock on the leverage side and `dollarStock` on the dollar
+    ///      side (0 to open at 1.0, up to `leverageStock * (target - 1)` to open at the target). xSTOCK goes to
+    ///      `xTo`, sUSD to `sTo`. The opener is `creator`.
+    function _openV2(Tier tier, address operator_, uint256 leverageStock, uint256 dollarStock, address xTo, address sTo)
+        internal
+    {
+        _createWithExtra(tier, true, bytes32("v2"), address(_platformCoin()));
+        vm.prank(creator);
+        pool.bind(address(0), operator_);
+        _seed(leverageStock, dollarStock, xTo, sTo);
     }
 
     function _seed(uint256 lev, uint256 dol, address xTo, address sTo) internal {
