@@ -50,6 +50,9 @@ export function read(w, kind, address, fn) {
     if (fn === "rewardInfo") return w.reward;
     if (fn === "taxInfo") return w.tax;
     if (fn === "unbookedBnb") return w.unbooked;
+    if (fn === "marketBuybackBnb") return 1000000000000000000n;
+    if (fn === "marketBudget") return 500000000000000000n;
+    if (fn === "retired") return 100000000000000000000n;
     if (fn === "unsplitBnb") return w.unsplit;
   }
   throw new Error(`mock: no read ${kind}.${fn}`);

@@ -139,6 +139,9 @@ export default function MorePlatformCoinVault(_props: VaultComponentProps) {
   const [reward, setReward] = useState<RewardInfo | null>(null);
   const [tax, setTax] = useState<TaxInfo | null>(null);
   const [unbooked, setUnbooked] = useState<bigint | null>(null);
+  const [marketBudget, setMarketBudget] = useState<bigint | null>(null);
+  const [retired, setRetired] = useState<bigint | null>(null);
+  const [marketBnb, setMarketBnb] = useState<bigint | null>(null);
   const [unsplit, setUnsplit] = useState<bigint | null>(null);
   const [loading, setLoading] = useState(true);
   const [readError, setReadError] = useState<string | null>(null);
@@ -185,10 +188,11 @@ export default function MorePlatformCoinVault(_props: VaultComponentProps) {
       return;
     }
     try {
-      const read = <T,>(functionName: "token" | "rewardInfo" | "taxInfo" | "unbookedBnb" | "unsplitBnb") =>
+      const read = <T,>(functionName: "token" | "rewardInfo" | "taxInfo" | "unbookedBnb" | "unsplitBnb" | "marketBuybackBnb" | "marketBudget" | "retired") =>
         sdk.readContract<T>({ contract: "vault", address: context.vaultAddress, abi: vaultAbi, functionName });
-      const [coin, nextReward, nextTax, nextUnbooked, nextUnsplit] = await Promise.all([
-        read<Hex>("token"), read<RewardInfo>("rewardInfo"), read<TaxInfo>("taxInfo"), read<bigint>("unbookedBnb"), read<bigint>("unsplitBnb"),
+      const [coin, nextReward, nextTax, nextUnbooked, nextUnsplit, nextMarketBnb, nextBudget, nextRetired] = await Promise.all([
+        read<Hex>("token"), read<RewardInfo>("rewardInfo"), read<TaxInfo>("taxInfo"), read<bigint>("unbookedBnb"), read<bigint>("unsplitBnb"), read<bigint>("marketBuybackBnb"),
+        read<bigint>("marketBudget"), read<bigint>("retired"),
       ]);
       if (revision !== readRevision.current) return;
       if (!sameAddress(coin, context.tokenAddress)) {
@@ -201,6 +205,9 @@ export default function MorePlatformCoinVault(_props: VaultComponentProps) {
       setTax(nextTax);
       setUnbooked(nextUnbooked);
       setUnsplit(nextUnsplit);
+      setMarketBnb(nextMarketBnb);
+      setMarketBudget(nextBudget);
+      setRetired(nextRetired);
       setReadError(null);
     } catch {
       if (revision === readRevision.current) setReadError(t("read.failed"));
@@ -415,6 +422,9 @@ export default function MorePlatformCoinVault(_props: VaultComponentProps) {
         </div>
         {tax && tax.parked > 0n ? <Alert tone="warning" className="mt-2">{`${t("tax.parked")}: ${fmt(tax.parked)} BNB`}</Alert> : null}
         <div className="mt-2 divide-y divide-white/5">
+          <Line label={t("tax.market")} value={tax && marketBnb !== null ? `${fmt(marketBnb)} BNB` : "—"} />
+          <Line label={t("tax.marketBudget")} value={tax && marketBudget !== null ? `${fmt(marketBudget)} BNB` : "—"} />
+          <Line label={t("tax.retired")} value={tax && retired !== null ? `${fmt(retired)} ${symbol}` : "—"} />
           <Line label={t("tax.lastBuyback")} value={tax ? (when(tax.lastBuyback) ?? t("reward.never")) : "—"} />
         </div>
         <p className="mt-2 text-xs leading-5 text-[#9AA0A6]">

@@ -14,6 +14,9 @@ export const vaultAbi = parseAbi([
   "function taxInfo() view returns (TaxInfo t)",
   "function unbookedBnb() view returns (uint256)",
   "function unsplitBnb() view returns (uint256)",
+  "function marketBuybackBnb() view returns (uint256)",
+  "function marketBudget() view returns (uint256)",
+  "function retired() view returns (uint256)",
 
   // User actions and permissionless keeper calls; each acts for msg.sender
   "function drip() returns (uint256 released, uint256 distributed)",
@@ -33,6 +36,7 @@ export const vaultAbi = parseAbi([
   "error BuybackOutputLow(uint256 got, uint256 min)",
   "error BuybackTooLarge(uint256 bnbIn, uint256 limit)",
   "error DuplicateMarket(address pool)",
+  "error InvalidAllocation()",
   "error InvalidInitialization()",
   "error NotAuthorized()",
   "error NotFactory()",
@@ -48,6 +52,7 @@ export const vaultAbi = parseAbi([
   "error TokenDockNotConfigured()",
   "error TooManyMarkets()",
   "error TransferAmountMismatch()",
+  "error UnauthorizedDistributor()",
   "error UnknownMarket(address pool)",
   "error UnsupportedChain(uint256 chainId)",
   "error WrongReserveAmount(uint256 got, uint256 expected)",

@@ -424,6 +424,7 @@ export function Launcher({ context, messages, host }: DetailProps) {
 
             <ul style={{ margin: 0, paddingInlineStart: 18, display: "grid", gap: 2, color: muted, fontSize: 13 }}>
               <li style={{ color: ink }}>{tr(m, "rule.pool")}</li>
+              <li>{tr(m, "rule.vesting")}</li>
               <li>{tr(m, "rule.refund")}</li>
               <li>{tr(m, "rule.fee")}</li>
               <li>{tr(m, "rule.claim")}</li>
@@ -547,7 +548,7 @@ export function Launcher({ context, messages, host }: DetailProps) {
 
 // CoinTypes.sol bounds (the factory checks them again and reverts on any miss).
 const MIN_SUPPLY = 10n ** 24n, MAX_SUPPLY = 10n ** 33n;
-const MIN_POOL_BPS = 500n, MAX_POOL_BPS = 5000n;
+const MIN_POOL_BPS = 500n, MAX_POOL_BPS = 4499n;
 const MIN_LOTS = 10n, MAX_LOTS = 100_000n;
 const MIN_SALE = 3600n, MAX_SALE = 14n * DAY;
 const MIN_TAX = 100n, MAX_TAX = 500n;
