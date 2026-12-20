@@ -19,6 +19,8 @@ interface IMarketRegistry {
     event CreatorSet(address indexed account, bool allowed);
     event CreatorAuthoritySet(address indexed authority, bool allowed);
     event MintPauseSet(uint8 scope, address indexed target, bool paused);
+    event CloserSet(address indexed closer);
+    event MarketClosingSet(address indexed pool, bool closing);
 
     error NotCreator();
     error StockNotListed();
@@ -26,6 +28,7 @@ interface IMarketRegistry {
     error BadLabel();
     error UnknownPool();
     error TooManyAuthorities();
+    error NotCloser();
 
     /// @notice Creates the four contracts of a market; the caller becomes the pool's binder.
     function createMarket(MarketParams calldata p) external returns (MarketAddresses memory m);
@@ -51,7 +54,7 @@ interface IMarketRegistry {
     /// @notice Pauses or unpauses mints of one market. Pauser, timelock or Guardian.
     function setMarketMintPaused(address pool, bool paused) external;
 
-    /// @notice True when mints of `pool` are paused at any scope.
+    /// @notice True when mints of `pool` are paused at any scope or the market is closing.
     function mintsPaused(address pool) external view returns (bool);
 
     /// @notice Global mint pause flag.
@@ -62,6 +65,21 @@ interface IMarketRegistry {
 
     /// @notice Per-market mint pause flag.
     function marketMintPaused(address pool) external view returns (bool);
+
+    /// @notice Sets the closer (starts and settles market closes). Timelock only.
+    function setCloser(address closer_) external;
+
+    /// @notice Sets the per-market closing flag, which stops new mints on `pool`. Closer only.
+    function setClosing(address pool, bool closing) external;
+
+    /// @notice Settles `pool` into `to` through `LeveragePool.settle`. Closer only.
+    function settleMarket(address pool, address to, uint256 priceOverride) external;
+
+    /// @notice The address allowed to call `setClosing` and `settleMarket`.
+    function closer() external view returns (address);
+
+    /// @notice True while `pool` is flagged as closing (separate from the pauser's flags).
+    function marketClosing(address pool) external view returns (bool);
 
     /// @notice Number of markets.
     function marketCount() external view returns (uint256);

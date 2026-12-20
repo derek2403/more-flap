@@ -38,6 +38,10 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
     mapping(address => bool) public stockMintPaused;
     /// @inheritdoc IMarketRegistry
     mapping(address => bool) public marketMintPaused;
+    /// @inheritdoc IMarketRegistry
+    address public closer;
+    /// @inheritdoc IMarketRegistry
+    mapping(address => bool) public marketClosing;
 
     constructor(
         address timelock_,
@@ -205,17 +209,39 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
 
     /// @inheritdoc IMarketRegistry
     function setMarketMintPaused(address pool, bool paused) external onlyPauser {
-        uint256 i = marketIndexPlusOne[pool];
-        if (i == 0 || _markets[i - 1].addrs.pool != pool) revert UnknownPool();
+        _requirePool(pool);
         marketMintPaused[pool] = paused;
         emit MintPauseSet(2, pool, paused);
     }
 
     /// @inheritdoc IMarketRegistry
     function mintsPaused(address pool) external view returns (bool) {
-        if (globalMintPaused || marketMintPaused[pool]) return true;
+        if (globalMintPaused || marketMintPaused[pool] || marketClosing[pool]) return true;
         uint256 i = marketIndexPlusOne[pool];
         return i != 0 && stockMintPaused[_markets[i - 1].stock];
+    }
+
+    // =====================================================================
+    // Closing (closer only)
+    // =====================================================================
+
+    /// @inheritdoc IMarketRegistry
+    function setCloser(address closer_) external onlyTimelock {
+        closer = closer_;
+        emit CloserSet(closer_);
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function setClosing(address pool, bool closing) external {
+        _requireCloser(pool);
+        marketClosing[pool] = closing;
+        emit MarketClosingSet(pool, closing);
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function settleMarket(address pool, address to, uint256 priceOverride) external {
+        _requireCloser(pool);
+        ILeveragePool(pool).settle(to, priceOverride);
     }
 
     // =====================================================================
@@ -277,6 +303,16 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
     // =====================================================================
     // Internals
     // =====================================================================
+
+    function _requirePool(address pool) internal view {
+        uint256 i = marketIndexPlusOne[pool];
+        if (i == 0 || _markets[i - 1].addrs.pool != pool) revert UnknownPool();
+    }
+
+    function _requireCloser(address pool) internal view {
+        if (msg.sender != closer || msg.sender == address(0)) revert NotCloser();
+        _requirePool(pool);
+    }
 
     function _salt(address creator, bytes32 salt, uint256 kind) internal pure returns (bytes32) {
         return keccak256(abi.encode(creator, salt, kind));

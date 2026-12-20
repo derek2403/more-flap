@@ -65,6 +65,14 @@ interface ILeveragePool {
     event CollateralDonated(address indexed from, uint256 stockIn);
     event PriceJumpSeen(uint256 lastGoodPrice, uint256 jumpPrice, uint256 lastMultiplier, uint256 multiplier);
     event PriceAccepted(uint256 price, uint256 multiplier);
+    event Settled(
+        address indexed to,
+        uint256 collateral,
+        uint256 reserve,
+        uint256 dollarSupply,
+        uint256 leverageSupply,
+        uint256 price
+    );
 
     // ---- errors (SPEC-CORE §3.10) ----
     error NotRegistry();
@@ -98,6 +106,7 @@ interface ILeveragePool {
     error DexOutputLow();
     error Slippage(uint256 out, uint256 min);
     error TransferAmountMismatch();
+    error MarketSettled();
 
     // ---- lifecycle ----
     /// @notice One-time setup by the registry.
@@ -218,6 +227,12 @@ interface ILeveragePool {
     function collateral() external view returns (uint256);
     /// @notice Reserve held for the market (U, token units).
     function reserveBalance() external view returns (uint256);
+    /// @notice True once the registry settled the market; every state-changing function then reverts.
+    function settled() external view returns (bool);
+    /// @notice Registry only, once: hands all collateral and reserve to `to` and records the split inputs.
+    /// @param to Settlement vault that receives the assets and the `onSettle` call.
+    /// @param priceOverride Price to use when non-zero; otherwise the guarded price no older than the mint age.
+    function settle(address to, uint256 priceOverride) external;
     /// @notice Timestamp of the last funding accrual.
     function lastAccrual() external view returns (uint64);
     /// @notice Funding rate, WAD per year.
@@ -228,8 +243,6 @@ interface ILeveragePool {
     function operatorBlocked(address account) external view returns (bool);
     /// @notice Last price accepted by the guard.
     function lastGoodPrice() external view returns (uint256);
-    /// @notice Feed timestamp of the last accepted price.
-    function lastGoodAt() external view returns (uint256);
     /// @notice uiMultiplier at the last accepted price.
     function lastMultiplier() external view returns (uint256);
     /// @notice Pending jump price.

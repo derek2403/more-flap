@@ -2,7 +2,7 @@
 pragma solidity 0.8.26;
 
 import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
-import {Band, PoolState, StockConfig, FeeSchedule, WAD, BPS} from "./MoreTypes.sol";
+import {Band, PoolState, StockConfig, FeeSchedule, Tier, Zone, WAD, BPS} from "./MoreTypes.sol";
 import {ILeveragePool} from "../interfaces/ILeveragePool.sol";
 import {IRiskConfig} from "../interfaces/IRiskConfig.sol";
 import {ITreasury} from "../interfaces/ITreasury.sol";
@@ -10,8 +10,28 @@ import {IMarketRegistry} from "../interfaces/IMarketRegistry.sol";
 import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 import {LeverageMath} from "../libraries/LeverageMath.sol";
 
+/// @dev The StabilityPool views the lens reads beyond `IStabilityPool` (same ABI as `StabilityPool`).
+interface IStabilityPoolStreams {
+    struct Stream {
+        uint256 rate;
+        uint64 periodFinish;
+        uint64 lastUpdate;
+        uint256 remaining;
+        uint256 queued;
+    }
+
+    function extraToken() external view returns (address);
+
+    function streamOf(uint8 asset) external view returns (Stream memory);
+}
+
+/// @dev Balance reads of the market tokens.
+interface IERC20Like {
+    function balanceOf(address account) external view returns (uint256);
+}
+
 /// @title MarketLens
-/// @notice Read-only UI quotes computed from a pool's public state, RiskConfig and Treasury (SPEC-CORE §10).
+/// @notice Read-only UI quotes and market and account views computed from a pool's public state, RiskConfig and Treasury (SPEC-CORE §10).
 ///         Uses the latest price without the age check, simulates the funding the next call would accrue,
 ///         and returns the price age so the UI can warn. `allowed` reports the pool's gates.
 contract MarketLens {
@@ -19,6 +39,65 @@ contract MarketLens {
 
     uint256 internal constant LEV_TOLERANCE = 1e12;
     uint256 internal constant DEAD_SHARES = 1000;
+
+    /// @dev StabilityPool stream ids: sUSD funding, bStock fees, extra (platform) token.
+    uint8 internal constant STREAM_REWARD = 0;
+    uint8 internal constant STREAM_STOCK = 1;
+    uint8 internal constant STREAM_EXTRA = 2;
+
+    /// @notice Everything a market screen needs, in one call. Amounts in token wei, USD values in WAD.
+    ///         Price, leverage, NAV and backing include the funding the next pool call would accrue;
+    ///         they are zero while no price is readable. Stream rates are WAD-scaled tokens per second
+    ///         (divide by 1e18 for wei per second) and zero once a stream has finished.
+    struct MarketView {
+        address stock;
+        Tier tier;
+        bool leverageOpen;
+        uint256 price;
+        uint256 priceAge;
+        uint256 collateral;
+        uint256 dollarSupply;
+        uint256 leverageSupply;
+        uint256 nav;
+        uint256 leverage;
+        uint256 backing;
+        Band effBand;
+        uint256 fundingRate;
+        uint256 dollarMintRoom; // bStock `mintDollar` can take before the sell line or the value cap
+        uint256 leverageMintRoom; // bStock `mintLeverage` can take before the value cap
+        uint256 totalStaked;
+        uint256 dollarRewardRate; // sUSD funding stream
+        uint256 stockRewardRate; // bStock fee stream
+        uint256 extraRewardRate; // extra (platform coin) stream
+        address extraRewardToken;
+        bool mintsPaused;
+        Zone zone;
+        bool settled; // the market was settled; the pool's own reads are zero, read the SettlementVault
+        bool rebalanceable; // a `rebalance` call now would find a route (StabilityPool offset or DEX)
+    }
+
+    /// @notice Why a deposit would or would not go through right now (see `depositStatus`).
+    enum DepositStatus {
+        Open,
+        Paused,
+        Closing,
+        Settled,
+        PriceTooOld,
+        NoRoom,
+        NotSeeded
+    }
+
+    /// @notice One account's position in a market.
+    struct AccountView {
+        uint256 leverageBalance;
+        uint256 leverageValueUsd;
+        uint256 dollarBalance;
+        uint256 stake;
+        uint256 pendingReward;
+        uint256 pendingStock;
+        uint256 pendingExtra;
+        bool operatorBlocked;
+    }
 
     /// @dev Everything one quote needs.
     struct Ctx {
@@ -37,6 +116,7 @@ contract MarketLens {
         uint256 X;
         uint256 rs;
         uint256 cap;
+        uint256 funding; // sUSD the next pool call would mint as funding (both shares)
     }
 
     /// @notice sUSD out (after the sUSD mint fee) for `stockIn` bStock, whether `mintDollar` would pass its gates
@@ -50,12 +130,31 @@ contract MarketLens {
         Ctx memory c = _ctx(pool);
         priceAge = c.age;
         if (!c.priceOk) return (0, false, priceAge, 0);
+        bool ok;
+        (sOut, fee, ok) = _mintDollar(c, stockIn);
+        allowed = ok && _mintable(c);
+    }
+
+    /// @dev sUSD out, its fee and whether the size gates of `mintDollar` pass (price must be readable).
+    function _mintDollar(Ctx memory c, uint256 stockIn) internal pure returns (uint256 sOut, uint256 fee, bool ok) {
         sOut = stockIn.mulDiv(c.P, WAD);
         fee = sOut.mulDivUp(c.fees.dollarMintFeeBps, BPS);
         sOut -= fee;
         uint256 c2 = c.C + stockIn;
-        allowed = _mintable(c) && _vDown(c, c.C) >= c.S && sOut > 0 && _vDown(c, c2) <= c.cap
-            && _levUp(c, c2, c.S + sOut) <= c.eb.sell;
+        ok = _vDown(c, c.C) >= c.S && sOut > 0 && _vDown(c, c2) <= c.cap && _levUp(c, c2, c.S + sOut) <= c.eb.sell;
+    }
+
+    /// @dev xSTOCK out, fee, collateral added and whether the size gates of `mintLeverage` pass.
+    function _mintLeverage(Ctx memory c, uint256 stockIn)
+        internal
+        pure
+        returns (uint256 xOut, uint256 fee, uint256 net, bool ok)
+    {
+        fee = stockIn.mulDivUp(uint256(c.fees.mintStakerBps) + c.fees.mintTreasuryBps, BPS);
+        if (!c.priceOk || _vDown(c, c.C) <= c.S || c.X == 0) return (0, fee, 0, false);
+        net = stockIn - fee;
+        xOut = net.mulDiv(c.P, WAD).mulDiv(c.X, _vUp(c, c.C) - c.S);
+        ok = xOut > 0 && _vDown(c, c.C + net) <= c.cap;
     }
 
     /// @notice Reserve and bStock out for `sIn` sUSD (fee, haircut and stale spread included).
@@ -90,12 +189,42 @@ contract MarketLens {
     {
         Ctx memory c = _ctx(pool);
         priceAge = c.age;
-        fee = stockIn.mulDivUp(uint256(c.fees.mintStakerBps) + c.fees.mintTreasuryBps, BPS);
-        if (!c.priceOk || _vDown(c, c.C) <= c.S || c.X == 0) return (0, fee, false, priceAge);
-        uint256 net = stockIn - fee;
-        xOut = net.mulDiv(c.P, WAD).mulDiv(c.X, _vUp(c, c.C) - c.S);
-        uint256 c2 = c.C + net;
-        allowed = _mintable(c) && xOut > 0 && _vDown(c, c2) <= c.cap && _levDown(c, c2, c.S) >= c.eb.buy;
+        (xOut, fee,, allowed) = _mintLeverage(c, stockIn);
+        allowed = allowed && _mintable(c);
+    }
+
+    /// @notice Leverage of the market after `mintLeverage(stockIn)` (fee taken, sUSD supply unchanged), at the
+    ///         latest price with the next funding counted. Zero while no price is readable.
+    function quoteLeverageAfterMintLeverage(address pool, uint256 stockIn) external view returns (uint256) {
+        Ctx memory c = _ctx(pool);
+        if (!c.priceOk) return 0;
+        (,, uint256 net,) = _mintLeverage(c, stockIn);
+        return _levAfter(c, c.C + net, c.S);
+    }
+
+    /// @notice Leverage of the market after `mintDollar(stockIn)` (sUSD mint fee withheld from the sUSD minted),
+    ///         at the latest price with the next funding counted. Zero while no price is readable.
+    function quoteLeverageAfterMintDollar(address pool, uint256 stockIn) external view returns (uint256) {
+        Ctx memory c = _ctx(pool);
+        if (!c.priceOk) return 0;
+        (uint256 sOut,,) = _mintDollar(c, stockIn);
+        return _levAfter(c, c.C + stockIn, c.S + sOut);
+    }
+
+    /// @notice Whether a deposit of `stockIn` bStock would pass now, and if not the first reason. `dollar` picks
+    ///         `mintDollar` (true) or `mintLeverage` (false). Never reverts for a listed market. A zero or too large
+    ///         `stockIn` reports `NoRoom`. Checked in order: settled, closing, paused, not seeded, price, room.
+    function depositStatus(address pool, bool dollar, uint256 stockIn) external view returns (DepositStatus) {
+        Ctx memory c = _ctx(pool);
+        if (c.pool.settled()) return DepositStatus.Settled;
+        if (IMarketRegistry(c.pool.registry()).marketClosing(pool)) return DepositStatus.Closing;
+        if (c.paused) return DepositStatus.Paused;
+        if (!c.pool.seeded() || c.X == 0) return DepositStatus.NotSeeded;
+        if (!c.priceOk || !c.guardOk || c.age > c.cfg.mintMaxAge) return DepositStatus.PriceTooOld;
+        bool ok;
+        if (dollar) (,, ok) = _mintDollar(c, stockIn);
+        else (,,, ok) = _mintLeverage(c, stockIn);
+        return ok ? DepositStatus.Open : DepositStatus.NoRoom;
     }
 
     /// @notice bStock out, fee and StabilityPool delever debt for `xIn` xSTOCK, and whether it would pass.
@@ -151,8 +280,103 @@ contract MarketLens {
     }
 
     /// @notice bStock that `mintDollar` can take now before reaching the sell line or the value cap.
-    function maxMintDollar(address pool) external view returns (uint256 stockIn) {
+    function maxMintDollar(address pool) external view returns (uint256) {
+        return _maxMintDollar(_ctx(pool));
+    }
+
+    /// @notice bStock that `mintLeverage` can take now before reaching the market value cap. There is no
+    ///         lower leverage bound on leverage mints.
+    function maxMintLeverage(address pool) external view returns (uint256) {
+        return _maxMintLeverage(_ctx(pool));
+    }
+
+    /// @notice The whole state of a market for the UI (SPEC-V2 §3.3).
+    function marketView(address pool) external view returns (MarketView memory m) {
         Ctx memory c = _ctx(pool);
+        m.stock = c.pool.stock();
+        m.tier = c.pool.tier();
+        m.leverageOpen = c.pool.leverageOpen();
+        m.priceAge = c.age;
+        m.collateral = c.C;
+        m.dollarSupply = c.S;
+        m.leverageSupply = c.X;
+        m.effBand = c.eb;
+        m.fundingRate = c.pool.fundingRate();
+        m.mintsPaused = c.paused;
+        m.settled = c.pool.settled();
+        if (c.priceOk) {
+            m.price = c.P;
+            uint256 v = _vDown(c, c.C);
+            m.leverage = _levDown(c, c.C, c.S);
+            m.backing = c.S == 0 ? type(uint256).max : v.mulDiv(WAD, c.S);
+            m.nav = _nav(c);
+            m.zone = LeverageMath.zoneOf(m.leverage, c.eb);
+            m.dollarMintRoom = _maxMintDollar(c);
+            m.leverageMintRoom = _maxMintLeverage(c);
+            m.rebalanceable = !m.settled && _rebalanceable(c, m.zone);
+        }
+        IStabilityPoolStreams sp = IStabilityPoolStreams(c.pool.stabilityPool());
+        m.totalStaked = IStabilityPool(address(sp)).totalDeposits();
+        m.extraRewardToken = sp.extraToken();
+        m.dollarRewardRate = _streamRate(sp, STREAM_REWARD);
+        m.stockRewardRate = _streamRate(sp, STREAM_STOCK);
+        m.extraRewardRate = _streamRate(sp, STREAM_EXTRA);
+    }
+
+    /// @notice `account`'s xSTOCK, sUSD, stake and pending StabilityPool gains in a market.
+    function accountView(address pool, address account) external view returns (AccountView memory a) {
+        Ctx memory c = _ctx(pool);
+        ILeveragePool p = c.pool;
+        a.leverageBalance = IERC20Like(p.leverageToken()).balanceOf(account);
+        a.leverageValueUsd = a.leverageBalance.mulDiv(_nav(c), WAD);
+        a.dollarBalance = IERC20Like(p.dollarToken()).balanceOf(account);
+        IStabilityPool sp = IStabilityPool(p.stabilityPool());
+        a.stake = sp.depositOf(account);
+        (a.pendingStock, a.pendingReward, a.pendingExtra) = sp.pendingOf(account);
+        a.operatorBlocked = p.operatorBlocked(account);
+        uint256 total = sp.totalDeposits();
+        if (c.funding != 0 && total != 0) {
+            // The staker share of the funding the next call mints, split by compounded stake.
+            uint256 toStake = c.funding - (c.funding * c.fees.fundingTreasuryBps) / BPS;
+            a.pendingReward += a.stake.mulDiv(toStake, total);
+        }
+    }
+
+    // =====================================================================
+    // Internals
+    // =====================================================================
+
+    /// @dev xSTOCK NAV at the simulated state; zero while no price is readable.
+    function _nav(Ctx memory c) internal view returns (uint256) {
+        if (!c.priceOk) return 0;
+        if (c.X == 0) return c.pool.initialNav();
+        uint256 v = _vDown(c, c.C);
+        return v > c.S ? (v - c.S).mulDiv(WAD, c.X) : 0;
+    }
+
+    /// @dev Leverage with collateral `C` and sUSD supply `S`; zero when there is no equity.
+    function _levAfter(Ctx memory c, uint256 C, uint256 S) internal pure returns (uint256) {
+        if (_vUp(c, C) <= S) return 0;
+        return _levDown(c, C, S);
+    }
+
+    /// @dev True when `rebalance` would find a route: the pool's gates pass, the zone is outside the band and either
+    ///      the StabilityPool can take a non-zero offset (sell zone) or the DEX route is set and off cooldown.
+    function _rebalanceable(Ctx memory c, Zone zone) internal view returns (bool) {
+        if (!c.guardOk || c.age > c.cfg.mintMaxAge || _vDown(c, c.C) <= c.S || zone == Zone.InBand) return false;
+        bool dexOk =
+            c.cfg.dexRouter != address(0) && block.timestamp >= uint256(c.pool.lastDexTime()) + c.cfg.dexCooldown;
+        if (zone == Zone.Buy) return dexOk && c.U != 0;
+        uint256 avail = IStabilityPool(c.pool.stabilityPool()).availableForOffset();
+        if (avail != 0) {
+            uint256 disc = c.cfg.spDiscountBps;
+            uint256 y = LeverageMath.sellSizeSp(c.C.mulDiv(c.P, WAD), _vDown(c, c.C) - c.S, c.eb.target, disc);
+            if ((y * (BPS - disc)) / BPS != 0) return true;
+        }
+        return dexOk && c.pool.reserveAsset() != address(0);
+    }
+
+    function _maxMintDollar(Ctx memory c) internal pure returns (uint256 stockIn) {
         if (!c.priceOk || _vDown(c, c.C) <= c.S) return 0;
         uint256 e = _vDown(c, c.C) - c.S;
         uint256 lim = uint256(c.eb.sell).mulDiv(e, WAD);
@@ -168,26 +392,19 @@ contract MarketLens {
         stockIn = usd.mulDiv(WAD, c.P);
     }
 
-    /// @notice bStock that `mintLeverage` can take now before reaching the buy line or the value cap.
-    function maxMintLeverage(address pool) external view returns (uint256 stockIn) {
-        Ctx memory c = _ctx(pool);
-        if (!c.priceOk || _vDown(c, c.C) <= c.S) return 0;
-        uint256 e = _vDown(c, c.C) - c.S;
-        uint256 expo = c.C.mulDiv(c.P, WAD);
-        uint256 be = uint256(c.eb.buy).mulDivUp(e, WAD);
-        if (expo <= be + 2) return 0;
-        // (expo + n) / (E + n) >= buy  <=>  n <= (expo - buy*E) / (buy - 1)
-        uint256 usd = (expo - be - 2).mulDiv(WAD, uint256(c.eb.buy) - WAD);
+    function _maxMintLeverage(Ctx memory c) internal pure returns (uint256 stockIn) {
+        if (!c.priceOk || c.X == 0 || _vDown(c, c.C) <= c.S) return 0;
         uint256 v = _vDown(c, c.C);
         if (v >= c.cap) return 0;
-        if (c.cap - v < usd) usd = c.cap - v;
         uint256 feeBps = uint256(c.fees.mintStakerBps) + c.fees.mintTreasuryBps;
-        stockIn = usd.mulDiv(WAD, c.P).mulDiv(BPS, BPS - feeBps);
+        stockIn = (c.cap - v).mulDiv(WAD, c.P).mulDiv(BPS, BPS - feeBps);
     }
 
-    // =====================================================================
-    // Internals
-    // =====================================================================
+    /// @dev WAD-scaled tokens per second of a stream, zero once its period has finished.
+    function _streamRate(IStabilityPoolStreams sp, uint8 asset) internal view returns (uint256) {
+        IStabilityPoolStreams.Stream memory st = sp.streamOf(asset);
+        return block.timestamp < st.periodFinish ? st.rate : 0;
+    }
 
     function _ctx(address pool) internal view returns (Ctx memory c) {
         ILeveragePool p = ILeveragePool(pool);
@@ -207,7 +424,8 @@ contract MarketLens {
         c.rs = p.reserveScale();
         c.cap = p.mintCap();
         c.paused = IMarketRegistry(p.registry()).mintsPaused(pool);
-        c.S += _pendingFunding(c);
+        c.funding = _pendingFunding(c);
+        c.S += c.funding;
     }
 
     /// @dev sUSD the pool's next `_accrue()` would mint (SPEC-CORE §3.5).

@@ -12,6 +12,7 @@ import {IMarketRegistry} from "../interfaces/IMarketRegistry.sol";
 import {IRiskConfig} from "../interfaces/IRiskConfig.sol";
 import {ITreasury} from "../interfaces/ITreasury.sol";
 import {IMarketToken} from "../interfaces/IMarketToken.sol";
+import {ISettlementVault} from "../interfaces/ISettlementVault.sol";
 import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 import {LeverageMath} from "../libraries/LeverageMath.sol";
 import {PriceGuardLib} from "../libraries/PriceGuardLib.sol";
@@ -25,7 +26,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     using FixedPointMathLib for uint256;
 
     uint256 public constant LEV_TOLERANCE = 1e12;
-    uint256 public constant MIN_SEED_USD = 10e18;
+    uint256 internal constant MIN_SEED_USD = 10e18;
     uint256 public constant DEAD_SHARES = 1000;
     address public constant DEAD = address(0xdead);
     uint256 internal constant MIN_NAV = 1e16;
@@ -55,6 +56,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     address public operator;
     bool public bound;
     bool public seeded;
+    bool public settled;
 
     // ---- live state ----
     uint256 public collateral;
@@ -154,7 +156,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         StockConfig memory cfg = _cfg();
         (uint256 P,) = _guardedPrice(cfg, cfg.mintMaxAge);
         if (leverageStock == 0) revert ZeroAmount();
-        if (dollarStock != (leverageStock * (_band.target - WAD)) / WAD) revert BadOpeningRatio();
+        if (dollarStock > (leverageStock * (_band.target - WAD)) / WAD) revert BadOpeningRatio();
         if (leverageStock.mulDiv(P, WAD) < MIN_SEED_USD) revert SeedTooSmall();
         uint256 total = leverageStock + dollarStock;
         if (total.mulDiv(P, WAD) > mintCap()) revert CapacityExceeded();
@@ -231,7 +233,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     /// @inheritdoc ILeveragePool
     function retireDollar(uint256 sIn) external nonReentrant {
         if (sIn == 0) revert ZeroAmount();
-        StockConfig memory cfg = _cfg();
+        StockConfig memory cfg = _liveCfg();
         _accrue(cfg);
         _burn(dollarToken, msg.sender, sIn);
         _updateRateAnyAge(cfg);
@@ -242,7 +244,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     function donateCollateral(uint256 stockIn) external nonReentrant {
         if (stockIn == 0) revert ZeroAmount();
         if (!seeded) revert NotSeeded();
-        StockConfig memory cfg = _cfg();
+        StockConfig memory cfg = _liveCfg();
         _accrue(cfg);
         _pull(stock, stockIn);
         collateral += stockIn;
@@ -257,7 +259,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     {
         if (stockIn == 0) revert ZeroAmount();
         if (_paused()) revert MintsPaused();
-        cfg = _cfg();
+        cfg = _liveCfg();
         (P,) = _guardedPrice(cfg, cfg.mintMaxAge);
         if (!seeded) revert NotSeeded();
         M memory m = _load(P);
@@ -284,7 +286,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         returns (uint256 stockOut, uint256 reserveOut)
     {
         if (sIn == 0) revert ZeroAmount();
-        StockConfig memory cfg = _cfg();
+        StockConfig memory cfg = _liveCfg();
         (uint256 P, uint256 age) = _guardedPrice(cfg, cfg.redeemMaxAge);
         _accrue(cfg);
         (stockOut, reserveOut) = _sizeRedeemDollar(cfg, _load(P), sIn, age);
@@ -334,7 +336,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         if (stockIn == 0) revert ZeroAmount();
         if (to == address(0)) revert ZeroAddress();
         if (_paused()) revert MintsPaused();
-        StockConfig memory cfg = _cfg();
+        StockConfig memory cfg = _liveCfg();
         (uint256 P,) = _guardedPrice(cfg, cfg.mintMaxAge);
         if (!seeded) revert NotSeeded();
         M memory m = _load(P);
@@ -368,7 +370,6 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         if (xOut == 0) revert ZeroAmount();
         c2 = m.C + net;
         if (_vDown(c2, m.U, m.P) > mintCap()) revert CapacityExceeded();
-        if (_levDown(c2, m.U, m.S, m.P) < _effBand().buy) revert LeverageTooLow();
     }
 
     /// @dev Amounts of one xSTOCK redeem.
@@ -395,7 +396,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         _onlyLeverageMinter();
         if (xIn == 0) revert ZeroAmount();
         if (to == address(0)) revert ZeroAddress();
-        StockConfig memory cfg = _cfg();
+        StockConfig memory cfg = _liveCfg();
         (uint256 P,) = _guardedPrice(cfg, cfg.mintMaxAge);
         _accrue(cfg);
         Redeem memory r = _sizeRedeem(cfg, _load(P), xIn);
@@ -459,7 +460,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
             if (!isOperatorFor(msg.sender, dollarFrom)) revert NotOperator();
             if (to != dollarFrom) revert BadRecipient();
         }
-        StockConfig memory cfg = _cfg();
+        StockConfig memory cfg = _liveCfg();
         _checkExit(_supply(leverageToken), xIn);
         _accrue(cfg);
         Pair memory pr = _sizePair(xIn);
@@ -516,7 +517,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
 
     /// @inheritdoc ILeveragePool
     function rebalance() external nonReentrant returns (uint256 levBefore, uint256 levAfter) {
-        StockConfig memory cfg = _cfg();
+        StockConfig memory cfg = _liveCfg();
         (uint256 P,) = _guardedPrice(cfg, cfg.mintMaxAge);
         _accrue(cfg);
         M memory m = _load(P);
@@ -602,6 +603,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
 
     /// @inheritdoc ILeveragePool
     function accrue() external nonReentrant {
+        if (settled) return;
         StockConfig memory cfg = _cfg();
         _accrue(cfg);
         if (seeded) _updateRateAnyAge(cfg);
@@ -610,6 +612,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
 
     /// @inheritdoc ILeveragePool
     function pokePrice() external nonReentrant {
+        if (settled) return;
         _observe(_cfg());
     }
 
@@ -622,6 +625,25 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     function setOperatorBlocked(bool blocked) external {
         operatorBlocked[msg.sender] = blocked;
         emit OperatorBlocked(msg.sender, blocked);
+    }
+
+    /// @inheritdoc ILeveragePool
+    /// @dev Pays out the whole market once. Treasury fees parked in `_feesOwed` are not part of `collateral`
+    ///      and stay in the pool.
+    function settle(address to, uint256 priceOverride) external nonReentrant {
+        if (msg.sender != registry) revert NotRegistry();
+        StockConfig memory cfg = _liveCfg();
+        _accrue(cfg);
+        uint256 P = priceOverride;
+        if (P == 0) (P,) = _guardedPrice(cfg, cfg.mintMaxAge);
+        M memory m = _load(P);
+        settled = true;
+        collateral = 0;
+        reserveBalance = 0;
+        _send(stock, to, m.C);
+        _send(reserveAsset, to, m.U);
+        ISettlementVault(to).onSettle(stock, reserveAsset, m.C, m.U, m.S, m.X, P);
+        emit Settled(to, m.C, m.U, m.S, m.X, P);
     }
 
     // =====================================================================
@@ -660,19 +682,9 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         return _effBand();
     }
 
-    /// @notice Creation band of the market (never changes).
-    function band() external view returns (Band memory) {
-        return _band;
-    }
-
     /// @inheritdoc ILeveragePool
     function lastGoodPrice() external view returns (uint256) {
         return _guard.lastGoodPrice;
-    }
-
-    /// @inheritdoc ILeveragePool
-    function lastGoodAt() external view returns (uint256) {
-        return _guard.lastGoodAt;
     }
 
     /// @inheritdoc ILeveragePool
@@ -775,6 +787,12 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     /// @dev Latest price of any age; `ok = false` instead of reverting.
     function _tryPrice(StockConfig memory cfg) internal view returns (bool ok, uint256 P) {
         (ok, P,) = PriceGuardLib.tryRead(cfg.feed, cfg.feedDecimals, cfg.uiScaled, stock);
+    }
+
+    /// @dev Config for the state-changing functions; the one place that blocks them after settlement.
+    function _liveCfg() internal view returns (StockConfig memory) {
+        if (settled) revert MarketSettled();
+        return _cfg();
     }
 
     function _cfg() internal view returns (StockConfig memory) {
