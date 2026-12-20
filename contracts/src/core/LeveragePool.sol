@@ -116,9 +116,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         }
         reserveScale = scale;
         tier = p.tier;
-        // Creation band (SPEC-CORE §1.3): (target - 0.15, target, min(target + 0.10, 2.10)).
-        uint64 t = p.tier == Tier.X2 ? 2e18 : 1.5e18;
-        _band = Band({buy: t - 0.15e18, target: t, sell: t + 0.1e18 > 2.1e18 ? 2.1e18 : t + 0.1e18});
+        _band = p.openingBand;
         initialNav = p.initialNav;
         capacityUsd = p.capacityUsd;
         leverageOpen = p.leverageOpen;
@@ -343,7 +341,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         if (m.X == 0) revert MarketClosed();
         _accrue(cfg);
         m.S = _supply(dollarToken);
-        (uint16 sb, uint16 tb) = ITreasury(treasury).mintFee();
+        (uint16 sb, uint16 tb) = IMarketRegistry(registry).tradeFee(address(this), true);
         uint256 fee;
         uint256 c2;
         (xOut, fee, c2) = _sizeMintLeverage(m, stockIn, uint256(sb) + tb);
@@ -351,7 +349,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
 
         _pull(stock, stockIn);
         collateral = c2;
-        _payFees(fee, sb, tb);
+        _payFees(fee, sb, tb, true);
         _mint(leverageToken, to, xOut);
         _updateRate(cfg, P);
         emit LeverageMinted(msg.sender, to, stockIn, fee, xOut, P);
@@ -410,7 +408,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
             IStabilityPool(stabilityPool).offset(r.dSp, r.spStock);
             _burn(dollarToken, stabilityPool, r.dSp);
         }
-        _payFees(r.fee, r.sb, r.tb);
+        _payFees(r.fee, r.sb, r.tb, true);
         _send(stock, to, stockOut);
         _updateRate(cfg, P);
         deleverDebt = r.dSp;
@@ -436,7 +434,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         uint256 gross = (r.g + r.dSp).mulDiv(WAD, m.P);
         if (gross < r.spStock || gross > m.C) revert InsufficientStock();
         r.q = gross - r.spStock;
-        (uint16 sb, uint16 tb) = ITreasury(treasury).redeemFee();
+        (uint16 sb, uint16 tb) = IMarketRegistry(registry).tradeFee(address(this), false);
         (r.sb, r.tb) = (sb, tb);
         r.fee = r.q.mulDivUp(r.sb + r.tb, BPS);
         // Post check on the after-state (SPEC-CORE §3.4 step 9), evaluated before any transfer.
@@ -474,7 +472,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         if (sBurned > 0) _burn(dollarToken, dollarFrom, sBurned);
         collateral -= pr.stockOut;
         reserveBalance -= reserveOut;
-        _payFees(pr.fee, pr.sb, pr.tb);
+        _payFees(pr.fee, pr.sb, pr.tb, false);
         _send(stock, to, stockOut);
         _send(reserveAsset, to, reserveOut);
         _updateRateAnyAge(cfg);
@@ -764,10 +762,10 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     }
 
     /// @dev xSTOCK mint and redeem fees, in bStock (SPEC-CORE §3.6).
-    function _payFees(uint256 fee, uint256 stakerBps, uint256 treasuryBps) internal {
+    function _payFees(uint256 fee, uint256 stakerBps, uint256 treasuryBps, bool trade) internal {
         if (fee == 0) return;
         (uint256 stakerPart, uint256 treasuryPart) =
-            PoolSwapLib.payFees(_feesOwed, stock, stabilityPool, _feeRecipient(), fee, stakerBps, treasuryBps);
+            PoolSwapLib.payFees(_feesOwed, stock, stabilityPool, treasury, fee, stakerBps, treasuryBps, trade);
         emit FeesPaid(stakerPart, treasuryPart);
     }
 

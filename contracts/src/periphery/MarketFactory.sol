@@ -5,7 +5,8 @@ import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
 
 import {MoreAuth} from "../core/MoreAuth.sol";
-import {Tier, MarketParams, MarketAddresses, PoolState} from "../core/MoreTypes.sol";
+import {OracleLib} from "../libraries/OracleLib.sol";
+import {Tier, StockConfig, MarketParams, PoolState} from "../core/MoreTypes.sol";
 import {IMarketFactory} from "./interfaces/IMarketFactory.sol";
 import {IMarketRegistry} from "../interfaces/IMarketRegistry.sol";
 import {ILeveragePool} from "../interfaces/ILeveragePool.sol";
@@ -131,18 +132,93 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
     // Opening
     // =====================================================================
 
+    struct Options {
+        uint8 buyGap;
+        uint8 sellGap;
+        uint8 fee;
+    }
+
+    struct Notice {
+        uint8 next;
+        uint64 at;
+    }
+    mapping(address => Notice) public feeNotice;
+    error InvalidTerms();
+    error OpeningTooSmall();
+    event TermsChosen(address indexed pool, uint8 buyGap, uint8 sellGap, uint8 fee);
+    event FeeNotice(address indexed pool, uint8 fee, uint64 effectiveAt);
+
+    function openingInfo(address stock) external view returns (uint256 price, uint256 capacity, uint64 ceiling) {
+        IRiskConfig rc = IRiskConfig(riskConfig);
+        StockConfig memory cfg = rc.config(stock);
+        (price,) = OracleLib.readFresh(cfg, stock, cfg.mintMaxAge);
+        return (price, rc.maxMarketValueUsd(stock), rc.effectiveCeiling(stock));
+    }
+
+    function createConfiguredMarket(
+        address stock,
+        Tier tier,
+        uint256 leverageStock,
+        uint256 dollarStock,
+        uint256 minXOut,
+        uint8 buyGap,
+        uint8 sellGap,
+        uint8 fee
+    ) external nonReentrant returns (address pool) {
+        if (buyGap < 5 || buyGap > 15 || sellGap < 5 || sellGap > 10 || fee > 15) revert InvalidTerms();
+        pool = _open(stock, tier, leverageStock, dollarStock, minXOut, Options(buyGap, sellGap, fee));
+        emit TermsChosen(pool, buyGap, sellGap, fee);
+    }
+
+    function changeFee(address pool, uint8 fee) external nonReentrant {
+        Market storage m = _market(pool);
+        if (m.creator != msg.sender) revert NotMarketCreator();
+        (bool configured, uint8 current) = IMarketRegistry(registry).creatorFee(pool);
+        if (!configured || m.state != State.Live || fee > 15) revert InvalidTerms();
+        if (fee <= current) {
+            delete feeNotice[pool];
+            IMarketRegistry(registry).updateCreatorFee(pool, fee);
+            emit FeeNotice(pool, fee, 0);
+        } else {
+            uint64 at = uint64(block.timestamp + 7 days);
+            feeNotice[pool] = Notice(fee, at);
+            emit FeeNotice(pool, fee, at);
+        }
+    }
+
+    function applyFee(address pool) external nonReentrant {
+        Notice memory pending = feeNotice[pool];
+        if (_market(pool).state != State.Live || pending.at == 0 || block.timestamp < pending.at) {
+            revert InvalidTerms();
+        }
+        delete feeNotice[pool];
+        IMarketRegistry(registry).updateCreatorFee(pool, pending.next);
+        emit FeeNotice(pool, pending.next, 0);
+    }
+
     /// @inheritdoc IMarketFactory
     function createMarket(address stock, Tier tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut)
         external
         nonReentrant
         returns (address pool)
     {
+        return _open(stock, tier, leverageStock, dollarStock, minXOut, Options(0, 0, 0));
+    }
+
+    function _open(
+        address stock,
+        Tier tier,
+        uint256 leverageStock,
+        uint256 dollarStock,
+        uint256 minXOut,
+        Options memory opt
+    ) internal returns (address pool) {
         address existing = marketOf[stock][tier];
         if (existing != address(0)) revert MarketExists(existing);
 
         uint256 stake = launchStake;
         _pullStake(msg.sender, stake);
-        pool = _create(stock, tier);
+        pool = _create(stock, tier, opt);
         _markets[pool] = Market({
             creator: msg.sender,
             state: State.Live,
@@ -159,6 +235,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         totalStaked += stake;
 
         (uint256 xOut, uint256 sOut) = _seed(pool, stock, leverageStock, dollarStock, minXOut);
+        if (ILeveragePool(pool).state().valueUsd < 1000e18) revert OpeningTooSmall();
         emit MarketCreated(pool, stock, tier, msg.sender, stake, leverageStock, dollarStock, xOut, sOut);
     }
 
@@ -416,6 +493,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
     function _beginClose(address pool, Market storage m, CloseReason reason, uint256 notice) internal {
         uint64 at = uint64(block.timestamp + notice);
         if (m.state == State.Live) {
+            delete feeNotice[pool];
             m.state = State.Closing;
             m.closingAt = uint64(block.timestamp);
             m.settleAfter = at;
@@ -464,22 +542,20 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         }
     }
 
-    function _create(address stock, Tier tier) internal returns (address) {
+    function _create(address stock, Tier tier, Options memory opt) internal returns (address) {
         bytes32 salt = _saltAt(nonce++);
-        MarketAddresses memory a = IMarketRegistry(registry)
-            .createMarket(
-                MarketParams({
-                    stock: stock,
-                    tier: tier,
-                    initialNav: OPENING_NAV,
-                    capacityUsd: IRiskConfig(riskConfig).maxMarketValueUsd(stock),
-                    leverageOpen: true,
-                    label: _label(stock, tier),
-                    salt: salt,
-                    extraRewardToken: coin
-                })
-            );
-        return a.pool;
+        MarketParams memory params = MarketParams({
+            stock: stock,
+            tier: tier,
+            initialNav: OPENING_NAV,
+            capacityUsd: IRiskConfig(riskConfig).maxMarketValueUsd(stock),
+            leverageOpen: true,
+            label: _label(stock, tier),
+            salt: salt,
+            extraRewardToken: coin
+        });
+        if (opt.buyGap == 0) return IMarketRegistry(registry).createMarket(params).pool;
+        return IMarketRegistry(registry).createConfigured(params, opt.buyGap, opt.sellGap, opt.fee).pool;
     }
 
     function _saltAt(uint256 n) internal view returns (bytes32) {

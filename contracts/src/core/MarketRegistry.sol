@@ -3,7 +3,9 @@ pragma solidity 0.8.26;
 
 import {LibClone} from "solady/utils/LibClone.sol";
 import {MoreAuth} from "./MoreAuth.sol";
-import {PoolInit, MarketParams, MarketAddresses, MarketInfo} from "./MoreTypes.sol";
+import {ITreasury} from "../interfaces/ITreasury.sol";
+import {LeverageMath} from "../libraries/LeverageMath.sol";
+import {Band, PoolInit, MarketParams, MarketAddresses, MarketInfo} from "./MoreTypes.sol";
 import {IMarketRegistry} from "../interfaces/IMarketRegistry.sol";
 import {IMarketCreatorAuthority} from "../interfaces/IMarketCreatorAuthority.sol";
 import {IRiskConfig} from "../interfaces/IRiskConfig.sol";
@@ -71,8 +73,45 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
     // Market creation
     // =====================================================================
 
+    // Plus one distinguishes zero creator commission from a legacy market.
+    mapping(address => uint8) private _feePlusOne;
+
+    function creatorFee(address pool) public view returns (bool configured, uint8 fee) {
+        uint8 stored = _feePlusOne[pool];
+        if (stored != 0) return (true, stored - 1);
+    }
+
+    function tradeFee(address pool, bool mint) external view returns (uint16 staker, uint16 other) {
+        (bool configured, uint8 fee) = creatorFee(pool);
+        if (configured) return (15, 10 + fee);
+        if (mint) return ITreasury(treasury).mintFee();
+        return ITreasury(treasury).redeemFee();
+    }
+
+    function updateCreatorFee(address pool, uint8 fee) external {
+        if (_feePlusOne[pool] == 0 || fee > 15) revert BadParam();
+        if (_markets[marketIndexPlusOne[pool] - 1].creator != msg.sender) revert NotCreator();
+        _feePlusOne[pool] = fee + 1;
+    }
+
+    function createConfigured(MarketParams calldata p, uint8 buyGap, uint8 sellGap, uint8 fee)
+        external returns (MarketAddresses memory m)
+    {
+        if (msg.sender != closer) revert NotCloser();
+        if (buyGap < 5 || buyGap > 15 || sellGap < 5 || sellGap > 10 || fee > 15) revert BadParam();
+        Band memory band = LeverageMath.bandFor(p.tier);
+        band.buy = band.target - uint64(buyGap) * 1e16;
+        band.sell = band.target + uint64(sellGap) * 1e16;
+        m = _createMarket(p, band);
+        _feePlusOne[m.pool] = fee + 1;
+    }
+
     /// @inheritdoc IMarketRegistry
     function createMarket(MarketParams calldata p) external returns (MarketAddresses memory m) {
+        return _createMarket(p, LeverageMath.bandFor(p.tier));
+    }
+
+    function _createMarket(MarketParams calldata p, Band memory band) internal returns (MarketAddresses memory m) {
         if (!isMarketCreator(msg.sender)) revert NotCreator();
         IRiskConfig rc = IRiskConfig(riskConfig);
         if (!rc.isListed(p.stock)) revert StockNotListed();
@@ -107,6 +146,7 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
                     capacityUsd: p.capacityUsd,
                     leverageOpen: p.leverageOpen,
                     binder: msg.sender,
+                    openingBand: band,
                     marketIndex: index
                 })
             );

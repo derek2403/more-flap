@@ -96,6 +96,22 @@ interface IMarketFactory {
 
     // ---- opening ----
 
+    /// @dev Gaps are hundredths of leverage. The creator fee is in basis points.
+    function createConfiguredMarket(
+        address stock,
+        Tier tier,
+        uint256 leverageStock,
+        uint256 dollarStock,
+        uint256 minXOut,
+        uint8 buyGap,
+        uint8 sellGap,
+        uint8 fee
+    ) external returns (address pool);
+    function openingInfo(address stock) external view returns (uint256 price, uint256 capacity, uint64 ceiling);
+    function feeNotice(address pool) external view returns (uint8 next, uint64 at);
+    function changeFee(address pool, uint8 fee) external;
+    function applyFee(address pool) external;
+
     /// @notice Opens the market of `(stock, tier)`: locks `launchStake` coin, creates, binds and seeds the pool with
     ///         the caller's stock. The caller receives the xSTOCK and sUSD. Reverts `MarketExists` if the slot is taken.
     /// @param stock The listed bStock.

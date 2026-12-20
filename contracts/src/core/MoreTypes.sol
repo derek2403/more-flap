@@ -51,6 +51,7 @@ struct PoolInit {
     bool leverageOpen;
     address binder;
     uint256 marketIndex;
+    Band openingBand;
 }
 
 /// @notice Snapshot of a pool for UIs and quotes (SPEC-CORE §3.3).

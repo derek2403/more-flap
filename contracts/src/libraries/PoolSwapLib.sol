@@ -8,21 +8,41 @@ import {IPancakeRouter02} from "../interfaces/IPancakeRouter02.sol";
 import {ISmartRouter} from "../interfaces/ISmartRouter.sol";
 import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 
+import {ITreasury} from "../interfaces/ITreasury.sol";
+
+interface ITradeDistributor {
+    function collect(uint256 fee) external returns (uint256 pulled);
+}
+
 /// @title PoolSwapLib
 /// @notice The pool's DEX swap (SPEC-CORE §3.8) and fee payout (§3.6). Linked library: runs in the pool's context through
 ///         DELEGATECALL, so approvals and balances are the pool's.
 library PoolSwapLib {
     error DexOutputLow();
+    event DistributionSkipped(address indexed distributor, uint256 eligible);
 
-    /// @notice Splits an xSTOCK fee (SPEC-CORE §3.6): the staker part goes to the StabilityPool (all of it to
-    ///         the Treasury while nobody is staked); the Treasury part plus any parked amount goes to the fee
+    function _share(address stock, address distributor, uint256 eligible) private returns (uint256 pulled) {
+        if (distributor == address(0) || eligible == 0) return 0;
+        SafeTransferLib.safeApprove(stock, distributor, eligible);
+        try ITradeDistributor(distributor).collect{gas: 350000}(eligible) returns (uint256 amount) {
+            pulled = amount;
+        } catch {
+            // Never strand exits because the distributor cannot receive this stock.
+            emit DistributionSkipped(distributor, eligible);
+        }
+        SafeTransferLib.safeApprove(stock, distributor, 0);
+    }
+
+    /// @notice Pay the StabilityPool or retain its share for MORE when empty. Share only the current
+    ///         standalone platform fee. The treasury remainder plus any parked amount goes to the fee
     ///         recipient, and when that transfer fails (a frozen or rejecting recipient) it stays parked in
     ///         `owed` instead of reverting, so fees never block a mint, redeem or pair exit (review fix). Runs in
     ///         the pool's context (DELEGATECALL), so the pool's balance pays and the pool calls the StabilityPool.
     /// @param owed The pool's parked-fee slot.
     /// @param stock The pool's bStock.
     /// @param sp The pool's StabilityPool.
-    /// @param to The Treasury fee recipient.
+    /// @param treasury The Treasury.
+    /// @param trade True for standalone leverage mint/redeem.
     /// @param fee Total fee.
     /// @param stakerBps Staker weight.
     /// @param treasuryBps Treasury weight.
@@ -32,10 +52,11 @@ library PoolSwapLib {
         uint256[1] storage owed,
         address stock,
         address sp,
-        address to,
+        address treasury,
         uint256 fee,
         uint256 stakerBps,
-        uint256 treasuryBps
+        uint256 treasuryBps,
+        bool trade
     ) public returns (uint256 stakerPart, uint256 treasuryPart) {
         stakerPart = IStabilityPool(sp).totalDeposits() == 0 ? 0 : (fee * stakerBps) / (stakerBps + treasuryBps);
         treasuryPart = fee - stakerPart;
@@ -43,6 +64,15 @@ library PoolSwapLib {
             SafeTransferLib.safeTransfer(stock, sp, stakerPart);
             IStabilityPool(sp).notifyStockFee(stakerPart);
         }
+        if (trade && treasuryBps != 0) {
+            // The unused staker share and previously parked fees always go straight to MORE.
+            uint256 eligible = fee * treasuryBps / (stakerBps + treasuryBps);
+            treasuryPart -= _share(stock, ITreasury(treasury).revenueDistributor(), eligible);
+        }
+        _payRecipient(owed, stock, ITreasury(treasury).feeRecipient(), treasuryPart);
+    }
+
+    function _payRecipient(uint256[1] storage owed, address stock, address to, uint256 treasuryPart) private {
         uint256 total = owed[0] + treasuryPart;
         (bool ok, bytes memory ret) = stock.call(abi.encodeWithSelector(0xa9059cbb, to, total)); // transfer
         if (ok && ret.length > 0) ok = ret.length >= 32 && abi.decode(ret, (uint256)) == 1;

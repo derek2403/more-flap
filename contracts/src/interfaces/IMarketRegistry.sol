@@ -33,6 +33,13 @@ interface IMarketRegistry {
     /// @notice Creates the four contracts of a market; the caller becomes the pool's binder.
     function createMarket(MarketParams calldata p) external returns (MarketAddresses memory m);
 
+    /// @notice Factory-only creation with gaps in hundredths of leverage and creator fee in bps.
+    function createConfigured(MarketParams calldata p, uint8 buyGap, uint8 sellGap, uint8 fee)
+        external returns (MarketAddresses memory);
+    function tradeFee(address pool, bool mint) external view returns (uint16 staker, uint16 other);
+    function creatorFee(address pool) external view returns (bool configured, uint8 fee);
+    function updateCreatorFee(address pool, uint8 fee) external;
+
     /// @notice Addresses `createMarket(p)` with `p.salt == salt` would use for `creator`.
     function predictMarket(address creator, bytes32 salt) external view returns (MarketAddresses memory);
 

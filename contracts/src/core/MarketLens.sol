@@ -104,6 +104,7 @@ contract MarketLens {
         ILeveragePool pool;
         StockConfig cfg;
         FeeSchedule fees;
+        uint256 pairBps;
         Band eb;
         uint256 P;
         uint256 age;
@@ -274,7 +275,7 @@ contract MarketLens {
         sIn = xIn.mulDivUp(c.S, c.X);
         uint256 gross = xIn.mulDiv(c.C, c.X);
         reserveOut = xIn.mulDiv(c.U, c.X);
-        uint256 pairFeeBps = ((uint256(c.fees.redeemStakerBps) + c.fees.redeemTreasuryBps) * WAD) / c.eb.target;
+        uint256 pairFeeBps = (c.pairBps * WAD) / c.eb.target;
         fee = gross.mulDivUp(pairFeeBps, BPS);
         stockOut = gross - fee;
     }
@@ -411,6 +412,10 @@ contract MarketLens {
         c.pool = p;
         c.cfg = IRiskConfig(p.riskConfig()).config(p.stock());
         c.fees = ITreasury(p.treasury()).fees();
+        c.pairBps = uint256(c.fees.redeemStakerBps) + c.fees.redeemTreasuryBps;
+        IMarketRegistry reg = IMarketRegistry(p.registry());
+        (c.fees.mintStakerBps, c.fees.mintTreasuryBps) = reg.tradeFee(pool, true);
+        (c.fees.redeemStakerBps, c.fees.redeemTreasuryBps) = reg.tradeFee(pool, false);
         PoolState memory st = p.state();
         c.eb = st.effBand;
         c.P = st.price;
