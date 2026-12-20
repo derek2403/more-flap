@@ -18,8 +18,10 @@ without a Flap launch:
   and setting, live in the same transaction. The stake comes back when the market closes or is taken over.
 - **Custom markets.** Both creation paths require at least $1,000 of stock in total. The Mini App
   previews opening collateral, tokens and leverage. [Custom settings](docs/SPEC-V2.md#custom-markets)
-  let creators choose rebalance thresholds and a 0–0.15% commission. Eligible xSTOCK trades cost
-  0.25–0.40% in total. Increases require seven days of notice and a separate transaction.
+  let creators choose rebalance thresholds, a 0.10–0.30% staker incentive and a 0–0.15% commission.
+  The timelock controls the 0.05–0.15% platform share. [Trading fee limits](docs/SPEC-V2.md#trading-fee-limits)
+  keep the total between 0.20% and 0.40%. Creators can also [fund MORE rewards](docs/SPEC-V2.md#creator-funded-more-campaigns)
+  for 1–90 days from their own wallets.
 - **Standard market fees.** Once activated, [revenue sharing](docs/SPEC-V2.md#market-revenue-sharing) allocates the
   platform share of xSTOCK mints and redemptions to creator commissions (30%), buybacks (30%),
   MORE (30%) and the protocol reserve (10%). A timelock-approved budget can pay each founder

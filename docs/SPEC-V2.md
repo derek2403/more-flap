@@ -305,17 +305,59 @@ accepts 5–10. At 2× with gaps of 10 and 5, the thresholds are 1.90× and 2.05
 ceiling can move the entire band down. A caller must submit a rebalance transaction.
 Execution depends on liquidity, reserves, trading permissions and risk checks.
 
-The third input is the creator fee in basis points, 0–15. For standalone xSTOCK mints and
-redemptions, both the lens and pool use 15 bp for stakers, 10 bp for the platform and the
-chosen creator fee. This replaces the standard schedule. With distribution enabled, the 10 bp
-funds buyback and burn (40%), reserve (15%) and operations (45% before founder compensation).
-Each approved founder budget can draw up to 5% of that platform amount from operations.
-There is no second creator split. The eligibility and fallback rules below still apply.
+### Trading fee limits
 
-The live creator calls `changeFee`. Lowering the rate takes effect immediately. Setting the
-current rate cancels a pending notice. An increase replaces any pending notice and starts
-a fresh seven-day wait. Anyone can call `applyFee` after the deadline. Closing clears the
-notice. A takeover preserves the active rate and previously earned commissions.
+One basis point (bp) equals 0.01%. The **taker fee** is the combined charge on each standalone
+xSTOCK mint or redemption. There is no additional taker charge or fee to stake existing sUSD.
+The staker incentive is paid in underlying stock. With no deposits its share goes to treasury.
+
+| Component | Minimum | Default custom | Maximum | Who chooses |
+| --- | ---: | ---: | ---: | --- |
+| Staker incentive | 10 bp | 15 bp | 30 bp | Live creator |
+| Creator commission | 0 bp | 3 bp | 15 bp | Live creator |
+| Platform | 5 bp | 10 bp | 15 bp | Protocol timelock |
+| Combined trading fee | 20 bp | 28 bp | 40 bp | Sum of the three |
+
+All limits apply together. At 20 bp for stakers, 5 bp commission and 10 bp platform, a
+$10,000 trade pays $35 equivalent, divided into $20, $5 and $10 respectively before rounding.
+A proposed 30 + 5 + 10 is rejected. To target a particular total, subtract platform and
+commission from that total to get the required staker rate. Standard markets keep their
+Treasury schedule (30 + 10 by default) with the same staker, platform and combined bounds
+on both directions. Their creator share remains inside the platform fee.
+
+For custom markets use `createWithFees` with commission and staker bp after the two gaps.
+The original `createConfiguredMarket` defaults to 15 bp for stakers. The platform starts at
+10 bp. Governance can raise or lower it per custom pool through `MarketRegistry.setPlatformFee`
+via the existing timelock. Standard markets use `Treasury.setFees`. Neither path can bypass
+the hard bounds. The custom platform split is 40% for buyback and burn, 15% for reserve and
+45% for operations before approved founder budgets (up to 5% each of platform revenue).
+The distributor computes the creator part proportionally, rounding down. The platform gets
+the remainder. Distribution requires activation as described below.
+
+The live creator can submit both rates with `changeFees` or commission alone with `changeFee`.
+A commission increase, a staker rate cut or a higher total requires seven days of public notice.
+Other changes are immediate. Submitting current rates cancels any notice. A replacement starts
+a fresh wait. Anyone can call `applyFee` after the deadline. Execution checks the latest
+platform rate and rejects out-of-range totals. Closing clears the notice. A takeover preserves
+active rates and previously earned commissions.
+
+### Creator-funded MORE campaigns
+
+After opening a market, its live creator can fund one additional campaign at a time from
+their own wallet. Approve the market's StabilityPool for the exact budget, then call
+`startCampaign(amount, duration)` with at least 1 MORE and 1–90 days in seconds.
+The pool must receive the full amount. The budget is separate from the creation bond and
+CoinVault reserve. A 300,000 MORE campaign over 30 days schedules 10,000 MORE per day.
+There is no guaranteed APR. Staking involves exposure to stock offsets and withdrawal delays.
+
+The schedule is fixed, fully funded and cannot be shortened or topped up. The cumulative
+amount is budget times elapsed time divided by duration, rounded down and capped at the full
+budget. Every stake change checkpoints the old balances. Eligible rewards accrue pro rata
+and are claimed alongside existing MORE rewards. Time with no stakers earns nobody a windfall.
+The original sponsor can recover only those empty intervals via `claimUnusedCampaign`.
+Closing or takeover does not redirect the campaign. The existing schedule runs to its end,
+including after settlement, and only a live creator may start a subsequent one.
+No keeper or protocol emission allocation is required for the campaign.
 
 ## 9. Closing a market
 
