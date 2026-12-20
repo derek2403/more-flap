@@ -1,12 +1,13 @@
-// Mock chain and state fixtures for the MORE Mini App state e2e (flap-ui/scripts/state-e2e.mjs).
+// Mock chain and state fixtures for the MORE Mini App state e2e (flap-ui/scripts/state-e2e.mjs), MORE v2.
 //
 // The module is bundled into the test page (the mock host reads the world from it) and imported by the
 // Node runner (for names and expectations). It must stay plain JavaScript without browser or Node APIs.
 //
-// World reads are addressed by target: the fixed roots by ABI ("factory", "portal", "registry", "lens",
-// "config") and the per-launch contracts by resolver handle ("launcher", "pool", "vault", "stability-pool",
-// "market-token") with the resolver argument. Every read the component makes must be answered here; an
-// unknown read throws, which the component shows as "Could not load" and the check then fails.
+// World reads are addressed by target: the fixed roots by ABI ("registry", "lens", "gateway", "marketFactory",
+// "settlementVault", "coinFactory", "vaultFactory") and the resolved contracts by resolver handle ("coin-launcher",
+// "coin-vault", "stock", "leverage-token", "dollar-token", "listed-stock", "market-coin", "stability-pool") with the
+// resolver argument. Every read the component makes must be answered here; an unknown
+// read throws, which the component shows as "Could not load" and the check then fails.
 
 const E18 = 10n ** 18n;
 const E17 = 10n ** 17n;
@@ -14,151 +15,219 @@ const E16 = 10n ** 16n;
 const addr = (byte) => `0x${byte.repeat(20)}`;
 
 export const ME = addr("d4");
-export const OTHER = addr("e5");
-export const STOCK = addr("b2");
-export const USD_QUOTE = "0x190C989D5665a0e404B444b53CAE9AbCfb600157";
 export const NATIVE = "0x0000000000000000000000000000000000000000";
-export const LAUNCHERS = [addr("a1"), addr("a2"), addr("a3"), addr("a4")];
-export const TOKEN = `0x${"c3".repeat(18)}7777`;
-export const POOL = addr("f1");
-export const VAULT = addr("f2");
-export const SPOOL = addr("f3");
-export const SUSD = addr("f4");
-export const IMPL = addr("f5");
+/** Placeholder gateway of the manifest (0x...0a0001). */
+export const GATEWAY = "0x00000000000000000000000000000000000a0001";
+/** Placeholder market factory and settlement vault of the manifest (0x...0a0006, 0x...0a0007). */
+export const FACTORY = "0x00000000000000000000000000000000000a0006";
+export const SETTLEMENT = "0x00000000000000000000000000000000000a0007";
+export const COIN = `0x${"c3".repeat(18)}7777`;
+const USDT = addr("a9");
+export const LAUNCHER = addr("a1");
+export const VAULT = addr("a2");
+export const MAX_AGE = (1n << 256n) - 1n;
+/** The coin stake a new market needs (MarketFactory.launchStake). */
+export const STAKE = 1_000_000n * E18;
+const OTHER = addr("e7");
 
-function poolState(now, patch = {}) {
-  return {
-    price: 180n * E18, priceUpdatedAt: now - 30n, collateral: 1_000n * E18, reserveBalance: 0n, dollarSupply: 90_000n * E18,
-    leverageSupply: 720_000n * E18, valueUsd: 180_000n * E18, equityUsd: 90_000n * E18, nav: 125n * E17, leverage: 2n * E18,
-    backing: 2n * E18, fundingRate: 8n * E18 / 100n, zone: 0, effBand: { buy: 185n * E18 / 100n, target: 2n * E18, sell: 21n * E17 },
-    mintPriceFresh: true, redeemPriceFresh: true, priceJumpPending: false, ...patch,
-  };
-}
+/** Two markets: NVDA at 2x (the one the market page tests use) and TSLA at 1.5x. */
+const MARKETS = [
+  { symbol: "mNVDAB", x: "xNVDA", tier: 1, stock: addr("b2"), pool: addr("f1"), xToken: addr("f2"), susd: addr("f3") },
+  { symbol: "mTSLAB", x: "xTSLA", tier: 0, stock: addr("b3"), pool: addr("f4"), xToken: addr("f5"), susd: addr("f6") },
+];
+export const POOL = MARKETS[0].pool;
+export const POOL2 = MARKETS[1].pool;
+export const STOCK = MARKETS[0].stock;
+export const XTOKEN = MARKETS[0].xToken;
+/** Stocks of the listing: the two with markets, one free, one delisted. */
+const STOCKS = [
+  { stock: MARKETS[0].stock, symbol: "mNVDAB", listed: true },
+  { stock: MARKETS[1].stock, symbol: "mTSLAB", listed: true },
+  { stock: addr("b4"), symbol: "mAAPLB", listed: true },
+  { stock: addr("b5"), symbol: "mOLDB", listed: false },
+];
+export const FREE_STOCK = STOCKS[2].stock;
 
-function launch(now, index, patch = {}) {
+function marketOf(spec) {
   return {
-    index: BigInt(index), launcher: LAUNCHERS[index], stock: STOCK, tierBps: 20_000n, deadline: now + 2n * 86_400n, status: 0n,
-    leverageTotal: 120n * E18, dollarTotal: 80n * E18, matchedLeverage: 70n * E18, openBlocker: 1n,
-    description: JSON.stringify({ name: `Nvidia 2x #${index}`, symbol: `NVDA2X${index || ""}` }),
-    withdrawLock: 21_600n, creator: OTHER, quoteToken: NATIVE, capacityUsd: 100_000n * E18, initialNav: E18, matchedDollar: 70n * E18,
-    creatorBudgets: [40n * E18, 2n * E18, 5n * E18], canOpen: false, priceFresh: true, expectedToken: TOKEN, token: NATIVE,
-    preview: {
-      blocker: 1n, priceFresh: true, price: 180n * E18, matchedLeverage: 70n * E18, matchedDollar: 70n * E18, backingUsed: 30n * E18,
-      poolToken: 40_000n * E18, totalSupply: 400_000n * E18, poolQuote: 4n * E18, launchFee: 14n * E17, meetsFloor: true,
-      quoteUsdWad: 2_400n * E18, floorUsdWad: 2_000n * E18, multiplierBps: 10_000,
+    ...spec,
+    gates: { mint: true, redeemX: true },
+    // MarketLens.depositStatus per deposit kind: 0 open, 1 paused, 2 closing, 3 settled, 4 price too old, 5 no room, 6 not seeded.
+    depStatus: { dollar: 0, leverage: 0 },
+    // MarketFactory.marketInfo (state 1 live) and closeStatus of a live market opened by someone else.
+    info: { creator: OTHER, state: 1, reason: 0, stake: STAKE, stock: spec.stock, tier: spec.tier, closingAt: 0n, settleAfter: 0n,
+      inactiveSince: 0n, underbackedSince: 0n },
+    cs: { state: 1, canRequestClose: true, inactiveNow: false, inactiveReady: false, delisted: false, stale: false, underbackedNow: false,
+      brokenReady: false, canTakeOver: false, canSettle: false, settleAfter: 0n, valueUsd: 180_000n * E18, dollarSupply: 90_000n * E18, priceAge: 30n },
+    view: {
+      stock: spec.stock, tier: spec.tier, leverageOpen: true, price: 180n * E18, priceAge: 30n, collateral: 1_000n * E18,
+      dollarSupply: 90_000n * E18, leverageSupply: 7_200n * E18, nav: 125n * E17, leverage: 2n * E18, backing: 2n * E18,
+      effBand: { buy: 185n * E16, target: 2n * E18, sell: spec.tier === 1 ? 21n * E17 : 16n * E17 }, fundingRate: 15n * E16,
+      dollarMintRoom: 20n * E18, leverageMintRoom: 150n * E18, totalStaked: 80_000n * E18,
+      // Stream rates are WAD-scaled tokens per second: wei per second x 1e18.
+      dollarRewardRate: 10n ** 14n * E18, stockRewardRate: 10n ** 12n * E18, extraRewardRate: 6n * E18 * E18,
+      extraRewardToken: COIN, mintsPaused: false, zone: 0, settled: false, rebalanceable: false,
     },
-    me: { lev: 0n, usd: 0n, withdrawable: 0n, tokens: 0n, stake: 0n },
-    ...patch,
+    acct: {
+      leverageBalance: 40n * E18, leverageValueUsd: 500n * E18, dollarBalance: 200n * E18, stake: 1_000n * E18,
+      pendingReward: 15n * E18, pendingStock: 2n * E17, pendingExtra: 3n * E18, operatorBlocked: false,
+    },
   };
 }
 
-/** A fresh world: four launches (raising, ready, live, failed) and a funded test wallet. */
+function saleOf(now) {
+  return {
+    state: 0, lotsSold: 400n, lotCount: 1_250n, lotPrice: 1n * E16, maxLotsPerWallet: 0n, deadline: now + 2n * 86_400n,
+    launchDeadline: now + 5n * 86_400n, tokensPerLot: 80_000n * E18, raise: 125n * E17, coin: NATIVE, launchable: false,
+  };
+}
+
+/** A fresh world: two markets, a coin sale in progress, a funded test wallet. */
 export function makeWorld(nowSeconds) {
   const now = BigInt(nowSeconds);
-  const launches = [
-    launch(now, 0, { me: { lev: 5n * E18, usd: 0n, withdrawable: 5n * E18, tokens: 0n, stake: 0n } }),
-    launch(now, 1, { status: 2n, deadline: now - 3_600n, openBlocker: 0n, canOpen: true }),
-    launch(now, 2, {
-      status: 3n, deadline: now - 6n * 86_400n, openBlocker: 0n, token: TOKEN,
-      description: JSON.stringify({ name: "Tesla 2x", symbol: "TSLA2X" }),
-      me: { lev: 0n, usd: 0n, withdrawable: 0n, tokens: 0n, stake: 0n },
-    }),
-    launch(now, 3, { status: 4n, deadline: now - 10n * 86_400n, me: { lev: 0n, usd: 3n * E18, withdrawable: 3n * E18, tokens: 0n, stake: 0n } }),
-  ];
+  const reserve = 800_000_000n * E18;
+  const rate = reserve / (4n * 365n * 86_400n);
+  const markets = MARKETS.map((m) => marketOf(m));
+  markets[1].info.creator = ME; // the test wallet opened the TSLA market
   return {
     now,
-    launches,
-    market: { index: 2n, pool: POOL, vault: VAULT, state: poolState(now), mintsPaused: false, inventory: 500_000n * E18,
-      circulating: 220_000n * E18, taxSplit: [3_000, 5_000, 2_000], dollarToken: SUSD },
-    stability: { depositOf: 1_000n * E18, pendingOf: [2n * E17, 15n * E18, 3n * E16] },
-    balances: { [STOCK.toLowerCase()]: 50n * E18, [TOKEN.toLowerCase()]: 400n * E18, [SUSD.toLowerCase()]: 200n * E18,
-      [USD_QUOTE.toLowerCase()]: 10_000n * E18 },
+    markets,
+    started: true,
+    sale: saleOf(now),
+    mine: { lots: 5n, claimed: false, claimable: 0n, refundable: 0n },
+    launchedCoin: false,
+    reward: { reserve, rate, start: now - 86_400n, end: now + 1_000n * 86_400n, lastDrip: now - 3_600n, markets: [POOL, POOL2],
+      weightsBps: [6_000, 4_000], releasable: rate * 3_600n },
+    balances: Object.fromEntries([[STOCK.toLowerCase(), 50n * E18], [STOCKS[1].stock.toLowerCase(), 50n * E18],
+      [FREE_STOCK.toLowerCase(), 50n * E18], [COIN.toLowerCase(), 5n * STAKE]]),
     bnb: 5n * E18,
-    symbols: { [STOCK.toLowerCase()]: "mNVDAB", [TOKEN.toLowerCase()]: "TSLA2X", [SUSD.toLowerCase()]: "sUSD", [USD_QUOTE.toLowerCase()]: "USD" },
+    symbols: Object.fromEntries([...MARKETS.flatMap((m) => [[m.stock.toLowerCase(), m.symbol], [m.xToken.toLowerCase(), m.x],
+      [m.susd.toLowerCase(), "sUSD"]]), [COIN.toLowerCase(), "MORE"], [FREE_STOCK.toLowerCase(), "mAAPLB"], [USDT.toLowerCase(), "USDT"]]),
+    decimals: { [USDT.toLowerCase()]: 6 },
+    // Stocks of the RiskConfig list, a fresh market opened through createMarket, and the settled books by pool.
+    stocks: STOCKS.map((x) => ({ ...x })),
+    opened: {},
+    settlements: {},
+    settings: { launchStake: STAKE, closeNotice: 7n * 86_400n, brokenNotice: 86_400n, inactiveValueUsd: 1_000n * E18,
+      inactivePeriod: 14n * 86_400n, staleFeedPeriod: 14n * 86_400n, underbackedPeriod: 86_400n },
+    // StabilityPool withdrawal delay (0 = none) and the caller's pending request.
+    delay: { delay: 0n, amount: 0n, readyAt: 0n },
+    owed: 0n,
     allowance: 10n ** 30n,
-    tokenAllowance: 10n ** 30n,
+    allowed: {},
     lens: { allowed: {}, hang: new Set(), fail: new Set() },
     hangAll: false,
     failAll: false,
   };
 }
 
+const marketAt = (w, pool) => w.markets.find((m) => m.pool.toLowerCase() === String(pool).toLowerCase());
+
 const DOLLAR_MINT_FEE_BPS = 10n;
-const lensOut = (w, fn, amount) => {
-  const s = w.market.state;
-  if (fn === "quoteMintLeverage") { const fee = (amount * 40n) / 10_000n; return [((amount - fee) * s.price) / s.nav, fee]; }
-  if (fn === "quoteRedeemLeverage") { const gross = (amount * s.nav) / s.price; const fee = (gross * 40n) / 10_000n; return [gross - fee, fee]; }
-  // sUSD mint fee: the default 10 bps of the gross sUSD, rounded up as LeveragePool does (sOut is net of it).
-  if (fn === "quoteMintDollar") { const gross = (amount * s.price) / E18; const fee = (gross * DOLLAR_MINT_FEE_BPS + 9_999n) / 10_000n; return [gross - fee, fee]; }
-  if (fn === "quoteRedeemDollar") return [(amount * E18) / s.price, 0n];
-  if (fn === "quoteRedeemPair") return [(amount * s.dollarSupply) / s.leverageSupply, (amount * s.collateral) / s.leverageSupply, 0n, 0n];
+/** Lens quote results (without the gate and age fields) for a market and amount. */
+export function lensOut(w, pool, fn, amount) {
+  const v = marketAt(w, pool).view;
+  if (fn === "quoteLeverageAfterMintLeverage") {
+    // Leverage after the deposit: exposure over equity, fee taken, sUSD supply unchanged.
+    const net = amount - (amount * 40n) / 10_000n;
+    return [(((v.collateral + net) * v.price) / E18 * E18) / ((v.nav * v.leverageSupply) / E18 + (net * v.price) / E18)];
+  }
+  if (fn === "quoteLeverageAfterMintDollar") {
+    const gross = (amount * v.price) / E18; const out = gross - (gross * DOLLAR_MINT_FEE_BPS + 9_999n) / 10_000n;
+    return [(((v.collateral + amount) * v.price) / E18 * E18) / ((v.nav * v.leverageSupply) / E18 + (amount * v.price) / E18 - out)];
+  }
+  if (fn === "quoteMintLeverage") { const fee = (amount * 40n) / 10_000n; return [((amount - fee) * v.price) / v.nav, fee]; }
+  if (fn === "quoteRedeemLeverage") { const gross = (amount * v.nav) / v.price; const fee = (gross * 40n) / 10_000n; return [gross - fee, fee]; }
+  // sUSD mint fee: 10 bps of the gross sUSD, rounded up as LeveragePool does (sOut is net of it).
+  if (fn === "quoteMintDollar") { const gross = (amount * v.price) / E18; const fee = (gross * DOLLAR_MINT_FEE_BPS + 9_999n) / 10_000n; return [gross - fee, fee]; }
+  if (fn === "quoteRedeemDollar") return [(amount * E18) / v.price, 0n];
+  if (fn === "quoteRedeemPair") return [(amount * v.dollarSupply) / v.leverageSupply, (amount * v.collateral) / v.leverageSupply, 0n, 0n];
   return [0n];
-};
+}
 
 /** Answers one read. `target` is a root name or a resolver id; `key` is the resolver argument. */
 export function read(w, target, key, fn, args = []) {
-  const launchAt = (i) => {
-    const l = w.launches.find((x) => x.index === BigInt(i));
-    if (!l) throw new Error(`mock: no launcher ${i}`);
-    return l;
-  };
-  if (target === "factory") {
-    if (fn === "launcherCount") return BigInt(w.launches.length);
-    if (fn === "launcherAt") return launchAt(args[0]).launcher;
-    if (fn === "tokenAt") return launchAt(args[0]).token;
-    if (fn === "launcherOfToken") return w.launches.find((l) => l.token.toLowerCase() === String(args[0]).toLowerCase())?.launcher ?? NATIVE;
-    if (fn === "stockCount") return 1n;
-    if (fn === "stockAt") return STOCK;
-    if (fn === "tokenImpl") return IMPL;
-    if (fn === "minimums") return [30n * E18, 3n * E18, 2n * E18, 400_000n * E18];
-  }
-  if (target === "portal") {
-    if (fn === "SALT_LOCK_FEE") return 5n * 10n ** 15n;
-    if (fn === "launchQuoteConfig") return [true, 2_400n * E18];
-  }
-  if (target === "registry" && fn === "mintsPaused") return w.market.mintsPaused;
-  if (target === "config") {
-    if (fn === "isQuoteSupported" || fn === "hasRoute") return true;
-    if (fn === "quoteUsd") return [String(args[0]).toLowerCase() === STOCK.toLowerCase() ? 180n * E18 : 600n * E18, 0n];
+  if (target === "registry") {
+    if (fn === "marketCount") return BigInt(w.markets.length);
+    if (fn === "poolAt") return w.markets[Number(args[0])].pool;
+    if (fn === "poolOf") return marketAt(w, args[0])?.pool ?? NATIVE;
   }
   if (target === "lens") {
-    const amount = BigInt(args[1]);
-    const [a, b, c, d] = lensOut(w, fn, amount);
-    const allowed = w.lens.allowed[fn] ?? true;
-    if (fn === "quoteMintLeverage") return [a, b, allowed, 0n];
-    if (fn === "quoteRedeemLeverage") return [a, b, 0n, allowed, 0n];
-    if (fn === "quoteMintDollar") return [a, allowed, 0n, b];
-    if (fn === "quoteRedeemDollar") return [a, b, 0n];
+    const m = marketAt(w, args[0]);
+    if (!m) throw new Error(`mock: lens read of an unknown pool ${args[0]}`);
+    if (fn === "marketView") return m.view;
+    if (fn === "accountView") {
+      return String(args[1]).toLowerCase() === ME.toLowerCase() ? m.acct : { ...m.acct, leverageBalance: 0n, dollarBalance: 0n, stake: 0n };
+    }
+    if (fn === "depositStatus") return m.depStatus[args[1] ? "dollar" : "leverage"];
+    const [a, b, c, d] = lensOut(w, m.pool, fn, BigInt(args[1]));
+    if (fn === "quoteLeverageAfterMintLeverage" || fn === "quoteLeverageAfterMintDollar") return a;
+    const age = m.view.priceAge;
+    const mint = m.gates.mint && w.lens.allowed[fn] !== false;
+    if (fn === "quoteMintLeverage") return [a, b, mint, age];
+    if (fn === "quoteMintDollar") return [a, mint, age, b];
+    if (fn === "quoteRedeemLeverage") return [a, b, 0n, m.gates.redeemX && w.lens.allowed[fn] !== false, age];
+    if (fn === "quoteRedeemDollar") return [a, b, age];
     if (fn === "quoteRedeemPair") return [a, b, c, d];
   }
-  if (target === "launcher") {
-    const l = launchAt(key);
-    const mine = String(args[0] ?? "").toLowerCase() === ME.toLowerCase();
-    const acct = { leverageOf: "lev", dollarOf: "usd", withdrawableOf: "withdrawable", tokenClaimableOf: "tokens", stakeClaimableOf: "stake" };
-    if (fn in acct) return mine ? l.me[acct[fn]] : 0n;
-    if (fn === "status") return l.status;
-    if (fn in l) return l[fn];
+  if (target === "gateway") {
+    if (fn === "stockCount") return BigInt(w.stocks.length);
+    if (fn === "stockAt") return w.stocks[Number(args[0])].stock;
+    if (fn === "stockListed") return w.stocks.find((x) => x.stock.toLowerCase() === String(args[0]).toLowerCase())?.listed ?? false;
   }
-  if (target === "pool" && fn === "state") return w.market.state;
-  if (target === "vault") {
-    if (fn === "inventory" || fn === "circulating" || fn === "taxSplit" || fn === "dollarToken") return w.market[fn];
+  if (target === "marketFactory") {
+    if (fn === "coin") return COIN;
+    if (fn in w.settings) return w.settings[fn];
+    if (fn === "owed") return w.owed;
+    if (fn === "marketInfo") return (marketAt(w, args[0]) ?? { info: { creator: NATIVE, state: 0, reason: 0, stake: 0n, stock: NATIVE, tier: 0, closingAt: 0n,
+      settleAfter: 0n, inactiveSince: 0n, underbackedSince: 0n } }).info;
+    if (fn === "closeStatus") return marketAt(w, args[0]).cs;
+    if (fn === "marketOf") {
+      const [stock, tier] = [String(args[0]).toLowerCase(), Number(args[1])];
+      const hit = w.markets.find((m) => m.stock.toLowerCase() === stock && m.tier === tier && m.info.state !== 3);
+      return w.opened[`${stock}:${tier}`] ?? hit?.pool ?? NATIVE;
+    }
+  }
+  if (target === "settlementVault") {
+    const book = w.settlements[String(args[0]).toLowerCase()];
+    if (fn === "settlementOf") return book ?? { settled: false };
+    if (fn === "quoteClaim") {
+      if (!book) throw new Error("mock: NotSettled");
+      const [sIn, xIn] = [BigInt(args[1]), BigInt(args[2])];
+      return [(sIn * book.dollarStock) / book.dollarSupply + (xIn * book.leverageStock) / book.leverageSupply,
+        (sIn * book.dollarReserve) / book.dollarSupply + (xIn * book.leverageReserve) / book.leverageSupply];
+    }
   }
   if (target === "stability-pool") {
-    if (fn === "depositOf") return w.stability.depositOf;
-    if (fn === "pendingOf") return w.stability.pendingOf;
+    if (fn === "withdrawDelay") return w.delay.delay;
+    if (fn === "withdrawRequests") return [w.delay.amount, w.delay.readyAt];
   }
-  if (target === "market-token" && fn === "allowance") return w.tokenAllowance;
+  if (target === "coinFactory") {
+    if (fn === "launcher") return w.started ? LAUNCHER : NATIVE;
+    if (fn === "coin") return w.launchedCoin ? COIN : NATIVE;
+  }
+  if (target === "vaultFactory" && fn === "vaultOf") return w.launchedCoin ? VAULT : NATIVE;
+  if (target === "coin-launcher") {
+    if (fn === "saleInfo") return w.sale;
+    if (fn === "accountInfo") return w.mine;
+  }
+  if (target === "coin-vault" && fn === "rewardInfo") return w.reward;
+  if (["stock", "leverage-token", "dollar-token", "listed-stock", "market-coin"].includes(target) && fn === "allowance") return w.allowed[target] ?? w.allowance;
   throw new Error(`mock: no read ${target}.${fn}`);
 }
 
 /** Address a resolver handle stands for. */
 export function resolve(w, id, args) {
-  const i = BigInt(args[0] ?? 0n);
-  if (id === "launcher") return w.launches.find((l) => l.index === i)?.launcher ?? NATIVE;
-  if (id === "pool") return w.market.pool;
-  if (id === "vault") return w.market.vault;
-  if (id === "stability-pool") return SPOOL;
-  if (id === "market-token") return TOKEN;
+  if (id === "coin-launcher") return LAUNCHER;
+  if (id === "coin-vault") return VAULT;
+  if (id === "market-coin") return COIN;
+  if (id === "stability-pool") return addr("e1");
+  if (id === "listed-stock") return w.stocks[Number(args[0])].stock;
+  const m = marketAt(w, args[0]);
+  if (!m) throw new Error(`mock: no market ${args[0]}`);
+  if (id === "stock") return m.stock;
+  if (id === "leverage-token") return m.xToken;
+  if (id === "dollar-token") return m.susd;
   throw new Error(`mock: no resolver ${id}`);
 }
 
@@ -168,73 +237,263 @@ export function resolve(w, id, args) {
 // buttons must exist in that state (a [key, n] pair picks the n-th match, -1 the last); `absent` buttons
 // must not exist; `selectors` are CSS selectors that must match.
 // ---------------------------------------------------------------------------------------------
-const L = LAUNCHERS;
-const market = (w, patch) => Object.assign(w.market.state, patch);
-const at = (w, i, patch) => Object.assign(w.launches[i], patch);
+const view = (w, patch, i = 0) => Object.assign(w.markets[i].view, patch);
+const launched = (w) => {
+  w.launchedCoin = true;
+  w.sale = { ...w.sale, state: 1, lotsSold: w.sale.lotCount, coin: COIN };
+  w.mine = { lots: 5n, claimed: false, claimable: 5n * w.sale.tokensPerLot, refundable: 0n };
+};
+const soldOut = (w) => { w.sale = { ...w.sale, lotsSold: w.sale.lotCount, launchable: true }; };
+const failed = (w, state = 2) => {
+  w.sale = { ...w.sale, state, deadline: w.now - 3_600n };
+  w.mine = { lots: 5n, claimed: false, claimable: 0n, refundable: 5n * w.sale.lotPrice };
+};
+/** Deposits closed on market 0; `status` is the lens's named reason (4 price too old, 1 paused). */
+const closed = (w, patch = {}, status = 4) => {
+  w.markets[0].gates.mint = false;
+  w.markets[0].depStatus = { dollar: status, leverage: status };
+  view(w, patch);
+};
+const MARKET = `/market/${POOL}`;
+const DAYS = 86_400n;
+const me = (w) => { w.markets[0].info.creator = ME; };
+/** Market 0 closing: reason 1 creator, 2 inactive, 3 broken, 4 emergency. Deposits are off at the registry. */
+const closing = (w, reason = 1, ready = false) => {
+  const m = w.markets[0];
+  const settleAfter = ready ? w.now - 60n : w.now + 7n * DAYS;
+  m.info = { ...m.info, state: 2, reason, closingAt: w.now - 3_600n, settleAfter };
+  m.cs = { ...m.cs, state: 2, canRequestClose: false, canTakeOver: reason === 1 || reason === 2, canSettle: ready, settleAfter };
+  m.gates.mint = false;
+  m.depStatus = { dollar: 2, leverage: 2 };
+  view(w, { mintsPaused: true });
+};
+/** Market 0 settled at 180: 1,000 stock split 500 to the sUSD side and 500 to the leverage side (90,000 sUSD, 7,200 xSTOCK). */
+const settled = (w, book = {}) => {
+  const m = w.markets[0];
+  m.info = { ...m.info, state: 3, reason: 1, stake: 0n };
+  m.cs = { ...m.cs, state: 3, canRequestClose: false };
+  m.depStatus = { dollar: 3, leverage: 3 };
+  view(w, { settled: true, collateral: 0n, leverage: 0n, nav: 0n, backing: 0n, dollarMintRoom: 0n, leverageMintRoom: 0n, mintsPaused: true,
+    dollarRewardRate: 0n, stockRewardRate: 0n, extraRewardRate: 0n });
+  w.settlements[m.pool.toLowerCase()] = { settled: true, stock: m.stock, reserveAsset: NATIVE, dollarToken: m.susd, leverageToken: m.xToken,
+    reserveScale: 1n, price: 180n * E18, collateral: 1_000n * E18, reserve: 0n, dollarSupply: 90_000n * E18, leverageSupply: 7_200n * E18,
+    dollarStock: 500n * E18, dollarReserve: 0n, leverageStock: 500n * E18, leverageReserve: 0n, dollarClaimed: 0n, leverageClaimed: 0n, ...book };
+};
+const delay = (w, patch) => { w.delay = { delay: 3_600n, amount: 0n, readyAt: 0n, ...patch }; };
 
 export const FIXTURES = [
   { name: "home-live", path: "/", wallet: "guest",
-    expect: { texts: ["markets.title", "stat.nav", "zone.in", "card.target"], absentTexts: ["chip.mintClosed", "load.error"],
-      enabled: ["wallet.connect", ["nav.create", 0]] } },
-  { name: "home-raising", path: "/", wallet: "connected", setup: (w) => { w.launches = w.launches.filter((l) => l.status !== 3n); },
-    expect: { texts: ["card.deadline", "launch.matched", "status.raising"], absentTexts: ["empty.markets"] } },
-  { name: "home-empty", path: "/", wallet: "connected", setup: (w) => { w.launches = []; },
-    expect: { texts: ["empty.markets"], absentTexts: ["load.error"] } },
+    expect: { texts: ["coin.title", "coin.progress", "stat.leverageNow", "stat.pays", "stat.roomDollar", "stat.roomLeverage", "chip.open", "risk.upgrade"],
+      absentTexts: ["chip.closed", "load.error", "home.empty", "state.closing", "state.settled"],
+      enabled: ["wallet.connect", ["nav.coin", 0], "coin.open", "home.create"] } },
+  { name: "home-coin-launched", path: "/", wallet: "connected", setup: launched,
+    expect: { texts: ["coin.rate", "coin.reserve", "sale.launched"], absentTexts: ["coin.progress"], enabled: ["coin.open"] } },
+  { name: "home-coin-failed", path: "/", wallet: "connected", setup: (w) => failed(w),
+    expect: { texts: ["coin.endedHint", "sale.failed"] } },
+  { name: "home-coin-not-started", path: "/", wallet: "guest", setup: (w) => { w.started = false; },
+    expect: { texts: ["coin.notStarted", "stat.leverageNow"] } },
+  { name: "home-empty", path: "/", wallet: "connected", setup: (w) => { w.markets = []; },
+    expect: { texts: ["home.empty"], absentTexts: ["load.error"] } },
   { name: "home-loading", path: "/", wallet: "guest", setup: (w) => { w.hangAll = true; },
-    expect: { selectors: ["[aria-busy='true']"], absentTexts: ["load.error", "empty.markets"] } },
+    expect: { selectors: ["[aria-busy='true']"], absentTexts: ["load.error", "home.empty"] } },
   { name: "home-read-failed", path: "/", wallet: "guest", setup: (w) => { w.failAll = true; },
     expect: { texts: ["load.error"], enabled: ["load.retry"] } },
-  // Finding 6: a price that was never set shows "no price", not an age of ~1.7e9 s.
-  { name: "home-never-priced", path: "/", wallet: "guest",
-    setup: (w) => market(w, { priceUpdatedAt: 0n, mintPriceFresh: false, redeemPriceFresh: false }),
-    expect: { texts: ["chip.stale", "chip.mintClosed", "stat.priceNever"] } },
-  { name: "launch-escrow", path: `/launch/${L[0]}`, wallet: "connected",
-    expect: { texts: ["rule.open", "launch.withdrawable", "status.raising"], enabled: ["action.withdraw"], disabled: ["action.escrow"],
-      absent: ["action.open", "action.abort"] } },
-  { name: "launch-ready-open", path: `/launch/${L[1]}`, wallet: "connected",
-    expect: { texts: ["launch.canOpen", "status.ready"], enabled: ["action.open"], absent: ["action.abort", "action.escrow"] } },
-  { name: "launch-ready-wait", path: `/launch/${L[1]}`, wallet: "connected", setup: (w) => at(w, 1, { canOpen: false, openBlocker: 12n }),
-    expect: { texts: ["blocker.12", "blocker.waitPrice"], disabled: ["action.open"], absent: ["action.abort"] } },
-  { name: "launch-ready-confirm-price", path: `/launch/${L[1]}`, wallet: "connected", setup: (w) => at(w, 1, { canOpen: false, openBlocker: 5n }),
-    expect: { texts: ["blocker.5"], enabled: ["action.open"], absent: ["action.abort"] } },
-  { name: "launch-ready-abort", path: `/launch/${L[1]}`, wallet: "connected", setup: (w) => at(w, 1, { canOpen: false, openBlocker: 15n }),
-    expect: { texts: ["blocker.15"], enabled: ["action.abort"], disabled: ["action.open"] } },
-  { name: "launch-opened-dollar", path: `/launch/${L[2]}`, wallet: "connected",
-    setup: (w) => at(w, 2, { me: { lev: 0n, usd: 100n * E18, withdrawable: 0n, tokens: 0n, stake: 100n * E18 } }),
-    expect: { texts: ["launch.myStake", "status.live"], enabled: ["action.claimLaunch", "action.trade"], absent: ["action.withdraw"] } },
-  { name: "launch-failed", path: `/launch/${L[3]}`, wallet: "connected",
-    expect: { texts: ["status.ended", "launch.withdrawable"], enabled: ["action.withdraw"], absent: ["action.open", "action.escrow"] } },
-  { name: "trade-live", path: `/market/${TOKEN}`, wallet: "connected",
-    expect: { texts: ["stat.circulating", "me.staked", "fee.mint", "risk.upgrade"], absentTexts: ["stat.mintClosed", "stat.redeemWaiting"],
-      disabled: [["action.add", -1]], enabled: ["tab.usd", "tab.pair"] } },
-  { name: "trade-guest", path: `/market/${TOKEN}`, wallet: "guest",
-    expect: { texts: ["wallet.needed"], enabled: [["wallet.connect", 0]], disabled: [["action.add", -1]] } },
-  { name: "trade-mints-paused", path: `/market/${TOKEN}`, wallet: "connected", setup: (w) => { w.market.mintsPaused = true; },
-    expect: { texts: ["stat.mintClosed"], absentTexts: ["stat.redeemWaiting"] } },
-  // Finding 2: inventory used up or leverage under the buy line closes 1:1 mints before any click.
-  { name: "trade-inventory-out", path: `/market/${TOKEN}`, wallet: "connected", setup: (w) => { w.market.inventory = 0n; },
-    expect: { texts: ["stat.mintClosed"] } },
-  { name: "trade-below-buy-line", path: `/market/${TOKEN}`, wallet: "connected", setup: (w) => market(w, { leverage: 18n * E17, zone: 2 }),
-    expect: { texts: ["stat.mintClosed", "zone.buy"] } },
-  { name: "trade-never-priced", path: `/market/${TOKEN}`, wallet: "connected",
-    setup: (w) => market(w, { priceUpdatedAt: 0n, mintPriceFresh: false, redeemPriceFresh: false }),
-    expect: { texts: ["stat.priceNever", "stat.mintClosed", "stat.redeemWaiting"] } },
-  { name: "trade-price-hours", path: `/market/${TOKEN}`, wallet: "connected",
-    setup: (w) => market(w, { priceUpdatedAt: w.now - 3n * 3_600n, mintPriceFresh: false }),
-    expect: { texts: ["stat.priceAgeH", "stat.mintClosed"] } },
-  { name: "trade-price-jump", path: `/market/${TOKEN}`, wallet: "connected", setup: (w) => market(w, { priceJumpPending: true }),
-    expect: { texts: ["stat.priceJump", "stat.mintClosed", "stat.redeemWaiting"] } },
-  { name: "trade-wrong-network", path: `/market/${TOKEN}`, wallet: "wrong-network",
-    expect: { texts: ["stat.circulating"], enabled: [["wallet.switch", -1]], disabled: [["action.add", -1]] } },
-  { name: "trade-not-found", path: `/market/${`0x${"99".repeat(18)}7777`}`, wallet: "guest",
+  // The price feed has hours: an old price shows its age and the deposit chip says closed.
+  { name: "home-old-price", path: "/", wallet: "guest", setup: (w) => closed(w, { priceAge: 3n * 3_600n }),
+    expect: { texts: ["chip.closed", "stat.priceAgeH", "chip.open"] } },
+  { name: "home-paused", path: "/", wallet: "guest", setup: (w) => closed(w, { mintsPaused: true }, 1), expect: { texts: ["chip.paused"] } },
+  // A price that was never set shows "no price", not an age of 1e77 seconds.
+  { name: "home-never-priced", path: "/", wallet: "guest", setup: (w) => closed(w, { price: 0n, priceAge: MAX_AGE, leverage: 0n, nav: 0n }),
+    expect: { texts: ["stat.priceNever", "chip.closed"] } },
+  { name: "market-live", path: MARKET, wallet: "connected",
+    expect: { texts: ["stat.leverageNow", "stat.cap", "stat.pays", "stat.priceAge", "note.floats", "note.discount", "about.dollar", "me.staked",
+      "confirm.levAfter", "risk.upgrade", "addr.title", "close.title", "close.none"],
+    absentTexts: ["note.paused", "note.closed", "note.blocked", "load.error", "state.closingNote"], absent: ["close.request", "close.settle", "close.takeOver"],
+      disabled: [["action.earn", -1]], enabled: ["tab.withdraw", "tab.rewards", ["action.leverage", 0]] } },
+  { name: "market-guest", path: MARKET, wallet: "guest",
+    expect: { texts: ["wallet.needed", "note.floats"], enabled: [["wallet.connect", 0]], disabled: [["action.earn", -1]] } },
+  { name: "market-paused", path: MARKET, wallet: "connected", setup: (w) => closed(w, { mintsPaused: true }, 1),
+    expect: { texts: ["note.paused", "chip.paused"], absentTexts: ["note.closed"] } },
+  { name: "market-closed", path: MARKET, wallet: "connected", setup: (w) => closed(w),
+    expect: { texts: ["note.closed", "chip.closed"], absentTexts: ["note.paused"] } },
+  { name: "market-price-hours", path: MARKET, wallet: "connected", setup: (w) => closed(w, { priceAge: 3n * 3_600n }),
+    expect: { texts: ["stat.priceAgeH", "note.closed"] } },
+  { name: "market-never-priced", path: MARKET, wallet: "connected",
+    setup: (w) => closed(w, { price: 0n, priceAge: MAX_AGE, leverage: 0n, nav: 0n }), expect: { texts: ["stat.priceNever", "note.closed"] } },
+  { name: "market-operator-blocked", path: MARKET, wallet: "connected", setup: (w) => { w.markets[0].acct.operatorBlocked = true; },
+    expect: { texts: ["note.blocked"], disabled: [["action.earn", -1]] } },
+  { name: "market-wrong-network", path: MARKET, wallet: "wrong-network",
+    expect: { texts: ["stat.leverageNow"], enabled: [["wallet.switch", -1]], disabled: [["action.earn", -1]] } },
+  { name: "market-not-found", path: `/market/${addr("99")}`, wallet: "guest",
     expect: { texts: ["load.notFound"], absent: ["load.retry"] } },
+  { name: "coin-sale", path: "/coin", wallet: "connected",
+    expect: { texts: ["coin.about", "coin.lotPriceLabel", "coin.perLot", "coin.raise", "coin.timeLeft", "coin.myLots", "coin.buyLots", "coin.buyNote"],
+      enabled: ["coin.buy"], absent: ["coin.launch", "coin.fail", "coin.refund", "coin.claim"] } },
+  { name: "coin-sale-guest", path: "/coin", wallet: "guest",
+    expect: { texts: ["wallet.needed", "coin.buyLots"], disabled: ["coin.buy"], enabled: [["wallet.connect", 0]] } },
+  { name: "coin-sold-out", path: "/coin", wallet: "connected", setup: soldOut,
+    expect: { texts: ["coin.soldOut"], enabled: ["coin.launch"], absent: ["coin.buy", "coin.fail"] } },
+  { name: "coin-sold-out-not-launchable", path: "/coin", wallet: "connected", setup: (w) => { soldOut(w); w.sale.launchable = false; },
+    expect: { texts: ["coin.notLaunchable"], disabled: ["coin.launch"] } },
+  { name: "coin-sale-over-unsold", path: "/coin", wallet: "connected", setup: (w) => { w.sale.deadline = w.now - 60n; },
+    expect: { texts: ["coin.failable", "coin.ended"], enabled: ["coin.fail"], absent: ["coin.buy"] } },
+  { name: "coin-wallet-limit", path: "/coin", wallet: "connected", setup: (w) => { w.sale.maxLotsPerWallet = 5n; },
+    expect: { texts: ["coin.buyHint"], disabled: ["coin.buy"] } },
+  { name: "coin-failed", path: "/coin", wallet: "connected", setup: (w) => failed(w),
+    expect: { texts: ["coin.refundNote", "coin.refundable", "sale.failed"], enabled: ["coin.refund"], absent: ["coin.buy", "coin.launch"] } },
+  { name: "coin-cancelled", path: "/coin", wallet: "connected", setup: (w) => failed(w, 3),
+    expect: { texts: ["coin.refundNote", "sale.cancelled"], enabled: ["coin.refund"] } },
+  { name: "coin-launched", path: "/coin", wallet: "connected", setup: launched,
+    expect: { texts: ["coin.claimable", "coin.address", "coin.reserve", "coin.rate", "coin.releasable", "coin.markets", "coin.keeper", "sale.launched"],
+      enabled: ["coin.claim", "coin.drip", "coin.cycle"], absent: ["coin.buy", "coin.launch", "coin.refund"] } },
+  { name: "coin-launched-claimed", path: "/coin", wallet: "connected",
+    setup: (w) => { launched(w); w.mine = { lots: 5n, claimed: true, claimable: 0n, refundable: 0n }; },
+    expect: { texts: ["coin.claimable"], disabled: ["coin.claim"] } },
+  { name: "coin-not-started", path: "/coin", wallet: "connected", setup: (w) => { w.started = false; },
+    expect: { texts: ["coin.notStarted"], absent: ["coin.buy"] } },
+  { name: "coin-read-failed", path: "/coin", wallet: "connected", setup: (w) => { w.failAll = true; },
+    expect: { texts: ["load.error"], enabled: ["load.retry"] } },
   { name: "me", path: "/me", wallet: "connected",
-    expect: { texts: ["me.joined", "me.held", "me.created", "me.limit", "launch.withdrawable"] } },
-  { name: "me-guest", path: "/me", wallet: "guest", expect: { texts: ["wallet.needed"], absentTexts: ["me.joined"] } },
-  { name: "create", path: "/create", wallet: "connected",
-    expect: { texts: ["create.title", "create.step5", "cost.totalBnb", "create.err.image", "floor.ok"], disabled: ["create.submit"] } },
-  { name: "guide", path: "/guide", wallet: "guest", expect: { texts: ["guide.1.title", "guide.1.a", "guide.6.title"] } },
+    expect: { texts: ["me.markets", "me.lots", "me.staked", "me.walletSusd", "me.pending", "coin.myLots"] } },
+  { name: "me-launched-lots", path: "/me", wallet: "connected", setup: launched,
+    expect: { texts: ["coin.claimable", "coin.refundable"], enabled: ["coin.open"] } },
+  { name: "me-empty", path: "/me", wallet: "connected", setup: (w) => { w.markets = []; w.mine.lots = 0n; },
+    expect: { texts: ["me.none"], absentTexts: ["me.staked"] } },
+  { name: "me-guest", path: "/me", wallet: "guest", expect: { texts: ["wallet.needed"], absentTexts: ["me.markets"] } },
+  { name: "guide", path: "/guide", wallet: "guest",
+    expect: { texts: ["guide.1.title", "guide.1.a", "guide.6.title"], absentTexts: ["load.error"] } },
   { name: "not-found", path: "/nope/x", wallet: "guest", expect: { texts: ["notFound"], enabled: [["back.markets", -1]] } },
+
+  // ---- market states on home: closing and settled ----
+  { name: "home-closing", path: "/", wallet: "guest", setup: (w) => closing(w),
+    expect: { texts: ["state.closing", "reason.creator", "state.closingNote", "state.settleAt", "chip.open", "stat.leverageNow"], absentTexts: ["state.settled"] } },
+  { name: "home-closing-emergency", path: "/", wallet: "guest", setup: (w) => closing(w, 4),
+    expect: { texts: ["state.closing", "reason.emergency", "state.closingNote"] } },
+  { name: "home-settled", path: "/", wallet: "guest", setup: (w) => settled(w),
+    expect: { texts: ["state.settled", "state.settledNote", "chip.open"], absentTexts: ["state.closing", "load.error"] } },
+
+  // ---- the named reason a deposit is closed (MarketLens.depositStatus) ----
+  { name: "market-deposit-reason-closing", path: MARKET, wallet: "connected", setup: (w) => closing(w),
+    expect: { texts: ["state.closing", "reason.creator", "state.closingNote", "state.settleAt", "close.takeOverAbout", "close.settleAbout",
+      "close.title", "close.coinBalance", "close.locked"], absentTexts: ["note.closed", "note.paused", "close.none"],
+      enabled: ["close.takeOver", "tab.withdraw", "tab.deposit"], absent: ["close.request", "close.settle", "close.flag", "action.earn", "action.leverage"] } },
+
+  // ---- closing actions, each only when the contract would accept it ----
+  { name: "market-close-creator", path: MARKET, wallet: "connected", setup: me,
+    expect: { texts: ["close.requestAbout", "close.title"], enabled: ["close.request"], absent: ["close.flag", "close.inactive", "close.broken", "close.takeOver", "close.settle"],
+      absentTexts: ["close.none"] } },
+  { name: "market-close-not-creator", path: MARKET, wallet: "connected",
+    expect: { absent: ["close.request"], texts: ["close.none"] } },
+  { name: "market-close-guest", path: MARKET, wallet: "guest", setup: me,
+    expect: { absent: ["close.request"], texts: ["close.none"] } },
+  { name: "market-close-inactive-unflagged", path: MARKET, wallet: "connected",
+    setup: (w) => { Object.assign(w.markets[0].cs, { inactiveNow: true, valueUsd: 500n * E18 }); },
+    expect: { texts: ["close.inactiveNow", "close.notFlagged", "close.anyone"], enabled: ["close.flag"], absent: ["close.inactive", "close.unflag", "close.broken"],
+      absentTexts: ["close.none"] } },
+  { name: "market-close-inactive-ready", path: MARKET, wallet: "connected",
+    setup: (w) => { Object.assign(w.markets[0].cs, { inactiveNow: true, inactiveReady: true, valueUsd: 500n * E18 }); w.markets[0].info.inactiveSince = w.now - 15n * DAYS; },
+    expect: { texts: ["close.inactiveNow", "close.flaggedAt"], enabled: ["close.inactive"], absent: ["close.flag", "close.request"] } },
+  { name: "market-close-flag-waiting", path: MARKET, wallet: "connected",
+    setup: (w) => { Object.assign(w.markets[0].cs, { inactiveNow: true, valueUsd: 500n * E18 }); w.markets[0].info.inactiveSince = w.now - 2n * DAYS; },
+    expect: { texts: ["close.flaggedAt"], absent: ["close.inactive", "close.flag", "close.unflag"] } },
+  { name: "market-close-unflag", path: MARKET, wallet: "connected", setup: (w) => { w.markets[0].info.inactiveSince = w.now - 2n * DAYS; },
+    expect: { enabled: ["close.unflag"], absent: ["close.flag", "close.inactive"], absentTexts: ["close.none"] } },
+  { name: "market-close-underbacked", path: MARKET, wallet: "connected",
+    setup: (w) => { Object.assign(w.markets[0].cs, { underbackedNow: true, valueUsd: 80_000n * E18 }); },
+    expect: { texts: ["close.underbackedNow", "close.notFlagged"], enabled: ["close.flag"], absent: ["close.broken"] } },
+  { name: "market-close-underbacked-ready", path: MARKET, wallet: "connected",
+    setup: (w) => { Object.assign(w.markets[0].cs, { underbackedNow: true, brokenReady: true, valueUsd: 80_000n * E18 }); w.markets[0].info.underbackedSince = w.now - 2n * DAYS; },
+    expect: { texts: ["close.underbackedNow", "close.flaggedAt"], enabled: ["close.broken"], absent: ["close.flag"] } },
+  { name: "market-close-delisted", path: MARKET, wallet: "connected",
+    setup: (w) => { Object.assign(w.markets[0].cs, { delisted: true, brokenReady: true }); },
+    expect: { texts: ["close.delisted"], enabled: ["close.broken"] } },
+  { name: "market-close-stale-feed", path: MARKET, wallet: "connected",
+    setup: (w) => { Object.assign(w.markets[0].cs, { stale: true, brokenReady: true, priceAge: 15n * DAYS }); },
+    expect: { texts: ["close.stale"], enabled: ["close.broken"] } },
+  { name: "market-closing-creator-view", path: MARKET, wallet: "connected", setup: (w) => { me(w); closing(w); },
+    expect: { texts: ["state.closing", "close.takeOverAbout"], enabled: ["close.takeOver"], absent: ["close.request", "close.settle"] } },
+  { name: "market-closing-ready", path: MARKET, wallet: "connected", setup: (w) => closing(w, 1, true),
+    expect: { texts: ["close.settleAbout", "state.closing"], enabled: ["close.settle", "close.takeOver"], absentTexts: ["close.none"] } },
+  { name: "market-closing-broken", path: MARKET, wallet: "connected", setup: (w) => { closing(w, 3); Object.assign(w.markets[0].cs, { delisted: true }); },
+    expect: { texts: ["reason.broken", "close.delisted", "state.closingNote"], absent: ["close.takeOver", "close.settle", "close.request"] } },
+  { name: "market-closing-shorten", path: MARKET, wallet: "connected",
+    setup: (w) => { closing(w); Object.assign(w.markets[0].cs, { delisted: true, brokenReady: true }); },
+    expect: { texts: ["close.delisted"], enabled: ["close.broken", "close.takeOver"] } },
+  { name: "market-closing-emergency", path: MARKET, wallet: "connected", setup: (w) => closing(w, 4),
+    expect: { texts: ["reason.emergency", "state.closingNote", "close.settleAbout"], absent: ["close.takeOver", "close.request", "close.settle"] } },
+  { name: "market-closing-no-coin", path: MARKET, wallet: "connected", setup: (w) => { closing(w); w.balances[COIN.toLowerCase()] = 0n; },
+    expect: { texts: ["close.takeOverAbout", "err.balance"], disabled: ["close.takeOver"] } },
+  { name: "market-closing-withdraw", path: MARKET, wallet: "connected", setup: (w) => closing(w),
+    expect: { texts: ["about.unstake"], enabled: [["action.redeemX", 0], ["action.pair", 0], ["action.sell", 0]] } },
+
+  // ---- a settled market: what each token is worth, unstake, claim ----
+  { name: "market-settled", path: MARKET, wallet: "connected", setup: (w) => settled(w),
+    expect: { texts: ["state.settled", "state.settledNote", "settle.title", "settle.about", "settle.eachSusd", "settle.eachX", "settle.claimNow", "settle.claimAll",
+      "settle.unstakeFirst", "settle.noDeadline", "confirm.spender", "tab.rewards", "me.staked"],
+    absentTexts: ["stat.leverageNow", "close.title", "load.error", "note.floats"], enabled: ["settle.unstake", "settle.claim", "tab.rewards"],
+    absent: ["tab.deposit", "tab.withdraw", "action.earn", "action.leverage", "close.request", "close.settle"],
+    raw: { present: ["0.005555 mNVDAB", "0.069444 mNVDAB"] } } },
+  { name: "market-settled-guest", path: MARKET, wallet: "guest", setup: (w) => settled(w),
+    expect: { texts: ["settle.title", "settle.eachSusd", "wallet.needed"], disabled: ["settle.claim"], absent: ["settle.unstake"], absentTexts: ["settle.unstakeFirst"] } },
+  { name: "market-settled-unstaked", path: MARKET, wallet: "connected", setup: (w) => { settled(w); w.markets[0].acct.stake = 0n; },
+    expect: { texts: ["settle.claimNow"], enabled: ["settle.claim"], absent: ["settle.unstake"], absentTexts: ["settle.unstakeFirst", "settle.claimAll", "settle.nothing"] } },
+  { name: "market-settled-nothing", path: MARKET, wallet: "connected",
+    setup: (w) => { settled(w); Object.assign(w.markets[0].acct, { stake: 0n, dollarBalance: 0n, leverageBalance: 0n }); },
+    expect: { texts: ["settle.nothing"], disabled: ["settle.claim"], absent: ["settle.unstake"] } },
+  { name: "market-settled-underbacked", path: MARKET, wallet: "connected",
+    setup: (w) => settled(w, { dollarStock: 1_000n * E18, leverageStock: 0n }),
+    expect: { texts: ["settle.underbacked", "settle.eachSusd"], enabled: ["settle.claim"] } },
+  { name: "market-settled-reserve", path: MARKET, wallet: "connected",
+    setup: (w) => settled(w, { reserveAsset: USDT, reserveScale: 10n ** 12n, reserve: 90_000n * 10n ** 6n, dollarStock: 0n, dollarReserve: 90_000n * 10n ** 6n,
+      leverageStock: 1_000n * E18, leverageReserve: 0n }),
+    expect: { texts: ["settle.eachSusd"], raw: { present: ["1 USDT", "0.138888 mNVDAB"] }, enabled: ["settle.claim"] } },
+  { name: "market-settled-delay", path: MARKET, wallet: "connected", setup: (w) => { settled(w); delay(w); },
+    expect: { texts: ["settle.unstakeFirst"], enabled: ["action.requestUnstake"], absent: ["settle.unstake"] } },
+  { name: "market-settled-delay-waiting", path: MARKET, wallet: "connected", setup: (w) => { settled(w); delay(w, { amount: 1_000n * E18, readyAt: w.now + 1_800n }); },
+    expect: { texts: ["settle.unstakeFirst", "delay.waiting"], disabled: ["settle.unstake"] } },
+  { name: "market-settled-blocked", path: MARKET, wallet: "connected", setup: (w) => { settled(w); w.markets[0].acct.operatorBlocked = true; },
+    expect: { texts: ["note.blocked"], disabled: ["settle.unstake"], enabled: ["settle.claim"] } },
+  { name: "market-settled-wrong-network", path: MARKET, wallet: "wrong-network", setup: (w) => settled(w),
+    expect: { texts: ["settle.title"], enabled: [["wallet.switch", -1]], disabled: ["settle.claim"] } },
+
+  // ---- `/create`: open a market by locking the coin ----
+  { name: "create", path: "/create", wallet: "connected",
+    expect: { texts: ["create.title", "create.intro", "create.stock", "create.tier", "create.exists", "create.stakeTitle", "create.stakeNeeded", "create.stakeAbout",
+      "close.coinBalance", "create.depositTitle", "create.levStock", "create.dolStock", "create.receive", "create.reviewLock",
+      "create.reviewDeposit", "confirm.spender", "risk.upgrade"],
+    absentTexts: ["create.noStocks", "create.allTaken", "create.coinShort", "load.error"], enabled: ["create.view"],
+    disabled: ["create.open"], absent: ["wallet.connect"], raw: { present: ["mNVDAB", "mTSLAB", "mAAPLB", "1.5x", "2x"], absent: ["mOLDB"] } } },
+  { name: "create-guest", path: "/create", wallet: "guest",
+    expect: { texts: ["wallet.needed", "create.title", "create.stakeNeeded"], disabled: ["create.open"], enabled: [["wallet.connect", 0]] } },
+  { name: "create-wrong-network", path: "/create", wallet: "wrong-network",
+    expect: { texts: ["create.title"], enabled: [["wallet.switch", -1]], disabled: ["create.open"] } },
+  { name: "create-no-stocks", path: "/create", wallet: "connected", setup: (w) => { w.stocks = []; },
+    expect: { texts: ["create.noStocks"], absentTexts: ["create.stakeTitle", "load.error"], absent: ["create.open"] } },
+  { name: "create-all-taken", path: "/create", wallet: "connected", setup: (w) => { w.stocks = [w.stocks[0]]; w.opened[`${w.stocks[0].stock.toLowerCase()}:0`] = POOL2; },
+    expect: { texts: ["create.allTaken"], disabled: ["create.open"] } },
+  { name: "create-coin-short", path: "/create", wallet: "connected", setup: (w) => { w.balances[COIN.toLowerCase()] = STAKE - 1n; },
+    expect: { texts: ["create.coinShort"], disabled: ["create.open"] } },
+  { name: "create-loading", path: "/create", wallet: "guest", setup: (w) => { w.hangAll = true; },
+    expect: { selectors: ["[aria-busy='true']"], absentTexts: ["load.error", "create.noStocks"] } },
+  { name: "create-read-failed", path: "/create", wallet: "guest", setup: (w) => { w.failAll = true; },
+    expect: { texts: ["load.error"], enabled: ["load.retry"] } },
+
+  // ---- `/me`: states, settlement claims, markets I opened, owed stake ----
+  { name: "me-opened", path: "/me", wallet: "connected",
+    expect: { texts: ["me.opened", "close.locked"], absentTexts: ["me.owed"], absent: ["me.withdrawOwed"] } },
+  { name: "me-owed", path: "/me", wallet: "connected", setup: (w) => { w.owed = 5n * E18; },
+    expect: { texts: ["me.owed", "me.owedAbout"], enabled: ["me.withdrawOwed"] } },
+  { name: "me-closing", path: "/me", wallet: "connected", setup: (w) => closing(w),
+    expect: { texts: ["state.closing", "reason.creator", "state.closingNote", "state.settleAt"], absentTexts: ["state.settled"] } },
+  { name: "me-settled", path: "/me", wallet: "connected", setup: (w) => settled(w),
+    expect: { texts: ["state.settled", "settle.title", "settle.eachSusd", "settle.claimNow", "settle.unstakeFirst"], enabled: ["settle.unstake", "settle.claim"] } },
+  { name: "me-settled-nothing-held", path: "/me", wallet: "connected",
+    setup: (w) => { settled(w); Object.assign(w.markets[0].acct, { stake: 0n, dollarBalance: 0n, leverageBalance: 0n, pendingReward: 0n, pendingStock: 0n, pendingExtra: 0n }); },
+    expect: { absentTexts: ["settle.title"], absent: ["settle.claim"] } },
+
+  // ---- guide ----
+  { name: "guide-open-market", path: "/guide", wallet: "guest",
+    expect: { texts: ["guide.7.title", "guide.8.title"] } },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -243,75 +502,229 @@ export const FIXTURES = [
 // `calls` lists [method, functionName?, args?] that must have been made; `noCalls` lists methods that must not.
 // ---------------------------------------------------------------------------------------------
 const AMOUNT = 'input[placeholder="0.0"]';
-const DECIMAL = 'input[inputmode="decimal"]';
-/** Minimum out the Mini App must send for a 1-token leverage add: the fresh quote less 0.5%. */
-function addMinOut() {
-  const w = makeWorld(0);
-  const s = w.market.state;
-  const amount = E18;
-  const fee = (amount * 40n) / 10_000n;
-  const out = ((amount - fee) * s.price) / s.nav;
-  return ((out * 9_950n) / 10_000n).toString();
-}
-
-/** Fee line the Mini App must show for a 1-bStock dollar deposit: the lens fee in sUSD and its 0.1% rate. */
-function depositFeeText() {
-  const w = makeWorld(0);
-  const [, fee] = lensOut(w, "quoteMintDollar", E18);
-  const whole = fee / E18, frac = (fee % E18).toString().padStart(18, "0").slice(0, 4).replace(/0+$/, "");
-  return `${whole}${frac ? `.${frac}` : ""} sUSD · `;
-}
+const LOTS = 'input[placeholder="1"]';
+/** The minimum the Mini App must send: the fresh quote less 0.5%. */
+const min = (v) => ((v * 9_950n) / 10_000n).toString();
+const q = (fn, amount) => lensOut(makeWorld(0), POOL, fn, amount);
+const TEN = (10n * E18).toString();
+const ONE = E18.toString();
+const withdraw = (action, amount = "10") => [{ click: "tab.withdraw" }, { click: [action, 0] }, { fill: [AMOUNT, 0, amount] }, { wait: 300 }];
+const submit = (action) => ({ click: [action, -1] });
 
 export const FLOWS = [
-  { name: "trade-add", path: `/market/${TOKEN}`, wallet: "connected",
-    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, { click: ["action.add", -1] }, { check: 0 }, { click: "risk.continue" },
-      { click: ["action.add", -1] }, { wait: 400 }],
-    calls: [["simulateContract", "depositLeverage", [null, E18.toString(), addMinOut()]], ["writeContract", "depositLeverage"], ["waitForTx"]],
-    noCalls: ["approveErc20"], expect: { texts: ["tx.success"] } },
-  // Finding 0: while the quote for a new amount is loading (or failed), the old quote is not used.
-  { name: "trade-stale-quote", path: `/market/${TOKEN}`, wallet: "connected",
-    setup: (w) => { w.lens.hang.add((1000n * E18).toString()); },
-    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, { fill: [AMOUNT, 0, "1000"] }, { wait: 300 }],
-    expect: { disabled: [["action.add", -1]] }, noCalls: ["simulateContract", "approveErc20"] },
-  { name: "trade-failed-quote", path: `/market/${TOKEN}`, wallet: "connected",
-    setup: (w) => { w.lens.fail.add((1000n * E18).toString()); },
-    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, { fill: [AMOUNT, 0, "1000"] }, { wait: 300 }],
-    expect: { disabled: [["action.add", -1]] }, noCalls: ["simulateContract", "approveErc20"] },
-  // Finding 20: a dollar deposit quotes the sUSD mint fee from the lens (amount in sUSD, rate fee / (out + fee)).
-  { name: "trade-deposit-fee", path: `/market/${TOKEN}`, wallet: "connected",
-    steps: [{ click: "tab.usd" }, { fill: [AMOUNT, 0, "1"] }, { wait: 300 }],
-    expect: { texts: ["fee.dollarMint"], raw: { present: [depositFeeText(), "0.1%"] }, enabled: [["action.deposit", -1]] },
+  // Deposit to sUSD: exact-amount approval to the gateway through the stock handle, then the gateway call with the quoted minimum.
+  { name: "deposit-dollar", path: MARKET, wallet: "connected", setup: (w) => { w.allowance = 0n; },
+    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, submit("action.approve"), { wait: 500 }],
+    calls: [["simulateContract", "approve", [GATEWAY, ONE]], ["simulateContract", "depositDollar", [POOL, ONE, min(q("quoteMintDollar", E18)[0])]],
+      ["writeContract", "depositDollar"], ["waitForTx"]],
+    expect: { texts: ["tx.success"] } },
+  { name: "deposit-dollar-quote", path: MARKET, wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }],
+    expect: { texts: ["confirm.minOut", "fee.taken", "confirm.levAfter"], raw: { present: ["≈ 2x", "0.1%"] }, enabled: [["action.earn", -1]] },
     noCalls: ["simulateContract"] },
-  // Finding 1: a blocked action shows its reason and sends no approval.
-  { name: "trade-deposit-blocked", path: `/market/${TOKEN}`, wallet: "connected",
-    setup: (w) => { w.lens.allowed.quoteMintDollar = false; w.allowance = 0n; },
-    steps: [{ click: "tab.usd" }, { fill: [AMOUNT, 0, "1"] }, { wait: 300 }],
-    expect: { texts: ["gate.blocked"], disabled: [["action.approve", -1]] }, noCalls: ["approveErc20", "simulateContract"] },
-  { name: "trade-pair-short", path: `/market/${TOKEN}`, wallet: "connected",
-    setup: (w) => { w.stability.depositOf = 0n; w.balances[SUSD.toLowerCase()] = 0n; },
-    steps: [{ click: "tab.pair" }, { fill: [AMOUNT, 0, "10"] }, { wait: 300 }],
-    expect: { texts: ["hint.pairSusd"], disabled: [["action.pairExit", -1]] }, noCalls: ["simulateContract"] },
-  // Finding 8 (and the same cap on escrow and top-up): amounts over the manifest caps are refused before signing.
-  { name: "create-value-cap", path: "/create", wallet: "connected",
-    steps: [{ fill: [DECIMAL, 3, "200"] }, { wait: 200 }],
-    expect: { texts: ["create.err.value"], disabled: ["create.submit"] } },
-  { name: "escrow-approval-cap", path: `/launch/${L[0]}`, wallet: "connected",
-    steps: [{ fill: [AMOUNT, 0, "200000"] }, { wait: 200 }],
-    expect: { texts: ["cap.approval"] }, noCalls: ["approveErc20"] },
-  { name: "launch-open", path: `/launch/${L[1]}`, wallet: "connected",
-    steps: [{ click: "action.open" }, { wait: 300 }],
-    calls: [["simulateContract", "open"], ["writeContract", "open"], ["waitForTx"]], expect: { texts: ["tx.success"] } },
-  { name: "launch-claim-stake", path: `/launch/${L[2]}`, wallet: "connected",
-    setup: (w) => at(w, 2, { me: { lev: 0n, usd: 100n * E18, withdrawable: 0n, tokens: 0n, stake: 100n * E18 } }),
-    steps: [{ click: "action.claimLaunch" }, { wait: 300 }],
-    calls: [["simulateContract", "settle", [ME]], ["writeContract", "settle"]], expect: { texts: ["tx.success"] } },
-  { name: "wallet-rejected", path: `/launch/${L[1]}`, wallet: "connected", setup: (w) => { w.reject = true; },
-    steps: [{ click: "action.open" }, { wait: 300 }], expect: { texts: ["tx.rejected"] } },
-  // Finding 3: common reverts are explained in the user's language; unknown ones show the generic text, never the raw name.
-  { name: "revert-mapped", path: `/launch/${L[1]}`, wallet: "connected", setup: (w) => { w.revert = "WrongStatus"; },
-    steps: [{ click: "action.open" }, { wait: 300 }], expect: { texts: ["err.wrongStatus"], raw: { absent: ["WrongStatus"] } } },
-  { name: "revert-unknown", path: `/launch/${L[1]}`, wallet: "connected", setup: (w) => { w.revert = "SomeNewError"; },
-    steps: [{ click: "action.open" }, { wait: 300 }], expect: { texts: ["err.other"], raw: { absent: ["SomeNewError"] } } },
-  { name: "route-trade", path: `/launch/${L[2]}`, wallet: "connected", steps: [{ click: "action.trade" }, { wait: 300 }],
-    calls: [["push", `/market/${TOKEN}`]], expect: { texts: ["stat.circulating"] } },
+  { name: "deposit-dollar-enough-allowance", path: MARKET, wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, submit("action.earn"), { wait: 400 }],
+    calls: [["simulateContract", "depositDollar", [POOL, ONE, min(q("quoteMintDollar", E18)[0])]], ["writeContract", "depositDollar"]],
+    noCalls: ["approveErc20"], expect: { texts: ["tx.success"] } },
+  // Deposit to leverage: risk dialog first, the quote shows the leverage after the deposit.
+  { name: "deposit-leverage", path: MARKET, wallet: "connected",
+    steps: [{ click: ["action.leverage", 0] }, { fill: [AMOUNT, 0, "1"] }, { wait: 300 }, submit("action.leverage"), { check: 0 },
+      { click: "risk.continue" }, submit("action.leverage"), { wait: 400 }],
+    calls: [["simulateContract", "depositLeverage", [POOL, ONE, min(q("quoteMintLeverage", E18)[0])]], ["writeContract", "depositLeverage"], ["waitForTx"]],
+    expect: { texts: ["tx.success", "about.leverage"] } },
+  { name: "deposit-leverage-quote", path: MARKET, wallet: "connected",
+    steps: [{ click: ["action.leverage", 0] }, { fill: [AMOUNT, 0, "1"] }, { wait: 300 }],
+    expect: { texts: ["confirm.levAfter", "about.leverage"], raw: { present: ["≈ 1.99x", "0.4%"] } }, noCalls: ["simulateContract"] },
+  { name: "deposit-leverage-risk-cancel", path: MARKET, wallet: "connected",
+    steps: [{ click: ["action.leverage", 0] }, { fill: [AMOUNT, 0, "1"] }, { wait: 300 }, submit("action.leverage"), { click: "risk.cancel" }],
+    noCalls: ["simulateContract"], expect: { absentTexts: ["tx.success"] } },
+  // While the quote for a new amount is loading (or failed), the old quote is not used.
+  { name: "deposit-stale-quote", path: MARKET, wallet: "connected", setup: (w) => { w.lens.hang.add((1000n * E18).toString()); },
+    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, { fill: [AMOUNT, 0, "1000"] }, { wait: 300 }],
+    expect: { disabled: [["action.earn", -1]] }, noCalls: ["simulateContract"] },
+  { name: "deposit-failed-quote", path: MARKET, wallet: "connected", setup: (w) => { w.lens.fail.add((1000n * E18).toString()); },
+    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, { fill: [AMOUNT, 0, "1000"] }, { wait: 300 }],
+    expect: { disabled: [["action.earn", -1]] }, noCalls: ["simulateContract"] },
+  { name: "deposit-blocked", path: MARKET, wallet: "connected", setup: (w) => { w.lens.allowed.quoteMintDollar = false; w.allowance = 0n; },
+    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }],
+    expect: { texts: ["gate.depositClosed"], disabled: [["action.approve", -1]] }, noCalls: ["simulateContract"] },
+  { name: "deposit-over-balance", path: MARKET, wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "500"] }, { wait: 300 }, submit("action.earn"), { wait: 300 }],
+    expect: { texts: ["err.balance"] }, noCalls: ["simulateContract", "writeContract"] },
+  { name: "stake-wallet-susd", path: MARKET, wallet: "connected", setup: (w) => { w.allowance = 0n; },
+    steps: [{ click: ["action.stake", 0] }, { fill: [AMOUNT, 0, "10"] }, { wait: 300 }, submit("action.approve"), { wait: 500 }],
+    calls: [["simulateContract", "approve", [GATEWAY, TEN]], ["simulateContract", "stake", [POOL, TEN]], ["writeContract", "stake"]],
+    expect: { texts: ["tx.success"] } },
+  { name: "withdraw-unstake", path: MARKET, wallet: "connected",
+    steps: [...withdraw("action.unstake"), submit("action.unstake"), { wait: 400 }],
+    calls: [["simulateContract", "unstake", [POOL, TEN]], ["writeContract", "unstake"]], noCalls: ["approveErc20"],
+    expect: { texts: ["tx.success", "about.unstake"] } },
+  { name: "withdraw-unstake-and-redeem", path: MARKET, wallet: "connected",
+    steps: [...withdraw("action.sell"), submit("action.sell"), { wait: 400 }],
+    calls: [["simulateContract", "unstakeAndRedeem", [POOL, TEN, min(q("quoteRedeemDollar", 10n * E18)[0]), "0"]]],
+    expect: { texts: ["tx.success", "fee.sell"] } },
+  { name: "withdraw-redeem-wallet-susd", path: MARKET, wallet: "connected",
+    steps: [...withdraw("action.sellWallet"), submit("action.sellWallet"), { wait: 400 }],
+    calls: [["simulateContract", "redeemDollar", [POOL, TEN, min(q("quoteRedeemDollar", 10n * E18)[0]), "0"]]],
+    expect: { texts: ["tx.success"] } },
+  // Redeem the leveraged token: approve it to the gateway first, then redeemLeverage.
+  { name: "withdraw-redeem-leverage", path: MARKET, wallet: "connected", setup: (w) => { w.allowance = 0n; },
+    steps: [...withdraw("action.redeemX", "1"), submit("action.approve"), { wait: 500 }],
+    calls: [["simulateContract", "approve", [GATEWAY, ONE]], ["simulateContract", "redeemLeverage", [POOL, ONE, min(q("quoteRedeemLeverage", E18)[0])]],
+      ["writeContract", "redeemLeverage"]],
+    expect: { texts: ["tx.success"] } },
+  // A price too old for a normal redeem: the redeem is closed, the pair exit stays open.
+  { name: "withdraw-redeem-leverage-closed", path: MARKET, wallet: "connected",
+    setup: (w) => { w.markets[0].gates.redeemX = false; view(w, { priceAge: 5n * 3_600n }); },
+    steps: [...withdraw("action.redeemX", "1")],
+    expect: { texts: ["gate.redeemXClosed", "stat.priceAgeH"], disabled: [["action.redeemX", -1]], enabled: [["action.pair", 0]] }, noCalls: ["simulateContract"] },
+  { name: "withdraw-pair-exit", path: MARKET, wallet: "connected", setup: (w) => { w.markets[0].gates.redeemX = false; w.allowance = 0n; },
+    steps: [...withdraw("action.pair", "1"), submit("action.approve"), { wait: 500 }],
+    calls: [["simulateContract", "approve", [GATEWAY, ONE]],
+      ["simulateContract", "pairExit", [POOL, ONE, min(q("quoteRedeemPair", E18)[1]), "0"]], ["writeContract", "pairExit"]],
+    expect: { texts: ["tx.success"] } },
+  { name: "withdraw-pair-quote", path: MARKET, wallet: "connected",
+    steps: [...withdraw("action.pair", "1")], expect: { texts: ["confirm.susdUsed", "fee.taken"], enabled: [["action.pair", -1]] }, noCalls: ["simulateContract"] },
+  { name: "withdraw-pair-short", path: MARKET, wallet: "connected", setup: (w) => { w.markets[0].acct.stake = 0n; w.markets[0].acct.dollarBalance = 0n; },
+    steps: [...withdraw("action.pair", "1")],
+    expect: { texts: ["hint.pairSusd"], disabled: [["action.pair", -1]] }, noCalls: ["simulateContract"] },
+  { name: "withdraw-operator-blocked", path: MARKET, wallet: "connected", setup: (w) => { w.markets[0].acct.operatorBlocked = true; },
+    steps: [...withdraw("action.unstake")],
+    expect: { texts: ["note.blocked"], disabled: [["action.unstake", -1]] }, noCalls: ["simulateContract"] },
+  { name: "rewards-claim", path: MARKET, wallet: "connected",
+    steps: [{ click: "tab.rewards" }, { wait: 200 }, { click: "action.claim" }, { wait: 400 }],
+    calls: [["simulateContract", "claim", [POOL]], ["writeContract", "claim"], ["waitForTx"]],
+    expect: { texts: ["rewards.pending", "rewards.perDay", "tx.success"] } },
+  { name: "rewards-nothing", path: MARKET, wallet: "connected",
+    setup: (w) => Object.assign(w.markets[0].acct, { pendingReward: 0n, pendingStock: 0n, pendingExtra: 0n }),
+    steps: [{ click: "tab.rewards" }, { wait: 200 }], expect: { disabled: ["action.claim"] }, noCalls: ["simulateContract"] },
+  // Coin sale: buy N lots is payable with exactly N x the lot price.
+  { name: "coin-buy-lots", path: "/coin", wallet: "connected",
+    steps: [{ fill: [LOTS, 0, "3"] }, { wait: 200 }, { click: "coin.buy" }, { wait: 400 }],
+    calls: [["simulateContract", "buyLots", [3]], ["simulateValue", "buyLots", [(3n * E16).toString()]], ["writeContract", "buyLots"], ["waitForTx"]],
+    expect: { texts: ["tx.success"] } },
+  { name: "coin-buy-too-many", path: "/coin", wallet: "connected",
+    steps: [{ fill: [LOTS, 0, "900"] }, { wait: 200 }], expect: { texts: ["coin.tooMany"], disabled: ["coin.buy"] }, noCalls: ["simulateContract"] },
+  { name: "coin-buy-not-enough-bnb", path: "/coin", wallet: "connected", setup: (w) => { w.bnb = E16; },
+    steps: [{ fill: [LOTS, 0, "3"] }, { wait: 200 }], expect: { texts: ["err.balance"], disabled: ["coin.buy"] }, noCalls: ["simulateContract"] },
+  { name: "coin-launch", path: "/coin", wallet: "connected", setup: soldOut,
+    steps: [{ click: "coin.launch" }, { wait: 400 }],
+    calls: [["simulateContract", "launch"], ["writeContract", "launch"], ["waitForTx"]], expect: { texts: ["tx.success"] } },
+  { name: "coin-fail", path: "/coin", wallet: "connected", setup: (w) => { w.sale.deadline = w.now - 60n; },
+    steps: [{ click: "coin.fail" }, { wait: 400 }], calls: [["simulateContract", "fail"], ["writeContract", "fail"]], expect: { texts: ["tx.success"] } },
+  { name: "coin-refund", path: "/coin", wallet: "connected", setup: (w) => failed(w),
+    steps: [{ click: "coin.refund" }, { wait: 400 }], calls: [["simulateContract", "refund"], ["writeContract", "refund"]], expect: { texts: ["tx.success"] } },
+  { name: "coin-claim", path: "/coin", wallet: "connected", setup: launched,
+    steps: [{ click: "coin.claim" }, { wait: 400 }], calls: [["simulateContract", "claim"], ["writeContract", "claim"]], expect: { texts: ["tx.success"] } },
+  { name: "coin-drip", path: "/coin", wallet: "connected", setup: launched,
+    steps: [{ click: "coin.drip" }, { wait: 400 }], calls: [["simulateContract", "drip"], ["writeContract", "drip"]], expect: { texts: ["tx.success"] } },
+  { name: "coin-cycle", path: "/coin", wallet: "connected", setup: launched,
+    steps: [{ click: "coin.cycle" }, { wait: 400 }], calls: [["simulateContract", "cycle"], ["writeContract", "cycle"]], expect: { texts: ["tx.success"] } },
+  { name: "wallet-rejected", path: "/coin", wallet: "connected", setup: (w) => { w.reject = true; },
+    steps: [{ click: "coin.buy" }, { wait: 300 }], expect: { texts: ["tx.rejected"] } },
+  // Common reverts are explained in the user's language; unknown ones show the generic text, never the raw name.
+  { name: "revert-mapped", path: MARKET, wallet: "connected", setup: (w) => { w.revert = "StalePrice"; },
+    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, submit("action.earn"), { wait: 300 }],
+    expect: { texts: ["err.stalePrice"], raw: { absent: ["StalePrice"] } } },
+  { name: "revert-unknown", path: MARKET, wallet: "connected", setup: (w) => { w.revert = "SomeNewError"; },
+    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }, submit("action.earn"), { wait: 300 }],
+    expect: { texts: ["err.other"], raw: { absent: ["SomeNewError"] } } },
+  { name: "route-coin", path: "/", wallet: "connected", steps: [{ click: "coin.open" }, { wait: 300 }],
+    calls: [["push", "/coin"]], expect: { texts: ["coin.about"] } },
+
+  // ---- named reasons, delays, opening a market ----
+  { name: "route-create", path: "/", wallet: "connected", steps: [{ click: "home.create" }, { wait: 300 }],
+    calls: [["push", "/create"]], expect: { texts: ["create.title", "create.stakeTitle"] } },
+  { name: "deposit-reason-price-old", path: MARKET, wallet: "connected", setup: (w) => { w.markets[0].depStatus.dollar = 4; },
+    steps: [{ fill: [AMOUNT, 0, "1"] }, { wait: 300 }],
+    expect: { texts: ["dep.priceOld"], disabled: [["action.earn", -1]] }, noCalls: ["simulateContract"] },
+  { name: "deposit-reason-no-room", path: MARKET, wallet: "connected", setup: (w) => { w.markets[0].depStatus.leverage = 5; },
+    steps: [{ click: ["action.leverage", 0] }, { fill: [AMOUNT, 0, "1"] }, { wait: 300 }],
+    expect: { texts: ["dep.noRoom"], disabled: [["action.leverage", -1]] }, noCalls: ["simulateContract"] },
+  { name: "withdraw-delay-request", path: MARKET, wallet: "connected", setup: (w) => delay(w),
+    steps: [...withdraw("action.unstake"), { click: ["action.requestUnstake", -1] }, { wait: 400 }],
+    calls: [["simulateContract", "requestUnstake", [POOL, TEN]], ["writeContract", "requestUnstake"]], noCalls: ["approveErc20"],
+    expect: { texts: ["delay.about", "tx.success"] } },
+  { name: "withdraw-delay-waiting", path: MARKET, wallet: "connected", setup: (w) => delay(w, { amount: 1_000n * E18, readyAt: w.now + 1_800n }),
+    steps: [...withdraw("action.unstake")],
+    expect: { texts: ["delay.waiting"], disabled: [["action.unstake", -1]] }, noCalls: ["simulateContract"] },
+  { name: "withdraw-delay-ready", path: MARKET, wallet: "connected", setup: (w) => delay(w, { amount: 1_000n * E18, readyAt: w.now - 60n }),
+    steps: [...withdraw("action.unstake"), submit("action.unstake"), { wait: 400 }],
+    calls: [["simulateContract", "unstake", [POOL, TEN]], ["writeContract", "unstake"]], expect: { texts: ["tx.success"] } },
+  // A stake-funded pair exit asks for the delay too, for the part taken from the stake.
+  { name: "withdraw-delay-pair", path: MARKET, wallet: "connected", setup: (w) => { delay(w); w.markets[0].gates.redeemX = false; },
+    steps: [...withdraw("action.pair", "1"), { click: ["action.requestUnstake", -1] }, { wait: 400 }],
+    calls: [["simulateContract", "requestUnstake", [POOL, q("quoteRedeemPair", E18)[0].toString()]]], expect: { texts: ["tx.success"] } },
+  { name: "create-market", path: "/create", wallet: "connected", setup: (w) => { w.allowance = 0n; },
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { fill: [AMOUNT, 1, "4"] }, { wait: 300 }, { click: "create.open" }, { wait: 700 }],
+    calls: [["simulateContract", "approve", [FACTORY, STAKE.toString()]], ["simulateContract", "approve", [FACTORY, (14n * E18).toString()]],
+      ["simulateContract", "createMarket", [STOCK, "0", (10n * E18).toString(), (4n * E18).toString(), "0"]], ["writeContract", "createMarket"],
+      ["waitForTx"], ["push", `/market/${POOL}`]] },
+  { name: "create-market-leverage-only", path: "/create", wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 700 }],
+    calls: [["simulateContract", "createMarket", [STOCK, "0", (10n * E18).toString(), "0", "0"]]], noCalls: ["approveErc20"] },
+  { name: "create-market-free-stock", path: "/create", wallet: "connected", setup: (w) => { w.allowance = 0n; },
+    steps: [{ click: "mAAPLB" }, { click: ["2x", 0] }, { fill: [AMOUNT, 0, "10"] }, { fill: [AMOUNT, 1, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 700 }],
+    calls: [["simulateContract", "approve", [FACTORY, STAKE.toString()]], ["simulateContract", "approve", [FACTORY, (20n * E18).toString()]],
+      ["simulateContract", "createMarket", [FREE_STOCK, "1", (10n * E18).toString(), (10n * E18).toString(), "0"]]] },
+  { name: "create-dollar-too-big", path: "/create", wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { fill: [AMOUNT, 1, "6"] }, { wait: 300 }],
+    expect: { texts: ["create.dollarTooBig", "create.dolHint"], disabled: ["create.open"] }, noCalls: ["simulateContract"] },
+  { name: "create-over-stock-balance", path: "/create", wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "500"] }, { wait: 300 }], expect: { texts: ["err.balance"], disabled: ["create.open"] }, noCalls: ["simulateContract"] },
+  { name: "create-revert-mapped", path: "/create", wallet: "connected", setup: (w) => { w.revert = "SeedTooSmall"; },
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 500 }],
+    expect: { texts: ["err.seedTooSmall"], raw: { absent: ["SeedTooSmall"] } } },
+
+  // ---- closing and settlement writes ----
+  { name: "close-request", path: MARKET, wallet: "connected", setup: me,
+    steps: [{ click: "close.request" }, { wait: 400 }],
+    calls: [["simulateContract", "requestClose", [POOL]], ["writeContract", "requestClose"], ["waitForTx"]], expect: { texts: ["tx.success"] } },
+  { name: "close-flag", path: MARKET, wallet: "connected", setup: (w) => { Object.assign(w.markets[0].cs, { inactiveNow: true, valueUsd: 500n * E18 }); },
+    steps: [{ click: "close.flag" }, { wait: 400 }], calls: [["simulateContract", "flag", [POOL]], ["writeContract", "flag"]], expect: { texts: ["tx.success"] } },
+  { name: "close-unflag", path: MARKET, wallet: "connected", setup: (w) => { w.markets[0].info.inactiveSince = w.now - 2n * DAYS; },
+    steps: [{ click: "close.unflag" }, { wait: 400 }], calls: [["simulateContract", "unflag", [POOL]], ["writeContract", "unflag"]], expect: { texts: ["tx.success"] } },
+  { name: "close-inactive", path: MARKET, wallet: "connected",
+    setup: (w) => { Object.assign(w.markets[0].cs, { inactiveNow: true, inactiveReady: true }); w.markets[0].info.inactiveSince = w.now - 15n * DAYS; },
+    steps: [{ click: "close.inactive" }, { wait: 400 }], calls: [["simulateContract", "closeInactive", [POOL]], ["writeContract", "closeInactive"]],
+    expect: { texts: ["tx.success"] } },
+  { name: "close-broken", path: MARKET, wallet: "connected", setup: (w) => { Object.assign(w.markets[0].cs, { delisted: true, brokenReady: true }); },
+    steps: [{ click: "close.broken" }, { wait: 400 }], calls: [["simulateContract", "closeBroken", [POOL]], ["writeContract", "closeBroken"]],
+    expect: { texts: ["tx.success"] } },
+  { name: "close-take-over", path: MARKET, wallet: "connected", setup: (w) => { closing(w); w.allowance = 0n; },
+    steps: [{ click: "close.takeOver" }, { wait: 600 }],
+    calls: [["simulateContract", "approve", [FACTORY, STAKE.toString()]], ["simulateContract", "takeOver", [POOL]], ["writeContract", "takeOver"], ["waitForTx"]],
+    expect: { texts: ["tx.success"] } },
+  { name: "close-take-over-allowed", path: MARKET, wallet: "connected", setup: (w) => closing(w),
+    steps: [{ click: "close.takeOver" }, { wait: 500 }], calls: [["simulateContract", "takeOver", [POOL]]], noCalls: ["approveErc20"], expect: { texts: ["tx.success"] } },
+  { name: "close-settle", path: MARKET, wallet: "connected", setup: (w) => closing(w, 1, true),
+    steps: [{ click: "close.settle" }, { wait: 400 }], calls: [["simulateContract", "settle", [POOL]], ["writeContract", "settle"]], expect: { texts: ["tx.success"] } },
+  { name: "close-settle-stale-price", path: MARKET, wallet: "connected", setup: (w) => { closing(w, 1, true); w.revert = "StalePrice"; },
+    steps: [{ click: "close.settle" }, { wait: 400 }], expect: { texts: ["err.stalePrice"], raw: { absent: ["StalePrice"] } } },
+  { name: "close-revert-notice", path: MARKET, wallet: "connected", setup: (w) => { closing(w, 1, true); w.revert = "NoticeNotElapsed"; },
+    steps: [{ click: "close.settle" }, { wait: 400 }], expect: { texts: ["err.noticeNotElapsed"] } },
+  { name: "settle-unstake", path: MARKET, wallet: "connected", setup: (w) => settled(w),
+    steps: [{ click: "settle.unstake" }, { wait: 400 }], calls: [["simulateContract", "unstake", [POOL, (1_000n * E18).toString()]], ["writeContract", "unstake"]],
+    expect: { texts: ["tx.success"] } },
+  { name: "settle-unstake-delay", path: MARKET, wallet: "connected", setup: (w) => { settled(w); delay(w); },
+    steps: [{ click: "action.requestUnstake" }, { wait: 400 }], calls: [["simulateContract", "requestUnstake", [POOL, (1_000n * E18).toString()]]],
+    expect: { texts: ["tx.success"] } },
+  // Claim: exact-amount approvals of sUSD and the leveraged token to the settlement vault, then claim of exactly what the wallet holds.
+  { name: "settle-claim", path: MARKET, wallet: "connected", setup: (w) => { settled(w); w.allowance = 0n; },
+    steps: [{ click: "settle.claim" }, { wait: 700 }],
+    calls: [["simulateContract", "approve", [SETTLEMENT, (200n * E18).toString()]], ["simulateContract", "approve", [SETTLEMENT, (40n * E18).toString()]],
+      ["simulateContract", "claim", [POOL, (200n * E18).toString(), (40n * E18).toString()]], ["writeContract", "claim"], ["waitForTx"]],
+    expect: { texts: ["tx.success"] } },
+  { name: "settle-claim-approved", path: MARKET, wallet: "connected", setup: (w) => settled(w),
+    steps: [{ click: "settle.claim" }, { wait: 500 }],
+    calls: [["simulateContract", "claim", [POOL, (200n * E18).toString(), (40n * E18).toString()]]], noCalls: ["approveErc20"], expect: { texts: ["tx.success"] } },
+  { name: "settle-claim-only-x", path: MARKET, wallet: "connected", setup: (w) => { settled(w); w.allowance = 0n; w.markets[0].acct.dollarBalance = 0n; },
+    steps: [{ click: "settle.claim" }, { wait: 600 }],
+    calls: [["simulateContract", "approve", [SETTLEMENT, (40n * E18).toString()]], ["simulateContract", "claim", [POOL, "0", (40n * E18).toString()]]],
+    expect: { texts: ["tx.success"] } },
+  { name: "me-settled-claim", path: "/me", wallet: "connected", setup: (w) => settled(w),
+    steps: [{ click: "settle.claim" }, { wait: 600 }],
+    calls: [["simulateContract", "claim", [POOL, (200n * E18).toString(), (40n * E18).toString()]], ["writeContract", "claim"]], expect: { texts: ["tx.success"] } },
+  { name: "me-withdraw-owed", path: "/me", wallet: "connected", setup: (w) => { w.owed = 5n * E18; },
+    steps: [{ click: "me.withdrawOwed" }, { wait: 400 }], calls: [["simulateContract", "withdrawOwed"], ["writeContract", "withdrawOwed"]], expect: { texts: ["tx.success"] } },
 ];

@@ -8,8 +8,8 @@ import messages from "more:i18n";
 import manifest from "more:manifest";
 import { MiniAppContext, MiniAppRoutingContext } from "more:runtime-store";
 import { encodeErrorResult } from "viem";
-import { errorsAbi, factoryAbi, flapConfigAbi, lensAbi, portalAbi, registryAbi } from "more:abi";
-import { FIXTURES, FLOWS, ME, makeWorld, read, resolve } from "more:fixtures";
+import { coinFactoryAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi, settlementVaultAbi } from "more:abi";
+import { FIXTURES, FLOWS, ME, POOL as FIXTURE_POOL, makeWorld, read, resolve } from "more:fixtures";
 import { later, makeI18n, makeWallet, never, notify, recorder, rejection } from "./host-common.mjs";
 
 const spec = globalThis.__MORE_CASE__;
@@ -18,7 +18,10 @@ const note = recorder();
 const world = makeWorld(Math.floor(Date.now() / 1000));
 fixture.setup?.(world);
 
-const ROOTS = new Map([[factoryAbi, "factory"], [portalAbi, "portal"], [registryAbi, "registry"], [lensAbi, "lens"], [flapConfigAbi, "config"]]);
+const ROOTS = new Map([
+  [registryAbi, "registry"], [lensAbi, "lens"], [gatewayAbi, "gateway"], [marketFactoryAbi, "marketFactory"], [settlementVaultAbi, "settlementVault"],
+  [coinFactoryAbi, "coinFactory"], [coinVaultFactoryAbi, "vaultFactory"],
+]);
 const i18n = makeI18n(messages, spec.locale, manifest.i18n?.[0] ?? "zh");
 const wallet = makeWallet(fixture.wallet, ME, note);
 const lower = (a) => String(a ?? "").toLowerCase();
@@ -37,6 +40,9 @@ async function gate() {
   return later(undefined);
 }
 
+/** The pool the mock chain reports for a market just opened through createMarket. */
+const fixtureOpenedPool = FIXTURE_POOL;
+
 const sdk = {
   context: { chainId: 97, manifest },
   i18n,
@@ -52,7 +58,8 @@ const sdk = {
     const key = request.contract ? request.contract.args?.[0] : undefined;
     if (!target) throw new Error(`mock: read of an undeclared contract ${request.address}`);
     if (target === "lens") {
-      const amount = String(request.args?.[1]);
+      // The amount is the second argument of a quote and the third of depositStatus(pool, dollar, amount).
+      const amount = String(request.functionName === "depositStatus" ? request.args?.[2] : request.args?.[1]);
       if (world.lens.hang.has(amount)) return never();
       if (world.lens.fail.has(amount)) throw new Error("mock: lens failed");
     }
@@ -61,18 +68,12 @@ const sdk = {
   async readErc20Balance(token) { await gate(); return world.balances[lower(token)] ?? 0n; },
   async readErc20Metadata(token) {
     await gate();
-    return { symbol: world.symbols[lower(token)] ?? "TKN", name: world.symbols[lower(token)] ?? "Token", decimals: 18 };
+    return { symbol: world.symbols[lower(token)] ?? "TKN", name: world.symbols[lower(token)] ?? "Token", decimals: world.decimals[lower(token)] ?? 18 };
   },
-  async readErc20Approval() { await gate(); return { allowance: world.allowance, decimals: 18 }; },
   async getBalance() { await gate(); return world.bnb; },
-  async approveErc20(request) {
-    note("approveErc20", request.contractId, [request.token, request.amount]);
-    if (world.reject) throw rejection();
-    world.allowance = request.amount;
-    return `0x${"aa".repeat(32)}`;
-  },
   async simulateContract(request) {
     note("simulateContract", request.functionName, request.args ?? []);
+    if (request.value !== undefined) note("simulateValue", request.functionName, [request.value]);
     if (world.revert) {
       const message = `The contract function "${request.functionName}" reverted.`;
       throw Object.assign(new Error(message), { shortMessage: message, cause: { data: revertData(world.revert) } });
@@ -82,6 +83,9 @@ const sdk = {
   async writeContract(request) {
     note("writeContract", request.functionName, request.args ?? []);
     if (world.reject) throw rejection();
+    // An approval counts for that token handle only; the call to the market factory records the market it opens.
+    if (request.functionName === "approve") world.allowed[request.contract.id] = request.args[1];
+    if (request.functionName === "createMarket") world.opened[`${String(request.args[0]).toLowerCase()}:${Number(request.args[1])}`] = fixtureOpenedPool;
     return `0x${"ab".repeat(32)}`;
   },
   async waitForTx(hash) { note("waitForTx", null, [hash]); return later({ status: "success", transactionHash: hash }); },

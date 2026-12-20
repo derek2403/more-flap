@@ -4,137 +4,42 @@
 // Each function string is also the exact signature in manifest.json walletContracts (the generator writes
 // both); flap-ui/scripts/check-miniapp-abi.mjs checks that they stay equal. Standard ERC-20 calls
 // (balance, allowance, approval, metadata) use the SDK's erc20Abi and helpers.
-import { parseAbi, parseAbiParameters } from "viem";
+import { parseAbi } from "viem";
 
-/** Flap Pool Launch Portal (fixed root `flap-portal`). */
-export const portalSigs = {
+/** MoreGateway (fixed root `more-gateway`): every market write, and the one approval spender. */
+export const gatewaySigs = {
   allow: [
-    "function newLauncher(address launcherFactory, bytes data) payable returns (address launcher)",
-  ],
-  read: [
-    "function SALT_LOCK_FEE() view returns (uint256)",
-    "function launchQuoteConfig(uint8 kind, address quoteToken) view returns (bool enabled, uint256 quotePriceUsd)",
-    "function getSaltLock(bytes32 salt) view returns (address locker, uint8 launchKind, bool isUsed)",
-  ],
-} as const;
-export const portalAbi = parseAbi([...portalSigs.allow, ...portalSigs.read]);
-
-/** MarketLauncherFactory (fixed root `more-launch-factory`). */
-export const factorySigs = {
-  allow: [
-    "function escrow(address launcher, uint8 side, uint256 amount)",
-    "function topUp(address launcher, uint8 kind, uint256 amount) payable",
+    "function depositLeverage(address pool, uint256 stockIn, uint256 minXOut) returns (uint256 xOut)",
+    "function depositDollar(address pool, uint256 stockIn, uint256 minSOut) returns (uint256 sOut)",
+    "function redeemLeverage(address pool, uint256 xIn, uint256 minStockOut) returns (uint256 stockOut)",
+    "function unstake(address pool, uint256 amount) returns (uint256 withdrawn)",
+    "function requestUnstake(address pool, uint256 amount)",
+    "function stake(address pool, uint256 amount)",
+    "function unstakeAndRedeem(address pool, uint256 amount, uint256 minStockOut, uint256 minReserveOut) returns (uint256 stockOut, uint256 reserveOut)",
+    "function redeemDollar(address pool, uint256 sIn, uint256 minStockOut, uint256 minReserveOut) returns (uint256 stockOut, uint256 reserveOut)",
+    "function claim(address pool) returns (uint256 stockOut, uint256 rewardOut, uint256 extraOut)",
+    "function pairExit(address pool, uint256 xIn, uint256 minStockOut, uint256 minReserveOut) returns (uint256 sBurned, uint256 stockOut, uint256 reserveOut)",
   ],
   read: [
     "function stockCount() view returns (uint256)",
     "function stockAt(uint256 i) view returns (address)",
-    "function launcherCount() view returns (uint256)",
-    "function launcherAt(uint256 i) view returns (address)",
-    "function tokenAt(uint256 i) view returns (address)",
-    "function launcherOfToken(address) view returns (address)",
-    "function predictToken(bytes32 salt) view returns (address)",
-    "function predictLauncher(address creator, bytes32 salt) view returns (address)",
-    "function tokenImpl() view returns (address)",
-    "function minimums(address stock, uint8 tier, uint256 capacityUsd, uint256 initialNav, address quoteToken) view returns (uint256 backing, uint256 quote, uint256 fee, uint256 totalSupply)",
+    "function stockListed(address stock) view returns (bool)",
   ],
   resolvers: {
-    launcher: "function launcherAt(uint256 i) view returns (address)",
-    marketToken: "function tokenAt(uint256 i) view returns (address)",
-    vault: "function vaultAt(uint256 i) view returns (address)",
-    pool: "function poolAt(uint256 i) view returns (address)",
+    stock: "function stockOf(address pool) view returns (address)",
+    leverageToken: "function leverageTokenOf(address pool) view returns (address)",
+    dollarToken: "function dollarTokenOf(address pool) view returns (address)",
+    listedStock: "function stockAt(uint256 i) view returns (address)",
   },
 } as const;
-export const factoryAbi = parseAbi([...factorySigs.allow, ...factorySigs.read, "function vaultAt(uint256 i) view returns (address)", "function poolAt(uint256 i) view returns (address)"]);
+export const gatewayAbi = parseAbi([...gatewaySigs.allow, ...gatewaySigs.read, "function stockOf(address pool) view returns (address)", "function leverageTokenOf(address pool) view returns (address)", "function dollarTokenOf(address pool) view returns (address)"]);
 
-/** MarketLauncher, reached through the `launcher` resolver (`launcherAt(uint256)`). */
-export const launcherSigs = {
-  allow: [
-    "function open()",
-    "function abort()",
-    "function withdraw()",
-    "function withdrawTo(address to)",
-    "function withdrawEscrow(uint8 side, uint256 amount)",
-    "function settle(address account)",
-  ],
-  read: [
-    "function stock() view returns (address)",
-    "function tierBps() view returns (uint256)",
-    "function deadline() view returns (uint256)",
-    "function status() view returns (uint256)",
-    "function leverageTotal() view returns (uint256)",
-    "function dollarTotal() view returns (uint256)",
-    "function matchedLeverage() view returns (uint256)",
-    "function matchedDollar() view returns (uint256)",
-    "function priceFresh() view returns (bool)",
-    "function canOpen() view returns (bool)",
-    "function openBlocker() view returns (uint256)",
-    "function token() view returns (address)",
-    "function expectedToken() view returns (address)",
-    "function leverageOf(address) view returns (uint256)",
-    "function dollarOf(address) view returns (uint256)",
-    "function withdrawableOf(address account) view returns (uint256 out)",
-    "function tokenClaimableOf(address account) view returns (uint256)",
-    "function stakeClaimableOf(address account) view returns (uint256)",
-    "function creatorBudgets() view returns (uint256 backing, uint256 fee, uint256 quote)",
-    "function withdrawLock() view returns (uint256)",
-    "function creator() view returns (address)",
-    "function quoteToken() view returns (address)",
-    "function capacityUsd() view returns (uint256)",
-    "function initialNav() view returns (uint256)",
-    "function description() view returns (string)",
-    "function preview() view returns ((uint256 blocker, bool priceFresh, uint256 price, uint256 matchedLeverage, uint256 matchedDollar, uint256 backingUsed, uint256 poolToken, uint256 totalSupply, uint256 poolQuote, uint256 launchFee, bool meetsFloor, uint256 quoteUsdWad, uint256 floorUsdWad, uint16 multiplierBps))",
-  ],
-} as const;
-export const launcherAbi = parseAbi([...launcherSigs.allow, ...launcherSigs.read]);
-
-/** MarketVault, reached through the `vault` resolver (`vaultAt(uint256)`). */
-export const vaultSigs = {
-  allow: [
-    "function unstake(uint256 amount) returns (uint256 withdrawn)",
-    "function redeemDollar(uint256 sIn, uint256 minStockOut, uint256 minReserveOut) returns (uint256 stockOut, uint256 reserveOut)",
-    "function unstakeAndRedeem(uint256 amount, uint256 minStockOut, uint256 minReserveOut) returns (uint256 stockOut, uint256 reserveOut)",
-    "function claimYield() returns (uint256 stockOut, uint256 rewardOut, uint256 extraOut)",
-    "function cycle() returns ((uint256 booked, uint256 split, uint256 paidMore, uint256 quoteIn, uint256 stockOut, uint256 stakerQuotePaid, uint256 stakerSusd, uint256 cushionSusd, uint256 covered, uint16 skippedMask) r)",
-    "function cover() returns (uint256 donated, uint256 retired)",
-    "function sync()",
-  ],
-  read: [
-    "function inventory() view returns (uint256)",
-    "function circulating() view returns (uint256)",
-    "function taxSplit() view returns (uint16 more, uint16 staker, uint16 cushion_)",
-    "function dollarToken() view returns (address)",
-  ],
-} as const;
-export const vaultAbi = parseAbi([...vaultSigs.allow, ...vaultSigs.read]);
-
-/** LeveragePool, reached through the `pool` resolver (`poolAt(uint256)`). Zone: 0 in band, 1 sell, 2 buy. */
-export const poolSigs = {
-  allow: [
-    "function rebalance() returns (uint256 levBefore, uint256 levAfter)",
-    "function accrue()",
-    "function pokePrice()",
-  ],
-  read: [
-    "function state() view returns ((uint256 price, uint256 priceUpdatedAt, uint256 collateral, uint256 reserveBalance, uint256 dollarSupply, uint256 leverageSupply, uint256 valueUsd, int256 equityUsd, uint256 nav, uint256 leverage, uint256 backing, uint256 fundingRate, uint8 zone, (uint64 buy, uint64 target, uint64 sell) effBand, bool mintPriceFresh, bool redeemPriceFresh, bool priceJumpPending) s)",
-  ],
-} as const;
-export const poolAbi = parseAbi([...poolSigs.allow, ...poolSigs.read]);
-
-/** MarketRouter (fixed root `more-router`): the approval spender for trading. */
-export const routerSigs = {
-  allow: [
-    "function depositLeverage(address vault, uint256 stockIn, uint256 minOut) returns (uint256 tokenOut)",
-    "function depositDollar(address vault, uint256 stockIn, uint256 minSOut) returns (uint256 sOut)",
-    "function redeemLeverage(address vault, uint256 tokenIn, uint256 minStockOut) returns (uint256 stockOut)",
-    "function pairExit(address vault, uint256 tokenIn, uint256 minStockOut, uint256 minReserveOut) returns (uint256 sBurned, uint256 stockOut, uint256 reserveOut)",
-  ],
-} as const;
-export const routerAbi = parseAbi([...routerSigs.allow]);
-
-/** MarketRegistry (fixed root `more-registry`). */
+/** MarketRegistry (fixed root `more-registry`): the list of markets. */
 export const registrySigs = {
   read: [
-    "function mintsPaused(address pool) view returns (bool)",
+    "function marketCount() view returns (uint256)",
+    "function poolAt(uint256 i) view returns (address)",
+    "function poolOf(address marketContract) view returns (address)",
   ],
   resolvers: {
     stabilityPool: "function stabilityPoolOf(address marketContract) view returns (address)",
@@ -142,18 +47,68 @@ export const registrySigs = {
 } as const;
 export const registryAbi = parseAbi([...registrySigs.read, "function stabilityPoolOf(address marketContract) view returns (address)"]);
 
-/** StabilityPool, reached through the `stability-pool` resolver (`stabilityPoolOf(address)`). */
+/** StabilityPool of a market, reached through the `stability-pool` resolver (`stabilityPoolOf(address pool)`). */
 export const stabilityPoolSigs = {
   read: [
-    "function depositOf(address account) view returns (uint256 compounded)",
-    "function pendingOf(address account) view returns (uint256 stock_, uint256 reward, uint256 extra)",
+    "function withdrawDelay() view returns (uint256)",
+    "function withdrawRequests(address) view returns (uint256 amount, uint256 readyAt)",
   ],
 } as const;
 export const stabilityPoolAbi = parseAbi([...stabilityPoolSigs.read]);
 
-/** MarketLens (fixed root `more-lens`): quotes at the latest price, with the gate result. */
+/** MarketFactory (fixed root `more-market-factory`): opens markets for the platform coin and closes and settles them. */
+export const marketFactorySigs = {
+  allow: [
+    "function createMarket(address stock, uint8 tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut) returns (address pool)",
+    "function requestClose(address pool)",
+    "function flag(address pool)",
+    "function unflag(address pool)",
+    "function closeInactive(address pool)",
+    "function closeBroken(address pool)",
+    "function takeOver(address pool)",
+    "function settle(address pool)",
+    "function withdrawOwed()",
+  ],
+  read: [
+    "function coin() view returns (address)",
+    "function launchStake() view returns (uint256)",
+    "function closeNotice() view returns (uint256)",
+    "function brokenNotice() view returns (uint256)",
+    "function inactiveValueUsd() view returns (uint256)",
+    "function inactivePeriod() view returns (uint256)",
+    "function staleFeedPeriod() view returns (uint256)",
+    "function underbackedPeriod() view returns (uint256)",
+    "function marketInfo(address pool) view returns ((address creator, uint8 state, uint8 reason, uint256 stake, address stock, uint8 tier, uint64 closingAt, uint64 settleAfter, uint64 inactiveSince, uint64 underbackedSince))",
+    "function marketOf(address stock, uint8 tier) view returns (address pool)",
+    "function closeStatus(address pool) view returns ((uint8 state, bool canRequestClose, bool inactiveNow, bool inactiveReady, bool delisted, bool stale, bool underbackedNow, bool brokenReady, bool canTakeOver, bool canSettle, uint256 settleAfter, uint256 valueUsd, uint256 dollarSupply, uint256 priceAge) s)",
+    "function owed(address account) view returns (uint256 amount)",
+  ],
+  resolvers: {
+    marketCoin: "function coin() view returns (address)",
+  },
+} as const;
+export const marketFactoryAbi = parseAbi([...marketFactorySigs.allow, ...marketFactorySigs.read]);
+
+/** SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share. */
+export const settlementVaultSigs = {
+  allow: [
+    "function claim(address pool, uint256 sAmount, uint256 xAmount) returns (uint256 stockOut, uint256 reserveOut)",
+  ],
+  read: [
+    "function settlementOf(address pool) view returns ((bool settled, address stock, address reserveAsset, address dollarToken, address leverageToken, uint256 reserveScale, uint256 price, uint256 collateral, uint256 reserve, uint256 dollarSupply, uint256 leverageSupply, uint256 dollarStock, uint256 dollarReserve, uint256 leverageStock, uint256 leverageReserve, uint256 dollarClaimed, uint256 leverageClaimed, uint256 dollarStockPaid, uint256 dollarReservePaid, uint256 leverageStockPaid, uint256 leverageReservePaid))",
+    "function quoteClaim(address pool, uint256 sAmount, uint256 xAmount) view returns (uint256 stockOut, uint256 reserveOut)",
+  ],
+} as const;
+export const settlementVaultAbi = parseAbi([...settlementVaultSigs.allow, ...settlementVaultSigs.read]);
+
+/** MarketLens (fixed root `more-lens`): market and account views and quotes at the latest price. */
 export const lensSigs = {
   read: [
+    "function marketView(address pool) view returns ((address stock, uint8 tier, bool leverageOpen, uint256 price, uint256 priceAge, uint256 collateral, uint256 dollarSupply, uint256 leverageSupply, uint256 nav, uint256 leverage, uint256 backing, (uint64 buy, uint64 target, uint64 sell) effBand, uint256 fundingRate, uint256 dollarMintRoom, uint256 leverageMintRoom, uint256 totalStaked, uint256 dollarRewardRate, uint256 stockRewardRate, uint256 extraRewardRate, address extraRewardToken, bool mintsPaused, uint8 zone, bool settled, bool rebalanceable) m)",
+    "function accountView(address pool, address account) view returns ((uint256 leverageBalance, uint256 leverageValueUsd, uint256 dollarBalance, uint256 stake, uint256 pendingReward, uint256 pendingStock, uint256 pendingExtra, bool operatorBlocked) a)",
+    "function depositStatus(address pool, bool dollar, uint256 stockIn) view returns (uint8)",
+    "function quoteLeverageAfterMintLeverage(address pool, uint256 stockIn) view returns (uint256)",
+    "function quoteLeverageAfterMintDollar(address pool, uint256 stockIn) view returns (uint256)",
     "function quoteMintDollar(address pool, uint256 stockIn) view returns (uint256 sOut, bool allowed, uint256 priceAge, uint256 fee)",
     "function quoteRedeemDollar(address pool, uint256 sIn) view returns (uint256 stockOut, uint256 reserveOut, uint256 priceAge)",
     "function quoteMintLeverage(address pool, uint256 stockIn) view returns (uint256 xOut, uint256 fee, bool allowed, uint256 priceAge)",
@@ -163,128 +118,191 @@ export const lensSigs = {
 } as const;
 export const lensAbi = parseAbi([...lensSigs.read]);
 
-/** FlapConfig (fixed root `more-flap-config`): which pool quotes a launch may use. */
-export const flapConfigSigs = {
+/** CoinLauncherFactory (fixed root `more-coin-launcher-factory`): the platform coin and its launcher. */
+export const coinFactorySigs = {
   read: [
-    "function isQuoteSupported(address quote) view returns (bool)",
-    "function hasRoute(address quote, address stock) view returns (bool)",
-    "function quoteUsd(address quote, address stock) view returns (uint256 usdWad, uint256 updatedAt)",
+    "function coin() view returns (address)",
+    "function launcher() view returns (address)",
+  ],
+  resolvers: {
+    coinLauncher: "function launcher() view returns (address)",
+  },
+} as const;
+export const coinFactoryAbi = parseAbi([...coinFactorySigs.read]);
+
+/** CoinLauncher, reached through the `coin-launcher` resolver (`launcher()`). */
+export const coinLauncherSigs = {
+  allow: [
+    "function buyLots(uint32 n) payable",
+    "function launch()",
+    "function claim()",
+    "function refund()",
+    "function fail()",
+  ],
+  read: [
+    "function saleInfo() view returns ((uint8 state, uint256 lotsSold, uint256 lotCount, uint256 lotPrice, uint256 maxLotsPerWallet, uint256 deadline, uint256 launchDeadline, uint256 tokensPerLot, uint256 raise, address coin, bool launchable) i)",
+    "function accountInfo(address account) view returns ((uint256 lots, bool claimed, uint256 claimable, uint256 refundable) i)",
   ],
 } as const;
-export const flapConfigAbi = parseAbi([...flapConfigSigs.read]);
+export const coinLauncherAbi = parseAbi([...coinLauncherSigs.allow, ...coinLauncherSigs.read]);
 
-/** `data` of Portal.newLauncher is exactly abi.encode(LaunchConfig) (SPEC-FLAP §2.1), as MarketLauncher.initialize takes it. */
-export const launchConfigParams = parseAbiParameters("(address stock, uint8 tier, string name, string symbol, string meta, bytes32 salt, address quoteToken, uint256 quoteBudget, uint256 backingStock, uint256 feeStock, uint256 capacityUsd, uint256 initialNav, uint16 taxBps, uint32 window)");
+/** CoinVaultFactory (fixed root `more-coin-vault-factory`): the vault of the platform coin. */
+export const coinVaultFactorySigs = {
+  read: [
+    "function vaultOf(address) view returns (address)",
+  ],
+  resolvers: {
+    coinVault: "function vaultOf(address) view returns (address)",
+  },
+} as const;
+export const coinVaultFactoryAbi = parseAbi([...coinVaultFactorySigs.read]);
+
+/** CoinVault, reached through the `coin-vault` resolver (`vaultOf(address token)`). */
+export const coinVaultSigs = {
+  allow: [
+    "function drip() returns (uint256 released, uint256 distributed)",
+    "function cycle()",
+  ],
+  read: [
+    "function rewardInfo() view returns ((uint256 reserve, uint256 rate, uint256 start, uint256 end, uint256 lastDrip, address[] markets, uint16[] weightsBps, uint256 releasable) i)",
+  ],
+} as const;
+export const coinVaultAbi = parseAbi([...coinVaultSigs.allow, ...coinVaultSigs.read]);
 
 /** Every custom error of the contracts the Mini App reaches (overloads included), decoded from revert data. */
 export const errorsAbi = parseAbi([
   "error AlreadyBound()",
   "error AlreadyInitialized()",
-  "error AlreadyRecorded()",
+  "error AlreadyLaunched(address coin)",
   "error AlreadySeeded()",
-  "error BackingTooSmall(uint256 have, uint256 need)",
-  "error BadCapacity()",
-  "error BadFeed()",
+  "error AlreadySettled()",
+  "error BadAsset()",
+  "error BadBps()",
   "error BadInit()",
   "error BadLabel()",
+  "error BadLotPrice()",
+  "error BadLots()",
   "error BadOpeningRatio()",
   "error BadParam()",
-  "error BadPath()",
+  "error BadPoolBps()",
+  "error BadPresaleBps()",
   "error BadPrice()",
   "error BadRecipient()",
+  "error BadRewardDuration()",
   "error BadSalt()",
   "error BadSetting()",
-  "error BadSide()",
+  "error BadStockSymbol()",
   "error BadString()",
+  "error BadSupply()",
   "error BadSymbol()",
-  "error BadTax(uint16 bps)",
+  "error BadTax()",
   "error BadTimelock()",
-  "error BadValue()",
-  "error BadValue(uint256 got, uint256 expected)",
+  "error BadValue(uint256 sent, uint256 expected)",
+  "error BadWalletLimit()",
+  "error BadWeights()",
   "error BadWindow()",
-  "error BelowMinimum()",
+  "error BuybackCooldown(uint256 readyAt)",
+  "error BuybackOutputLow(uint256 got, uint256 min)",
+  "error BuybackTooLarge(uint256 bnbIn, uint256 limit)",
   "error CapacityExceeded()",
-  "error CapacityTooSmall()",
+  "error ClaimExceedsSupply()",
   "error DeleverLiquidityShort(uint256 needed, uint256 available)",
   "error DexOutputLow()",
-  "error ExceedsExcess()",
+  "error DuplicateMarket(address pool)",
   "error FactoryNotEnabled()",
-  "error FeeBudgetShort(uint256 needed, uint256 have)",
-  "error FeedMismatch()",
-  "error FloorNotMet(uint256 quoteUsdWad, uint256 floorUsdWad)",
+  "error FloorNotMet(uint256 quoteUsd, uint256 requiredUsd)",
+  "error GracePending()",
   "error GuardianVetoRemoved()",
   "error InBand()",
-  "error IndexOutOfBounds()",
+  "error IndivisibleLots(uint256 presaleTokens, uint256 lotCount)",
   "error InsufficientStock()",
   "error InvalidData()",
   "error InvalidInitialization()",
-  "error InventoryExhausted(uint256 needed, uint256 available)",
-  "error LaunchMismatch()",
+  "error LaunchActive(address launcher)",
+  "error LaunchWindowOver()",
   "error LeverageTooHigh()",
   "error LeverageTooLow()",
   "error MarketClosed()",
+  "error MarketExists(address pool)",
+  "error MarketSettled()",
   "error MintsPaused()",
   "error NoDeposits()",
   "error NoEquity()",
   "error NoExtraToken()",
+  "error NoLotsLeft(uint256 asked, uint256 left)",
   "error NoRebalanceRoute()",
-  "error NoRoute()",
-  "error NotAbortable(uint256 code)",
   "error NotAuthorized()",
   "error NotBinder()",
   "error NotBound()",
+  "error NotBroken()",
+  "error NotCloser()",
   "error NotCreator()",
+  "error NotCreator(address account)",
   "error NotFactory()",
+  "error NotFailable()",
   "error NotGuardian(address caller)",
-  "error NothingToWithdraw()",
+  "error NothingOwed()",
+  "error NothingToClaim()",
+  "error NothingToFlag()",
+  "error NothingToRefund()",
+  "error NothingToUnflag()",
   "error NotHub(address caller)",
+  "error NoticeNotElapsed(uint256 settleAfter)",
+  "error NoticeNotShortened(uint256 settleAfter)",
+  "error NotInactive()",
+  "error NotInitialized()",
   "error NotInitializing()",
   "error NotLauncher(address account)",
   "error NotLaunching()",
   "error NotLeverageMinter()",
-  "error NotMatched()",
+  "error NotMarketCreator()",
   "error NotOperator()",
   "error NotPool()",
-  "error NotReady(uint8 status)",
   "error NotRegistry()",
-  "error NotRouter()",
+  "error NotRegistryPool()",
   "error NotSeeded()",
-  "error NotSelf()",
+  "error NotSettled()",
+  "error NotSoldOut()",
+  "error NotTakeable(uint8 reason)",
   "error OffsetTooLarge(uint256 requested, uint256 available)",
   "error OutOfBounds(bytes32 field)",
-  "error OutputLow(uint256 out, uint256 minOut)",
-  "error PoolShareOutOfRange(uint256 poolToken, uint256 totalSupply)",
+  "error PeriodNotElapsed(uint256 readyAt)",
+  "error PresaleBalanceMismatch(uint256 got, uint256 expected)",
   "error PriceJump()",
-  "error PriceUnconfirmed(uint256 readyAt)",
-  "error QuoteBudgetShort(uint256 needed, uint256 have)",
-  "error QuoteNotAllowed()",
-  "error QuoteNotAllowed(address quote)",
-  "error ReceivedLessThanSent(uint256 received, uint256 sent)",
+  "error ReceivedLessThanSent()",
   "error Reentrancy()",
-  "error RouterNotAllowed()",
-  "error SeedMismatch()",
+  "error RescueBooked()",
+  "error RescueCoin()",
+  "error RescueOwed()",
+  "error SaleEnded()",
+  "error SaleNotEnded()",
   "error SeedTooSmall()",
+  "error SettledMarket(address pool)",
+  "error ShortArrival(address token, uint256 expected, uint256 arrived)",
   "error Slippage(uint256 out, uint256 min)",
-  "error StalePrice()",
+  "error SoldOut()",
   "error StalePrice(uint256 age, uint256 maxAge)",
-  "error StockNotAllowed()",
-  "error StockNotAllowed(address stock)",
   "error StockNotListed()",
-  "error TaxedTransfer()",
   "error TokenDockNotConfigured()",
-  "error TooMany()",
+  "error TokenMismatch(address got, address expected)",
   "error TooManyAuthorities()",
+  "error TooManyMarkets()",
   "error TransferAmountMismatch()",
   "error Undercollateralized()",
+  "error UnknownMarket()",
+  "error UnknownMarket(address pool)",
   "error UnknownPool()",
-  "error UnknownVault()",
   "error UnsupportedChain(uint256 chainId)",
-  "error UpgradeNotReady(uint256 readyAt)",
-  "error VaultFactoryMismatch()",
+  "error VaultMismatch(address got, address expected)",
+  "error WalletLimit(uint256 total, uint256 limit)",
   "error WithdrawNotReady(uint256 readyAt)",
   "error WrongReserveAmount(uint256 got, uint256 expected)",
-  "error WrongStatus(uint8 status)",
-  "error WrongToken(address token)",
+  "error WrongRewardToken(address pool)",
+  "error WrongState(uint8 state)",
+  "error WrongToken(address got, address expected)",
   "error ZeroAddress()",
   "error ZeroAmount()",
+  "error ZeroClaim()",
+  "error ZeroLots()",
+  "error ZeroPrice()",
 ]);

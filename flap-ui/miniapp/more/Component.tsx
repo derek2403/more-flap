@@ -1,54 +1,51 @@
 "use client";
-// MORE Mini App (Flap App v2): markets, open a market, launch escrow, trading, my positions, guide.
-// Screens, calls and copy follow docs/UI-PLAN.md §0-§2 and §5-§6. Contract signatures are in
-// ./VaultABI, generated from the compiled contracts by flap-ui/scripts/gen-ui-abis.mjs. Every write is
-// simulate, write, wait for a successful receipt, then refetch; approvals are always for the exact amount of the action.
+// MORE Mini App (Flap App v2, MORE v2): markets, opening and closing a market, deposit and withdraw, settlement claims,
+// rewards, the MORE coin sale, my positions, guide.
+// Contract signatures are in ./VaultABI, generated from the compiled contracts by flap-ui/scripts/gen-ui-abis.mjs.
+// Every market write goes through MoreGateway; opening, closing and settling go through MarketFactory, claims after a
+// settlement through SettlementVault; the sale goes through the coin launcher and drip/cycle through the coin vault.
+// Every write is simulate, write, wait for a successful receipt, then refetch; approvals are for the exact amount of
+// the action and always to the contract that pulls the tokens (the gateway, the market factory or the settlement vault).
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  concat, decodeErrorResult, encodeAbiParameters, formatUnits, isAddress, keccak256, parseUnits, toFunctionSelector, toHex,
-  zeroAddress, type Abi, type Address, type Hex,
-} from "viem";
+import { decodeErrorResult, formatUnits, isAddress, parseUnits, toFunctionSelector, zeroAddress, type Abi, type Address, type Hex } from "viem";
 import { erc20Abi, getTxErrorKind, useFlapSdk, useMiniAppRouter, type FlapChainSdk, type ResolvedContractHandle } from "@/src/sdk";
 import { Alert, Button, Card, CardContent, CardHeader, CardTitle, CopyButton, Countdown, Input, StatusBadge } from "@/src/ui";
-import { ChevronDown, ChevronUp, RefreshCw, Search, Wallet } from "lucide-react";
+import { ChevronDown, ChevronUp, RefreshCw, Wallet } from "lucide-react";
 import {
-  errorsAbi, factoryAbi, flapConfigAbi, launchConfigParams, launcherAbi, lensAbi, poolAbi, portalAbi,
-  registryAbi, routerAbi, stabilityPoolAbi, vaultAbi,
+  coinFactoryAbi, coinLauncherAbi, coinVaultAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi,
+  settlementVaultAbi, stabilityPoolAbi,
 } from "./VaultABI";
 
 // ---------------------------------------------------------------------------------------------
 // Fixed contracts (BSC testnet, chain 97). Each address is declared in manifest.json walletContracts;
-// flap-ui/scripts/check-miniapp-abi.mjs checks that the two lists match. MORE addresses are
-// the BSC testnet deployment of 2026-12-10 (deployments/97.json).
+// flap-ui/scripts/check-miniapp-abi.mjs checks that the two lists match. These are PLACEHOLDERS (0x…0a000N)
+// until the v2 deployment: replace them in both files after deploying (see docs/BUILD-NOTES.md).
 // ---------------------------------------------------------------------------------------------
-const PORTAL = "0x000042108465206185A077Edc3F3fd2b49060000" as const;
-const FACTORY = "0x0780EEc2795eBd5969B27205E89141877A6100C0" as const;
-const ROUTER = "0x0e0669a9120a13194C0DAA8c3E0539376EedF9a9" as const;
-const REGISTRY = "0x52C65d7318611d459E995127090C31bDa9DE6726" as const;
-const LENS = "0x83aB192aDf64376296fba00BF58Ee4B72126fe3d" as const;
-const FLAP_CONFIG = "0x43C347561FFFA9F8b0107AAcAA150F3df43465f4" as const;
-/** Testnet "USD" pool quote (Portal-enabled, $1). */
-const USD_QUOTE = "0x190C989D5665a0e404B444b53CAE9AbCfb600157" as const;
-const NATIVE: Address = zeroAddress;
+const GATEWAY = "0x00000000000000000000000000000000000a0001" as const;
+const REGISTRY = "0x00000000000000000000000000000000000a0002" as const;
+const LENS = "0x00000000000000000000000000000000000a0003" as const;
+const COIN_FACTORY = "0x00000000000000000000000000000000000a0004" as const;
+const COIN_VAULT_FACTORY = "0x00000000000000000000000000000000000a0005" as const;
+const MARKET_FACTORY = "0x00000000000000000000000000000000000a0006" as const;
+const SETTLEMENT_VAULT = "0x00000000000000000000000000000000000a0007" as const;
 
 const WAD = 10n ** 18n;
 const BPS = 10_000n;
-const SLIPPAGE_BPS = 50n; // 0.5% default
-const LIST_LIMIT = 50n; // newest launches read for the lists (no indexer)
-const SCAN_LIMIT = 500n; // newest launches searched to find a launcher's index
+const DAY = 86_400n;
+const SLIPPAGE_BPS = 50n; // 0.5%
+const LIST_LIMIT = 50; // most markets (and stocks) read for the lists
 const REFRESH_MS = 15_000;
-/** manifest.json caps: Portal `maxValueWei` and the factory's `erc20Approval` maximum. */
-const MAX_VALUE_WEI = 100n * 10n ** 18n;
-const MAX_APPROVAL = 10n ** 23n;
-const MIN_ESCROW = 10n ** 15n;
-const WINDOWS = [14_400, 43_200, 86_400, 172_800, 259_200, 604_800, 1_209_600];
-const TAXES = [100, 200, 300];
-/** EIP-1167 clone init code around the implementation; Flap's Portal deploys tokens as such clones. */
-const CLONE_HEAD: Hex = "0x3d602d80600a3d3981f3363d3d373d3d3d363d";
-const CLONE_PUSH: Hex = "0x73";
-const CLONE_TAIL: Hex = "0x5af43d82803e903d91602b57fd5bf3";
+/** Smallest amount used to ask the lens whether deposits are open (a gate check, not a price). */
+const PROBE = 10n ** 15n;
+/** Opening target leverage of each setting (Tier 0 = 1.5x, Tier 1 = 2x): the dollar side may be at most (target - 1) x the leverage side. */
+const TIER_TARGET: Record<number, bigint> = { 0: 15n * 10n ** 17n, 1: 2n * WAD };
 
-enum St { Escrow = 0, Locked = 1, Ready = 2, Opened = 3, Failed = 4 }
+/** CoinLauncher states (CoinTypes.LauncherState). */
+enum Sale { Open = 0, Launched = 1, Failed = 2, Cancelled = 3 }
+/** MarketFactory states and the reason a market is closing (IMarketFactory.State, CloseReason). */
+enum MState { None = 0, Live = 1, Closing = 2, Settled = 3 }
+/** MarketLens.DepositStatus: 0 means the deposit would pass. */
+const DEPOSIT_OPEN = 0;
 
 // ---------------------------------------------------------------------------------------------
 // Types
@@ -56,23 +53,48 @@ enum St { Escrow = 0, Locked = 1, Ready = 2, Opened = 3, Failed = 4 }
 type Sdk = FlapChainSdk;
 type T = (key: string, fallback?: string, params?: Record<string, string | number>) => string;
 
-interface PoolState {
-  price: bigint; priceUpdatedAt: bigint; collateral: bigint; reserveBalance: bigint; dollarSupply: bigint;
-  leverageSupply: bigint; valueUsd: bigint; equityUsd: bigint; nav: bigint; leverage: bigint; backing: bigint;
-  fundingRate: bigint; zone: number; effBand: { buy: bigint; target: bigint; sell: bigint };
-  mintPriceFresh: boolean; redeemPriceFresh: boolean; priceJumpPending: boolean;
+interface MarketView {
+  stock: Address; tier: number; leverageOpen: boolean; price: bigint; priceAge: bigint; collateral: bigint; dollarSupply: bigint;
+  leverageSupply: bigint; nav: bigint; leverage: bigint; backing: bigint; effBand: { buy: bigint; target: bigint; sell: bigint };
+  fundingRate: bigint; dollarMintRoom: bigint; leverageMintRoom: bigint; totalStaked: bigint; dollarRewardRate: bigint;
+  stockRewardRate: bigint; extraRewardRate: bigint; extraRewardToken: Address; mintsPaused: boolean; zone: number; settled: boolean;
+  rebalanceable: boolean;
 }
-
-interface OpenPreview {
-  blocker: bigint; priceFresh: boolean; price: bigint; matchedLeverage: bigint; matchedDollar: bigint; backingUsed: bigint;
-  poolToken: bigint; totalSupply: bigint; poolQuote: bigint; launchFee: bigint; meetsFloor: boolean; quoteUsdWad: bigint;
-  floorUsdWad: bigint; multiplierBps: number;
+interface AccountView {
+  leverageBalance: bigint; leverageValueUsd: bigint; dollarBalance: bigint; stake: bigint; pendingReward: bigint; pendingStock: bigint;
+  pendingExtra: bigint; operatorBlocked: boolean;
 }
-
-interface LaunchRow {
-  index: bigint; launcher: Address; stock: Address; stockSymbol: string; name: string; symbol: string;
-  tierBps: bigint; deadline: bigint; status: number; levTotal: bigint; usdTotal: bigint; matched: bigint; blocker: bigint;
-  token?: Address; pool?: Address; state?: PoolState; mintsPaused?: boolean;
+/** What MarketFactory records about a market (zero for a market it did not open). */
+interface FactoryMarket {
+  creator: Address; state: number; reason: number; stake: bigint; stock: Address; tier: number; closingAt: bigint; settleAfter: bigint;
+  inactiveSince: bigint; underbackedSince: bigint;
+}
+/** Which closing paths are open right now (MarketFactory.closeStatus). */
+interface CloseStatus {
+  state: number; canRequestClose: boolean; inactiveNow: boolean; inactiveReady: boolean; delisted: boolean; stale: boolean;
+  underbackedNow: boolean; brokenReady: boolean; canTakeOver: boolean; canSettle: boolean; settleAfter: bigint; valueUsd: bigint;
+  dollarSupply: bigint; priceAge: bigint;
+}
+interface FactorySettings {
+  launchStake: bigint; closeNotice: bigint; brokenNotice: bigint; inactiveValueUsd: bigint; inactivePeriod: bigint; staleFeedPeriod: bigint;
+  underbackedPeriod: bigint;
+}
+/** SettlementVault books of one settled market. */
+interface Settlement {
+  settled: boolean; stock: Address; reserveAsset: Address; dollarToken: Address; leverageToken: Address; reserveScale: bigint; price: bigint;
+  collateral: bigint; reserve: bigint; dollarSupply: bigint; leverageSupply: bigint; dollarStock: bigint; dollarReserve: bigint;
+  leverageStock: bigint; leverageReserve: bigint; dollarClaimed: bigint; leverageClaimed: bigint;
+}
+/** The market's StabilityPool withdrawal delay and the caller's pending request. */
+interface Delay { delay: bigint; amount: bigint; readyAt: bigint }
+interface SaleInfo {
+  state: number; lotsSold: bigint; lotCount: bigint; lotPrice: bigint; maxLotsPerWallet: bigint; deadline: bigint; launchDeadline: bigint;
+  tokensPerLot: bigint; raise: bigint; coin: Address; launchable: boolean;
+}
+interface SaleAccount { lots: bigint; claimed: boolean; claimable: bigint; refundable: bigint }
+interface RewardInfo {
+  reserve: bigint; rate: bigint; start: bigint; end: bigint; lastDrip: bigint; markets: readonly Address[]; weightsBps: readonly number[];
+  releasable: bigint;
 }
 
 type TxPhase = "idle" | "approving" | "simulating" | "writing" | "confirming" | "success" | "failed" | "rejected";
@@ -93,25 +115,21 @@ const fmtUsd = (wad?: bigint) => (wad === undefined ? "-" : `$${fmt(wad, 18, 2)}
 const fmtPct = (wad?: bigint, dp = 2) => (wad === undefined ? "-" : `${fmt(wad * 100n, 18, dp)}%`);
 const fmtBpsPct = (bps: bigint | number) => `${fmt(BigInt(bps) * 10n ** 16n, 18, 2)}%`; // 100 bps = 1%
 const fmtLev = (wad?: bigint) => (wad === undefined ? "-" : `${fmt(wad, 18, 2)}x`);
-const tierLabel = (tierBps: bigint) => (tierBps === 15_000n ? "1.5x" : tierBps === 20_000n ? "2x" : `${fmt(tierBps, 4, 2)}x`);
+const tierLabel = (tier: number) => (tier === 1 ? "2x" : "1.5x");
 const short = (a?: string) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "-");
 const nowSec = () => BigInt(Math.floor(Date.now() / 1000));
-const ceilDiv = (a: bigint, b: bigint) => (b === 0n ? 0n : (a + b - 1n) / b);
 const minus = (amount: bigint, bps: bigint) => (amount * (BPS - bps)) / BPS;
-const maxB = (a: bigint, b: bigint) => (a > b ? a : b);
 const sameAddr = (a?: string, b?: string) => Boolean(a && b && a.toLowerCase() === b.toLowerCase());
-
-function sqrtB(n: bigint): bigint {
-  if (n < 2n) return n;
-  let x = n, y = (x + 1n) / 2n;
-  while (y < x) { x = y; y = (x + n / x) / 2n; }
-  return x;
-}
+const isZero = (a?: string) => !a || sameAddr(a, zeroAddress);
 
 function parseAmount(text: string, decimals = 18): bigint | null {
   const s = text.trim();
   if (!/^\d+(\.\d+)?$/.test(s)) return null;
   try { return parseUnits(s, decimals); } catch { return null; }
+}
+function parseWhole(text: string): bigint | null {
+  const s = text.trim();
+  return /^\d{1,9}$/.test(s) ? BigInt(s) : null;
 }
 
 function fmtDate(sec: bigint, locale: string) {
@@ -119,51 +137,51 @@ function fmtDate(sec: bigint, locale: string) {
     .format(new Date(Number(sec) * 1000));
 }
 
-function fmtDuration(sec: number, t: T) {
-  if (sec % 86_400 === 0) return t("unit.days", undefined, { n: sec / 86_400 });
-  return t("unit.hours", undefined, { n: Math.round(sec / 3600) });
-}
-
-/** withdrawLock() = min(1 day, max(1 h, escrow period / 4)) (SPEC-FLAP §2.2). */
-const withdrawLockOf = (period: number) => Math.min(86_400, Math.max(3_600, Math.floor(period / 4)));
-
-type ListTab = "raising" | "ready" | "live" | "ended";
-const STATUS_KEYS: Record<ListTab, string> = {
-  raising: "status.raising", ready: "status.ready", live: "status.live", ended: "status.ended",
-};
 const TX_KEYS: Record<TxPhase, string> = {
   idle: "tx.pending", approving: "tx.approving", simulating: "tx.simulating", writing: "tx.writing", confirming: "tx.confirming",
   success: "tx.success", failed: "tx.pending", rejected: "tx.rejected",
 };
 
-/** Status codes 0-4 to the four list tabs of UI-PLAN §2.3. */
-function tabOf(status: number): ListTab {
-  if (status === St.Escrow || status === St.Locked) return "raising";
-  if (status === St.Ready) return "ready";
-  if (status === St.Opened) return "live";
-  return "ended";
+/** A length of time as whole days, hours or minutes (the largest unit that fits). */
+function fmtDuration(sec: bigint, t: T) {
+  if (sec >= DAY) return t("dur.days", undefined, { n: ((sec + DAY / 2n) / DAY).toString() });
+  if (sec >= 3_600n) return t("dur.hours", undefined, { n: ((sec + 1_800n) / 3_600n).toString() });
+  return t("dur.minutes", undefined, { n: (sec / 60n > 1n ? sec / 60n : 1n).toString() });
+}
+
+/** i18n key of each MarketFactory.CloseReason (1 creator, 2 inactive, 3 broken, 4 emergency). */
+const REASON_KEYS: Record<number, string> = { 1: "reason.creator", 2: "reason.inactive", 3: "reason.broken", 4: "reason.emergency" };
+/** i18n key of each MarketLens.DepositStatus that blocks a deposit. */
+const DEPOSIT_KEYS: Record<number, string> = {
+  1: "dep.paused", 2: "dep.closing", 3: "dep.settled", 4: "dep.priceOld", 5: "dep.noRoom", 6: "dep.notSeeded",
+};
+
+/** "price 12 s / 5 min / 3 h ago", or "no price" when the feed was never read (age is then a huge number). */
+function priceAgeText(age: bigint | undefined, t: T) {
+  if (age === undefined || age > 10n ** 12n) return t("stat.priceNever");
+  if (age < 120n) return t("stat.priceAge", undefined, { s: age.toString() });
+  if (age < 7200n) return t("stat.priceAgeMin", undefined, { m: (age / 60n).toString() });
+  return t("stat.priceAgeH", undefined, { h: (age / 3600n).toString() });
 }
 
 // ---------------------------------------------------------------------------------------------
-// Revert reasons (UI-PLAN §6) and open blockers (§5)
+// Revert reasons
 // ---------------------------------------------------------------------------------------------
 const ERROR_KEYS: Record<string, string> = {
-  StalePrice: "err.stalePrice", PriceJump: "err.priceJump", MintsPaused: "err.mintsPaused",
-  LeverageTooHigh: "err.leverageTooHigh", LeverageTooLow: "err.leverageTooLow", CapacityExceeded: "err.capacityExceeded",
-  DeleverLiquidityShort: "err.deleverLiquidityShort", InventoryExhausted: "err.inventoryExhausted", Slippage: "err.slippage",
-  NotMatched: "err.notMatched", NotReady: "err.notReady", NotAbortable: "err.notAbortable", StockNotAllowed: "err.stockNotAllowed",
-  QuoteNotAllowed: "err.quoteNotAllowed", NoRoute: "err.quoteNotAllowed", BackingTooSmall: "err.budgetTooSmall",
-  QuoteBudgetShort: "err.budgetTooSmall", FeeBudgetShort: "err.budgetTooSmall", CapacityTooSmall: "err.budgetTooSmall",
-  FloorNotMet: "err.floorNotMet", NotCreator: "err.notCreator", NothingToWithdraw: "err.nothingToWithdraw",
-  MarketClosed: "err.marketClosed", WrongStatus: "err.wrongStatus", BelowMinimum: "err.belowMinimum",
-  Undercollateralized: "err.undercollateralized", NoEquity: "err.noEquity", TaxedTransfer: "err.taxedTransfer",
-  UnknownVault: "err.unknownVault", WithdrawNotReady: "err.withdrawNotReady", BadSalt: "err.salt",
-  PriceUnconfirmed: "err.priceUnconfirmed", FactoryNotEnabled: "err.factoryNotEnabled",
-};
-const BLOCKER_KEYS: Record<string, string> = {
-  "1": "blocker.1", "2": "blocker.2", "3": "blocker.3", "4": "blocker.4", "5": "blocker.5", "10": "blocker.10", "11": "blocker.11",
-  "12": "blocker.12", "13": "blocker.13", "14": "blocker.14", "15": "blocker.15", "16": "blocker.16", "17": "blocker.17",
-  "18": "blocker.18",
+  StalePrice: "err.stalePrice", PriceJump: "err.priceJump", MintsPaused: "err.mintsPaused", LeverageTooHigh: "err.leverageTooHigh",
+  CapacityExceeded: "err.capacityExceeded", DeleverLiquidityShort: "err.deleverLiquidityShort", Slippage: "err.slippage",
+  MarketClosed: "err.marketClosed", Undercollateralized: "err.undercollateralized", NoEquity: "err.noEquity",
+  UnknownMarket: "err.unknownMarket", ZeroAmount: "err.zeroAmount", NotOperator: "err.operator", WithdrawNotReady: "err.withdrawNotReady",
+  TransferAmountMismatch: "err.taxedTransfer", BadValue: "err.badValue", NoLotsLeft: "err.noLotsLeft", WalletLimit: "err.walletLimit",
+  SaleEnded: "err.saleEnded", SaleNotEnded: "err.saleNotEnded", NotSoldOut: "err.notSoldOut", GracePending: "err.gracePending",
+  NotFailable: "err.notFailable", NothingToClaim: "err.nothingToClaim", NothingToRefund: "err.nothingToRefund",
+  FloorNotMet: "err.floorNotMet", WrongState: "err.wrongState", NoDeposits: "err.noDeposits", ZeroLots: "err.zeroAmount",
+  InsufficientStock: "err.insufficientStock", BadPrice: "err.stalePrice",
+  MarketSettled: "err.marketSettled", SeedTooSmall: "err.seedTooSmall", BadOpeningRatio: "err.badOpeningRatio", MarketExists: "err.marketExists",
+  BadStockSymbol: "err.badStockSymbol", StockNotListed: "err.stockNotListed", NoticeNotElapsed: "err.noticeNotElapsed",
+  PeriodNotElapsed: "err.periodNotElapsed", NotInactive: "err.notInactive", NotBroken: "err.notBroken", NothingToFlag: "err.nothingToFlag",
+  NothingToUnflag: "err.nothingToUnflag", NotMarketCreator: "err.notCreator", NotTakeable: "err.notTakeable", NothingOwed: "err.nothingOwed",
+  ZeroClaim: "err.zeroClaim", ClaimExceedsSupply: "err.claimExceeds", NotSettled: "err.notSettled", NoticeNotShortened: "err.noticeNotShortened",
 };
 const ERROR_SELECTORS = new Map<string, string>(
   errorsAbi.map((e) => [toFunctionSelector(`${e.name}(${e.inputs.map((i) => i.type).join(",")})`), e.name]),
@@ -194,12 +212,9 @@ function revertName(error: unknown): string | undefined {
 
 /** Errors the UI raises itself before or after a transaction. */
 const LOCAL_ERRORS: Record<string, string> = {
-  balance: "err.balance", salt: "err.salt", allowance: "err.allowance", reverted: "err.reverted", "salt-not-found": "err.salt",
-  blocked: "gate.blocked", quote: "err.quote",
+  balance: "err.balance", allowance: "err.allowance", reverted: "err.reverted", blocked: "gate.blocked", quote: "err.quote",
+  "not-found": "load.notFound", taken: "err.marketExists",
 };
-/** openBlocker() codes that allow abort(): no price move can fix them (review fix). */
-const ABORTABLE = [15n, 16n, 17n, 18n];
-const PRICE_UNCONFIRMED = 5n;
 
 function explain(error: unknown, t: T): { rejected: boolean; message: string } {
   if (getTxErrorKind(error) === "userRejected") return { rejected: true, message: t("tx.rejected") };
@@ -210,67 +225,28 @@ function explain(error: unknown, t: T): { rejected: boolean; message: string } {
   return { rejected: false, message: t("tx.failed", undefined, { reason: key ? t(key) : t("err.other") }) };
 }
 
-function blockerText(code: bigint | undefined, t: T) {
-  if (code === undefined || code === 0n) return "";
-  const key = BLOCKER_KEYS[code.toString()];
-  const text = key ? t(key) : t("blocker.other", undefined, { code: code.toString() });
-  return code >= 10n && !ABORTABLE.includes(code) ? `${text} · ${t("blocker.waitPrice")}` : text;
-}
-
-/** "price 12 s / 5 min / 3 h ago", or "no price" when the feed was never read (priceUpdatedAt 0). */
-function priceAgeText(updatedAt: bigint | undefined, t: T) {
-  if (updatedAt === undefined || updatedAt === 0n) return t("stat.priceNever");
-  const age = nowSec() - updatedAt;
-  if (age < 120n) return t("stat.priceAge", undefined, { s: (age < 0n ? 0n : age).toString() });
-  if (age < 7200n) return t("stat.priceAgeMin", undefined, { m: (age / 60n).toString() });
-  return t("stat.priceAgeH", undefined, { h: (age / 3600n).toString() });
-}
-
 // ---------------------------------------------------------------------------------------------
-// Vanity salt: the market token (an EIP-1167 clone deployed by the Portal with CREATE2) must end 7777
-// ---------------------------------------------------------------------------------------------
-async function mineSalt(seed: Hex, impl: Address, onProgress: (tries: number) => void): Promise<Hex> {
-  const initHash = keccak256(concat([CLONE_HEAD, CLONE_PUSH, impl, CLONE_TAIL]));
-  const prefix = concat(["0xff", PORTAL]);
-  for (let i = 0; i < 4_000_000; i++) {
-    const salt = keccak256(concat([seed, toHex(i, { size: 32 })]));
-    const hash = keccak256(concat([prefix, salt, initHash]));
-    if (hash.slice(-4).toLowerCase() === "7777") return salt;
-    if (i % 4096 === 4095) {
-      onProgress(i + 1);
-      await new Promise<void>((resolve) => { setTimeout(resolve, 0); });
-    }
-  }
-  throw new Error("salt-not-found");
-}
-
-// ---------------------------------------------------------------------------------------------
-// Reads. Fixed roots are read by their declared address; per-launch contracts only through
-// genuine resolver handles (launcher, market-token, vault, pool, stability-pool).
+// Reads. Fixed roots are read by their declared address; per-market tokens, the sale, the coin vault and a market's
+// StabilityPool only through genuine resolver handles (stock, leverage-token, dollar-token, listed-stock, market-coin,
+// stability-pool, coin-launcher, coin-vault).
 // ---------------------------------------------------------------------------------------------
 const symbolCache = new Map<string, Promise<string>>();
-const indexCache = new Map<string, bigint>();
-
-function parseDescription(json: string): { name: string; symbol: string } {
-  try {
-    const d = JSON.parse(json) as Record<string, unknown>;
-    return { name: typeof d.name === "string" ? d.name : "", symbol: typeof d.symbol === "string" ? d.symbol : "" };
-  } catch {
-    return { name: "", symbol: "" };
-  }
-}
 
 function makeApi(sdk: Sdk) {
-  const factory = <R,>(functionName: string, args: unknown[] = []) =>
-    sdk.readContract<R>({ address: FACTORY, abi: factoryAbi, functionName, args });
-  const portal = <R,>(functionName: string, args: unknown[] = []) =>
-    sdk.readContract<R>({ address: PORTAL, abi: portalAbi, functionName, args });
   const registry = <R,>(functionName: string, args: unknown[] = []) =>
     sdk.readContract<R>({ address: REGISTRY, abi: registryAbi, functionName, args });
   const lens = <R,>(functionName: string, args: unknown[] = []) =>
     sdk.readContract<R>({ address: LENS, abi: lensAbi, functionName, args });
-  const config = <R,>(functionName: string, args: unknown[] = []) =>
-    sdk.readContract<R>({ address: FLAP_CONFIG, abi: flapConfigAbi, functionName, args });
+  const gateway = <R,>(functionName: string, args: unknown[] = []) =>
+    sdk.readContract<R>({ address: GATEWAY, abi: gatewayAbi, functionName, args });
+  const factory = <R,>(functionName: string, args: unknown[] = []) =>
+    sdk.readContract<R>({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName, args });
+  const settlement = <R,>(functionName: string, args: unknown[] = []) =>
+    sdk.readContract<R>({ address: SETTLEMENT_VAULT, abi: settlementVaultAbi, functionName, args });
+  const coinFactory = <R,>(functionName: string, args: unknown[] = []) =>
+    sdk.readContract<R>({ address: COIN_FACTORY, abi: coinFactoryAbi, functionName, args });
+  const vaultFactory = <R,>(functionName: string, args: unknown[] = []) =>
+    sdk.readContract<R>({ address: COIN_VAULT_FACTORY, abi: coinVaultFactoryAbi, functionName, args });
   const at = <R,>(contract: ResolvedContractHandle, abi: Abi, functionName: string, args: unknown[] = []) =>
     sdk.readContract<R>({ contract, abi, functionName, args });
 
@@ -285,125 +261,100 @@ function makeApi(sdk: Sdk) {
     return hit.catch(() => short(token));
   }
 
-  async function loadLaunch(index: bigint): Promise<LaunchRow> {
-    const h = await sdk.resolveContract("launcher", [index]);
-    const r = <R,>(fn: string) => at<R>(h, launcherAbi, fn);
-    const [stock, tierBps, deadline, status, levTotal, usdTotal, matched, blocker, desc] = await Promise.all([
-      r<Address>("stock"), r<bigint>("tierBps"), r<bigint>("deadline"), r<bigint>("status"), r<bigint>("leverageTotal"),
-      r<bigint>("dollarTotal"), r<bigint>("matchedLeverage"), r<bigint>("openBlocker"), r<string>("description").catch(() => ""),
-    ]);
-    const meta = parseDescription(desc);
-    const row: LaunchRow = {
-      index, launcher: h.address, stock, stockSymbol: await symbolOf(stock), name: meta.name, symbol: meta.symbol,
-      tierBps, deadline, status: Number(status), levTotal, usdTotal, matched, blocker,
-    };
-    if (row.status === St.Opened) {
-      const [token, ph] = await Promise.all([factory<Address>("tokenAt", [index]), sdk.resolveContract("pool", [index])]);
-      const [state, paused] = await Promise.all([
-        at<PoolState>(ph, poolAbi, "state"),
-        registry<boolean>("mintsPaused", [ph.address]).catch(() => false),
-      ]);
-      Object.assign(row, { token, pool: ph.address, state, mintsPaused: paused });
-    }
-    return row;
-  }
-
-  async function listLaunches(): Promise<LaunchRow[]> {
-    const count = await factory<bigint>("launcherCount");
-    const indices: bigint[] = [];
-    for (let i = count; i > 0n && indices.length < Number(LIST_LIMIT); i--) indices.push(i - 1n);
-    const settled = await Promise.allSettled(indices.map((i) => loadLaunch(i)));
-    const rows = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
-    const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
-    if (!rows.length && failed) throw failed.reason;
-    return rows;
-  }
-
-  async function findIndex(launcher: Address): Promise<bigint> {
-    const key = launcher.toLowerCase();
-    const cached = indexCache.get(key);
-    if (cached !== undefined) return cached;
-    const count = await factory<bigint>("launcherCount");
-    const stop = count > SCAN_LIMIT ? count - SCAN_LIMIT : 0n;
-    for (let hi = count; hi > stop; hi -= 20n) {
-      const batch: bigint[] = [];
-      for (let i = hi; i > stop && i > hi - 20n; i--) batch.push(i - 1n);
-      const found = await Promise.all(batch.map((i) => factory<Address>("launcherAt", [i])));
-      const pos = found.findIndex((a) => sameAddr(a, launcher));
-      if (pos >= 0) { indexCache.set(key, batch[pos]); return batch[pos]; }
-    }
-    throw new Error("not-found");
-  }
-
-  return { factory, portal, registry, lens, config, at, symbolOf, loadLaunch, listLaunches, findIndex };
+  return { registry, lens, gateway, factory, settlement, coinFactory, vaultFactory, at, symbolOf };
 }
 type Api = ReturnType<typeof makeApi>;
 
-interface LaunchDetail {
-  row: LaunchRow; withdrawLock: bigint; creator: Address; quoteToken: Address; quoteSymbol: string; quoteDecimals: number;
-  capacityUsd: bigint; initialNav: bigint; matchedDollar: bigint; budgets: readonly [bigint, bigint, bigint];
-  preview?: OpenPreview; canOpen: boolean; priceFresh: boolean; expectedToken: Address; token: Address;
-  me?: { lev: bigint; usd: bigint; withdrawable: bigint; tokens: bigint; stake: bigint; stockBal: bigint; quoteBal: bigint };
+/** One market for the lists: the lens view, what the factory records, its state and whether deposits pass now. */
+interface MarketRow {
+  pool: Address; view: MarketView; symbol: string; info: FactoryMarket; state: MState; open: boolean;
+  /** MarketLens.DepositStatus of the first closed deposit kind (0 when a deposit would pass). */
+  reason: number;
 }
 
-async function loadLaunchDetail(api: Api, sdk: Sdk, launcher: Address, me?: Address): Promise<LaunchDetail> {
-  const index = await api.findIndex(launcher);
-  const row = await api.loadLaunch(index);
-  const h = await sdk.resolveContract("launcher", [index]);
-  const r = <R,>(fn: string, args: unknown[] = []) => api.at<R>(h, launcherAbi, fn, args);
-  const [withdrawLock, creator, quoteToken, capacityUsd, initialNav, matchedDollar, budgets, preview, canOpen, priceFresh, expectedToken, token] =
-    await Promise.all([
-      r<bigint>("withdrawLock"), r<Address>("creator"), r<Address>("quoteToken"), r<bigint>("capacityUsd"), r<bigint>("initialNav"),
-      r<bigint>("matchedDollar"), r<readonly [bigint, bigint, bigint]>("creatorBudgets"), r<OpenPreview>("preview").catch(() => undefined),
-      r<boolean>("canOpen"), r<boolean>("priceFresh"), r<Address>("expectedToken"), r<Address>("token"),
-    ]);
-  const native = sameAddr(quoteToken, NATIVE);
-  const [quoteSymbol, quoteDecimals] = native
-    ? ["BNB", 18]
-    : await Promise.all([api.symbolOf(quoteToken), sdk.readErc20Metadata(quoteToken, { decimalsOnly: true }).then((m) => m.decimals)]);
-  const detail: LaunchDetail = {
-    row, withdrawLock, creator, quoteToken, quoteSymbol, quoteDecimals, capacityUsd, initialNav, matchedDollar, budgets, preview,
-    canOpen, priceFresh, expectedToken, token,
-  };
-  if (me) {
-    const [lev, usd, withdrawable, tokens, stake, stockBal, quoteBal] = await Promise.all([
-      r<bigint>("leverageOf", [me]), r<bigint>("dollarOf", [me]), r<bigint>("withdrawableOf", [me]), r<bigint>("tokenClaimableOf", [me]),
-      r<bigint>("stakeClaimableOf", [me]), sdk.readErc20Balance(row.stock),
-      native ? sdk.getBalance(me) : sdk.readErc20Balance(quoteToken),
-    ]);
-    detail.me = { lev, usd, withdrawable, tokens, stake, stockBal, quoteBal };
-  }
-  return detail;
+/** The lens's named reason for a probe deposit of each kind: [sUSD, leverage]. */
+async function depositProbe(api: Api, pool: Address): Promise<[number, number]> {
+  const status = (dollar: boolean) => api.lens<number>("depositStatus", [pool, dollar, PROBE]).then(Number, () => 4);
+  return Promise.all([status(true), status(false)]);
 }
 
-interface MarketDetail {
-  row: LaunchRow; token: Address; pool: Address; vault: Address; dollarToken: Address; inventory: bigint; circulating: bigint;
-  split: readonly [number, number, number];
-  me?: { tokenBal: bigint; stockBal: bigint; susdBal: bigint; staked: bigint; pending: readonly [bigint, bigint, bigint] };
-}
-
-async function loadMarket(api: Api, sdk: Sdk, token: Address, me?: Address): Promise<MarketDetail> {
-  const launcher = await api.factory<Address>("launcherOfToken", [token]);
-  if (sameAddr(launcher, NATIVE)) throw new Error("not-found");
-  const index = await api.findIndex(launcher);
-  const row = await api.loadLaunch(index);
-  if (row.status !== St.Opened || !row.pool) throw new Error("not-found");
-  const vh = await sdk.resolveContract("vault", [index]);
-  const v = <R,>(fn: string) => api.at<R>(vh, vaultAbi, fn);
-  const [inventory, circulating, split, dollarToken] = await Promise.all([
-    v<bigint>("inventory"), v<bigint>("circulating"), v<readonly [number, number, number]>("taxSplit"), v<Address>("dollarToken"),
+async function loadRow(api: Api, pool: Address): Promise<MarketRow> {
+  const [view, info] = await Promise.all([api.lens<MarketView>("marketView", [pool]), api.factory<FactoryMarket>("marketInfo", [pool])]);
+  const state: MState = info.state !== MState.None ? info.state : view.settled ? MState.Settled : MState.Live;
+  const [symbol, probe] = await Promise.all([
+    api.symbolOf(view.stock),
+    state === MState.Live ? depositProbe(api, pool) : Promise.resolve<[number, number]>([DEPOSIT_OPEN, DEPOSIT_OPEN]),
   ]);
-  const detail: MarketDetail = { row, token, pool: row.pool, vault: vh.address, dollarToken, inventory, circulating, split };
-  if (me) {
-    const sp = await sdk.resolveContract("stability-pool", [row.pool]);
-    const [tokenBal, stockBal, susdBal, staked, pending] = await Promise.all([
-      sdk.readErc20Balance(token), sdk.readErc20Balance(row.stock), sdk.readErc20Balance(dollarToken),
-      api.at<bigint>(sp, stabilityPoolAbi, "depositOf", [me]), api.at<readonly [bigint, bigint, bigint]>(sp, stabilityPoolAbi, "pendingOf", [me]),
-    ]);
-    detail.me = { tokenBal, stockBal, susdBal, staked, pending };
-  }
-  return detail;
+  const open = state === MState.Live && (probe[0] === DEPOSIT_OPEN || probe[1] === DEPOSIT_OPEN);
+  const reason = probe[0] !== DEPOSIT_OPEN ? probe[0] : probe[1];
+  return { pool, view, symbol, info, state, open, reason };
 }
+
+async function listMarkets(api: Api): Promise<MarketRow[]> {
+  const count = Number(await api.registry<bigint>("marketCount"));
+  const indices = Array.from({ length: Math.min(count, LIST_LIMIT) }, (_, i) => BigInt(i));
+  const pools = await Promise.all(indices.map((i) => api.registry<Address>("poolAt", [i])));
+  const settled = await Promise.allSettled(pools.map((p) => loadRow(api, p)));
+  const rows = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
+  const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+  if (!rows.length && failed) throw failed.reason;
+  // Settled markets go last; the registry order is kept inside each group.
+  return [...rows.filter((r) => r.state !== MState.Settled), ...rows.filter((r) => r.state === MState.Settled)];
+}
+
+async function loadSettings(api: Api): Promise<FactorySettings> {
+  const [launchStake, closeNotice, brokenNotice, inactiveValueUsd, inactivePeriod, staleFeedPeriod, underbackedPeriod] = await Promise.all(
+    ["launchStake", "closeNotice", "brokenNotice", "inactiveValueUsd", "inactivePeriod", "staleFeedPeriod", "underbackedPeriod"]
+      .map((fn) => api.factory<bigint>(fn)));
+  return { launchStake, closeNotice, brokenNotice, inactiveValueUsd, inactivePeriod, staleFeedPeriod, underbackedPeriod };
+}
+
+/** The StabilityPool's withdrawal delay for this market and the account's pending request (through the `stability-pool` handle). */
+async function loadDelay(api: Api, sdk: Sdk, pool: Address, me?: Address): Promise<Delay> {
+  const h = await sdk.resolveContract("stability-pool", [pool]);
+  const [delay, request] = await Promise.all([
+    api.at<bigint>(h, stabilityPoolAbi, "withdrawDelay"),
+    me ? api.at<readonly [bigint, bigint]>(h, stabilityPoolAbi, "withdrawRequests", [me]) : Promise.resolve<readonly [bigint, bigint]>([0n, 0n]),
+  ]);
+  return { delay, amount: request[0], readyAt: request[1] };
+}
+
+/** What a stake-funded action must have requested first: `none` (no delay or no stake needed), `ask`, `wait` or `ready`. */
+function delayPhase(d: Delay | undefined, need: bigint): "none" | "ask" | "wait" | "ready" {
+  if (!d || d.delay === 0n || need === 0n) return "none";
+  if (d.amount < need) return "ask";
+  return nowSec() >= d.readyAt ? "ready" : "wait";
+}
+
+interface CoinData {
+  launcher?: Address; sale?: SaleInfo; mine?: SaleAccount; coin?: Address; symbol?: string; vault?: Address; reward?: RewardInfo;
+  bnb?: bigint;
+}
+
+async function loadCoin(api: Api, sdk: Sdk, me?: Address): Promise<CoinData> {
+  const [coinAddr, launcher] = await Promise.all([api.coinFactory<Address>("coin"), api.coinFactory<Address>("launcher")]);
+  if (isZero(launcher)) return {};
+  const handle = await sdk.resolveContract("coin-launcher", []);
+  const [sale, mine, bnb] = await Promise.all([
+    api.at<SaleInfo>(handle, coinLauncherAbi, "saleInfo"),
+    me ? api.at<SaleAccount>(handle, coinLauncherAbi, "accountInfo", [me]) : Promise.resolve(undefined),
+    me ? sdk.getBalance(me) : Promise.resolve(undefined),
+  ]);
+  const out: CoinData = { launcher, sale, mine, bnb };
+  const coin = !isZero(coinAddr) ? coinAddr : !isZero(sale.coin) ? sale.coin : undefined;
+  if (coin) {
+    out.coin = coin;
+    out.symbol = await api.symbolOf(coin);
+    const vault = await api.vaultFactory<Address>("vaultOf", [coin]);
+    if (!isZero(vault)) {
+      const vh = await sdk.resolveContract("coin-vault", [coin]);
+      out.vault = vh.address;
+      out.reward = await api.at<RewardInfo>(vh, coinVaultAbi, "rewardInfo");
+    }
+  }
+  return out;
+}
+
 
 // ---------------------------------------------------------------------------------------------
 // Hooks: loading with retry, and the transaction flow (simulate, write, wait, check, refetch)
@@ -433,7 +384,14 @@ function useLoad<R>(load: () => Promise<R>, deps: readonly unknown[], refreshMs 
   return { data, error, loading, reload };
 }
 
-type FixedSpender = "more-launch-factory" | "more-router";
+type HandleId = "stock" | "leverage-token" | "dollar-token";
+
+/** The market token behind a resolver id; every resolver id is a literal at its call. */
+function tokenHandle(sdk: Sdk, id: HandleId, pool: Address): Promise<ResolvedContractHandle> {
+  if (id === "stock") return sdk.resolveContract("stock", [pool]);
+  if (id === "leverage-token") return sdk.resolveContract("leverage-token", [pool]);
+  return sdk.resolveContract("dollar-token", [pool]);
+}
 
 function useTx(sdk: Sdk, t: T) {
   const [tx, setTx] = useState<TxState>({ phase: "idle" });
@@ -454,16 +412,15 @@ function useTx(sdk: Sdk, t: T) {
     await wait(hash);
     return hash;
   }
-  /** Exact-amount approval of a whitelisted token to a fixed spender, only when the allowance is short. */
-  async function approveFixed(contractId: FixedSpender, token: Address, amount: bigint, account: Address) {
-    const before = await sdk.readErc20Approval({ contractId, token });
-    if (before.allowance >= amount) return;
+  /** Exact-amount approval of a token (resolved handle) to one fixed spender, only when the allowance is short. */
+  async function approveTo(handle: ResolvedContractHandle, spender: Address, amount: bigint, account: Address) {
+    const read = () => sdk.readContract<bigint>({ contract: handle, abi: erc20Abi, functionName: "allowance", args: [account, spender] });
+    if ((await read()) >= amount) return;
     setTx({ phase: "approving" });
-    const hash = await sdk.approveErc20({ contractId, token, amount, account });
-    await wait(hash);
-    const after = await sdk.readErc20Approval({ contractId, token });
-    if (after.allowance < amount) throw new Error("allowance");
+    await send({ contract: handle, abi: erc20Abi, functionName: "approve", args: [spender, amount] });
+    if ((await read()) < amount) throw new Error("allowance");
   }
+  const approveGateway = (handle: ResolvedContractHandle, amount: bigint, account: Address) => approveTo(handle, GATEWAY, amount, account);
   async function run(steps: () => Promise<unknown>, onDone?: () => void) {
     if (busyRef.current) return false;
     busyRef.current = true;
@@ -480,9 +437,18 @@ function useTx(sdk: Sdk, t: T) {
       busyRef.current = false;
     }
   }
-  return { tx, busy, send, approveFixed, run, setTx, reset: () => setTx({ phase: "idle" }) };
+  return { tx, busy, send, approveTo, approveGateway, run, setTx, reset: () => setTx({ phase: "idle" }) };
 }
 type Tx = ReturnType<typeof useTx>;
+
+/** Allowance of a market token to one spender (the gateway by default), read through its resolved handle. */
+function useAllowance(sdk: Sdk, api: Api, id: HandleId | undefined, pool: Address, me: Address | undefined, nonce: unknown, spender: Address = GATEWAY) {
+  return useLoad(async () => {
+    if (!id || !me) return undefined;
+    const h = await tokenHandle(sdk, id, pool);
+    return api.at<bigint>(h, erc20Abi, "allowance", [me, spender]);
+  }, [id, pool, me, spender, nonce]);
+}
 
 // ---------------------------------------------------------------------------------------------
 // Small presentational pieces
@@ -508,52 +474,19 @@ function AddressLine({ label, value }: { label: string; value?: string }) {
   </Line>;
 }
 
-/** Two-sided bar: leverage side and dollar side totals, with the matched point marked. */
-function SidesBar({ lev, usd, matched, t }: { lev: bigint; usd: bigint; matched: bigint; t: T }) {
-  const total = lev + usd;
-  const levPct = total === 0n ? 50 : Number((lev * 100n) / total);
-  const matchPct = lev === 0n ? 0 : Number((matched * 100n) / lev);
-  return <div>
-    <div className="flex justify-between text-xs text-white/60">
-      <span>{t("side.lev")} {fmt(lev, 18, 2)}</span><span>{t("side.usd")} {fmt(usd, 18, 2)}</span>
-    </div>
-    <div className="relative mt-1 h-2 w-full overflow-hidden rounded bg-[#303236]">
-      <div className="absolute inset-y-0 left-0 bg-[#D0FF00]" style={{ width: `${levPct}%` }} />
-      <div className="absolute inset-y-0 left-0 bg-white/30" style={{ width: `${(levPct * matchPct) / 100}%` }} />
-    </div>
-    <div className="mt-1 text-xs text-white/50">{t("launch.matched", undefined, { amount: fmt(matched, 18, 2) })}</div>
+function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return <label className="block min-w-0 space-y-1">
+    <span className="text-xs text-white/60">{label}</span>
+    {children}
+    {hint ? <span className="block break-words text-xs text-white/45">{hint}</span> : null}
+  </label>;
+}
+
+function Bar({ value, total }: { value: bigint; total: bigint }) {
+  const pct = total === 0n ? 0 : Number((value * 100n) / total);
+  return <div className="h-2 w-full overflow-hidden rounded bg-[#303236]" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+    <div className="h-full bg-[#D0FF00]" style={{ width: `${pct}%` }} />
   </div>;
-}
-
-/** Leverage on the band: buy line, target, sell line. */
-function BandBar({ state, t }: { state: PoolState; t: T }) {
-  const { buy, target, sell } = state.effBand;
-  const lo = buy - (target - buy), hi = sell + (sell - target);
-  const pos = (v: bigint) => {
-    const clamped = v < lo ? lo : v > hi ? hi : v;
-    return hi === lo ? 50 : Number(((clamped - lo) * 100n) / (hi - lo));
-  };
-  return <div>
-    <div className="relative h-2 w-full rounded bg-[#303236]">
-      <div className="absolute inset-y-0 bg-white/20" style={{ left: `${pos(buy)}%`, width: `${pos(sell) - pos(buy)}%` }} />
-      <div className="absolute -top-1 h-4 w-1 rounded bg-[#D0FF00]" style={{ left: `calc(${pos(state.leverage)}% - 2px)` }} />
-    </div>
-    <div className="mt-1 flex justify-between text-xs text-white/50">
-      <span>{t("band.buy")} {fmtLev(buy)}</span><span>{t("band.target")} {fmtLev(target)}</span><span>{t("band.sell")} {fmtLev(sell)}</span>
-    </div>
-  </div>;
-}
-
-function ZoneChip({ zone, t }: { zone: number; t: T }) {
-  if (zone === 1) return <StatusBadge tone="warning">{t("zone.sell")}</StatusBadge>;
-  if (zone === 2) return <StatusBadge tone="warning">{t("zone.buy")}</StatusBadge>;
-  return <StatusBadge tone="success">{t("zone.in")}</StatusBadge>;
-}
-
-function StatusChip({ status, t }: { status: number; t: T }) {
-  const tab = tabOf(status);
-  const tone = tab === "live" ? "success" : tab === "ready" ? "warning" : tab === "ended" ? "danger" : "neutral";
-  return <StatusBadge tone={tone}>{t(STATUS_KEYS[tab])}</StatusBadge>;
 }
 
 function LoadError({ error, onRetry, t }: { error: unknown; onRetry: () => void; t: T }) {
@@ -627,808 +560,393 @@ function WalletButton({ sdk, t }: { sdk: Sdk; t: T }) {
   </span>;
 }
 
-// ---------------------------------------------------------------------------------------------
-// `/` Markets (UI-PLAN §2.3)
-// ---------------------------------------------------------------------------------------------
-const TABS: ListTab[] = ["raising", "ready", "live", "ended"];
-
-function LaunchCard({ row, t, locale, onOpen }: { row: LaunchRow; t: T; locale: string; onOpen: () => void }) {
-  const now = nowSec();
-  const readyUntil = row.deadline + 4n * 86_400n;
-  return <button type="button" onClick={onOpen} className="w-full min-w-0 rounded-md border border-white/10 bg-black/50 p-4 text-left hover:border-[#D0FF00]/60">
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="break-all text-base font-semibold">{row.symbol || row.stockSymbol}</span>
-      <StatusBadge>{tierLabel(row.tierBps)}</StatusBadge>
-      <StatusChip status={row.status} t={t} />
-    </div>
-    <div className="mt-1 text-xs text-white/50">{t("card.stock", undefined, { stock: row.stockSymbol })}</div>
-    <div className="mt-3"><SidesBar lev={row.levTotal} usd={row.usdTotal} matched={row.matched} t={t} /></div>
-    <div className="mt-2 text-xs text-white/60">
-      {row.status === St.Ready
-        ? t("card.openBy", undefined, { date: fmtDate(readyUntil, locale) })
-        : t("card.deadline", undefined, { date: fmtDate(row.deadline, locale) })}
-      {row.deadline > now && row.status <= St.Locked ? <span> · <Countdown targetTimeMs={Number(row.deadline) * 1000} /></span> : null}
-    </div>
-    {row.status === St.Ready && row.blocker !== 0n ? <div className="mt-2 text-xs text-[#FFD166]">{blockerText(row.blocker, t)}</div> : null}
-  </button>;
+function BackLink({ t, push, to = "/", label = "back.markets" }: { t: T; push: (path: string) => void; to?: string; label?: string }) {
+  return <Button size="sm" variant="ghost" onClick={() => push(to)}>← {t(label)}</Button>;
 }
 
-function MarketCard({ row, t, onOpen }: { row: LaunchRow; t: T; onOpen: () => void }) {
-  const s = row.state;
-  const mintOpen = Boolean(s && s.mintPriceFresh && !s.priceJumpPending && !row.mintsPaused && s.leverage >= s.effBand.buy);
-  return <button type="button" onClick={onOpen} className="w-full min-w-0 rounded-md border border-white/10 bg-black/50 p-4 text-left hover:border-[#D0FF00]/60">
+// ---------------------------------------------------------------------------------------------
+// `/` Home: the coin banner and the markets
+// ---------------------------------------------------------------------------------------------
+function CoinBanner({ api, sdk, t, push }: { api: Api; sdk: Sdk; t: T; push: (path: string) => void }) {
+  const d = useLoad(() => loadCoin(api, sdk), [], REFRESH_MS * 2);
+  const open = () => push("/coin");
+  if (d.error && !d.data) return <LoadError error={d.error} onRetry={d.reload} t={t} />;
+  if (!d.data) return <Skeleton />;
+  const s = d.data.sale;
+  const sym = d.data.symbol ?? t("coin.name");
+  return <Card><CardContent className="space-y-3 pt-5">
     <div className="flex flex-wrap items-center gap-2">
-      <span className="break-all text-base font-semibold">{row.symbol || row.stockSymbol}</span>
-      <StatusBadge>{tierLabel(row.tierBps)}</StatusBadge>
-      {s ? <ZoneChip zone={s.zone} t={t} /> : null}
-      {s && !mintOpen ? <StatusBadge tone="warning">{t("chip.mintClosed")}</StatusBadge> : null}
-      {s && !s.mintPriceFresh ? <StatusBadge tone="warning">{t("chip.stale")}</StatusBadge> : null}
-      {s?.priceJumpPending ? <StatusBadge tone="warning">{t("chip.jump")}</StatusBadge> : null}
+      <h2 className="text-lg font-semibold">{t("coin.title", undefined, { symbol: sym })}</h2>
+      {s ? <SaleChip state={s.state} t={t} /> : null}
     </div>
-    <div className="mt-1 text-xs text-white/50">{t("card.stock", undefined, { stock: row.stockSymbol })}</div>
-    {s ? <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
-      <Stat label={t("stat.nav")} value={fmtUsd(s.nav)} />
-      <Stat label={t("stat.leverage")} value={fmtLev(s.leverage)} sub={t("card.target", undefined, { lev: fmtLev(s.effBand.target) })} />
-      <Stat label={t("stat.backing")} value={fmtPct(s.backing, 1)} />
-      <Stat label={t("stat.funding")} value={fmtPct(s.fundingRate)} />
-      <Stat label={t("stat.price")} value={fmtUsd(s.price)} sub={priceAgeText(s.priceUpdatedAt, t)} />
-    </div> : null}
-  </button>;
-}
-
-function Home({ api, t, locale, push }: { api: Api; t: T; locale: string; push: (path: string) => void }) {
-  const list = useLoad(() => api.listLaunches(), [], REFRESH_MS * 2);
-  const [picked, setPicked] = useState<ListTab>();
-  const [query, setQuery] = useState("");
-  const rows = useMemo(() => list.data ?? [], [list.data]);
-  const counts = useMemo(() => {
-    const c: Record<ListTab, number> = { raising: 0, ready: 0, live: 0, ended: 0 };
-    for (const r of rows) c[tabOf(r.status)] += 1;
-    return c;
-  }, [rows]);
-  const tab: ListTab = picked ?? (counts.live > 0 ? "live" : "raising");
-  const q = query.trim().toLowerCase();
-  const shown = rows.filter((r) => tabOf(r.status) === tab
-    && (!q || r.symbol.toLowerCase().includes(q) || r.stockSymbol.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)));
-  return <div className="space-y-4">
-    <div className="flex flex-wrap items-center gap-3">
-      <h1 className="text-xl font-semibold">{t("markets.title")}</h1>
-      <div className="relative min-w-[10rem] flex-1">
-        <Search className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-white/40" />
-        <Input className="pl-9" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("markets.search")} aria-label={t("markets.search")} />
+    {!s ? <p className="text-sm text-white/65">{t("coin.notStarted")}</p> : null}
+    {s && s.state === Sale.Open ? <div className="space-y-2">
+      <Bar value={s.lotsSold} total={s.lotCount} />
+      <div className="flex flex-wrap justify-between gap-2 text-sm text-white/70">
+        <span>{t("coin.progress", undefined, { sold: s.lotsSold.toString(), total: s.lotCount.toString() })}</span>
+        <span>{t("coin.lotPrice", undefined, { price: fmt(s.lotPrice) })}</span>
       </div>
-      <Button onClick={() => push("/create")}>{t("nav.create")}</Button>
-    </div>
-    <p className="text-sm text-white/60">{t("markets.intro")}</p>
-    <div className="flex flex-wrap gap-2" role="tablist">
-      {TABS.map((k) => <Button key={k} size="sm" variant={k === tab ? "default" : "outline"} role="tab" aria-selected={k === tab} onClick={() => setPicked(k)}>
-        {t(STATUS_KEYS[k])} ({counts[k]})
-      </Button>)}
-    </div>
-    {list.error && !list.data ? <LoadError error={list.error} onRetry={list.reload} t={t} /> : null}
-    {list.loading && !list.data && !list.error ? <Skeleton /> : null}
-    {list.data && shown.length === 0 ? <Alert tone="info">{rows.length ? t("markets.emptyTab") : t("empty.markets")}</Alert> : null}
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-      {shown.map((r) => r.status === St.Opened && r.token
-        ? <MarketCard key={r.launcher} row={r} t={t} onOpen={() => push(`/market/${r.token}`)} />
-        : <LaunchCard key={r.launcher} row={r} t={t} locale={locale} onOpen={() => push(`/launch/${r.launcher}`)} />)}
-    </div>
+    </div> : null}
+    {s && s.state === Sale.Launched && d.data.reward ? <div className="space-y-1 text-sm text-white/70">
+      <Line label={t("coin.rate")}>{t("coin.perDay", undefined, { amount: fmt(d.data.reward.rate * DAY, 18, 2), symbol: sym })}</Line>
+      <Line label={t("coin.reserve")}>{fmt(d.data.reward.reserve, 18, 2)} {sym}</Line>
+    </div> : null}
+    {s && (s.state === Sale.Failed || s.state === Sale.Cancelled) ? <p className="text-sm text-white/65">{t("coin.endedHint")}</p> : null}
+    <Button size="sm" variant="secondary" onClick={open}>{t("coin.open")}</Button>
+  </CardContent></Card>;
+}
+
+function SaleChip({ state, t }: { state: number; t: T }) {
+  const tone = state === Sale.Open ? "neutral" : state === Sale.Launched ? "success" : "danger";
+  const key = state === Sale.Open ? "sale.open" : state === Sale.Launched ? "sale.launched" : state === Sale.Failed ? "sale.failed" : "sale.cancelled";
+  return <StatusBadge tone={tone}>{t(key)}</StatusBadge>;
+}
+
+/** Live: whether deposits pass now; closing: the reason; settled: settled. */
+function StateChip({ row, t }: { row: MarketRow; t: T }) {
+  if (row.state === MState.Settled) return <StatusBadge tone="neutral">{t("state.settled")}</StatusBadge>;
+  if (row.state === MState.Closing) return <StatusBadge tone="warning">{t("state.closing")}</StatusBadge>;
+  if (row.reason === 1) return <StatusBadge tone="warning">{t("chip.paused")}</StatusBadge>;
+  return row.open ? <StatusBadge tone="success">{t("chip.open")}</StatusBadge> : <StatusBadge tone="warning">{t("chip.closed")}</StatusBadge>;
+}
+
+/** Closing summary shared by the home card and the market page: the reason and when settlement can start. */
+function ClosingSummary({ info, t, locale }: { info: FactoryMarket; t: T; locale: string }) {
+  return <div className="space-y-1 text-sm text-white/70">
+    <p>{t(REASON_KEYS[info.reason] ?? "reason.creator")}</p>
+    <p>{t("state.closingNote")}</p>
+    {info.settleAfter > 0n ? <p>{t("state.settleAt", undefined, { date: fmtDate(info.settleAfter, locale) })}</p> : null}
   </div>;
 }
 
-// ---------------------------------------------------------------------------------------------
-// `/create` Open a market (UI-PLAN §2.4)
-// ---------------------------------------------------------------------------------------------
-interface StockOption { address: Address; symbol: string }
-interface QuoteEnv {
-  options: { address: Address; symbol: string; decimals: number }[];
-  lockFee: bigint; price?: bigint; quoteUsd?: bigint; quoteFlap?: bigint;
+function MarketCard({ row, t, locale, onOpen }: { row: MarketRow; t: T; locale: string; onOpen: () => void }) {
+  const v = row.view;
+  const settled = row.state === MState.Settled;
+  return <button type="button" onClick={onOpen} className="w-full min-w-0 rounded-md border border-white/10 bg-black/50 p-4 text-left hover:border-[#D0FF00]/60">
+    <div className="flex flex-wrap items-center gap-2">
+      <span className="break-all text-base font-semibold">{row.symbol}</span>
+      <StatusBadge>{tierLabel(v.tier)}</StatusBadge>
+      <StateChip row={row} t={t} />
+    </div>
+    {row.state === MState.Closing ? <div className="mt-3"><ClosingSummary info={row.info} t={t} locale={locale} /></div> : null}
+    {settled ? <p className="mt-3 text-sm text-white/70">{t("state.settledNote")}</p> : <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+      <Stat label={t("stat.price")} value={fmtUsd(v.price)} sub={priceAgeText(v.priceAge, t)} />
+      <Stat label={t("stat.leverageNow")} value={fmtLev(v.leverage)} sub={t("stat.cap", undefined, { cap: fmtLev(v.effBand.sell) })} />
+      <Stat label={t("stat.pays")} value={fmtPct(v.fundingRate)} sub={t("stat.paysSub")} />
+      <Stat label={t("stat.roomDollar")} value={`${fmt(v.dollarMintRoom, 18, 2)} ${row.symbol}`} />
+      <Stat label={t("stat.roomLeverage")} value={`${fmt(v.leverageMintRoom, 18, 2)} ${row.symbol}`} />
+    </div>}
+  </button>;
 }
 
-function suggestSymbol(stockSymbol: string, tier: number) {
-  let s = stockSymbol.toUpperCase().replace(/[^A-Z0-9]/g, "");
-  if (s.length > 2 && s.endsWith("B")) s = s.slice(0, -1);
-  return `${s.slice(0, 13)}${tier === 1 ? "2X" : "15X"}`;
-}
-const byteLength = (s: string) => (toHex(s).length - 2) / 2;
-const withSym = (label: string, sym?: string) => (sym ? `${label} (${sym})` : label);
-
-function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
-  return <label className="block min-w-0 space-y-1">
-    <span className="text-xs text-white/60">{label}</span>
-    {children}
-    {hint ? <span className="block break-words text-xs text-white/45">{hint}</span> : null}
-  </label>;
-}
-const selectClass = "h-11 w-full rounded-[6px] border border-[#303236] bg-black px-3 text-sm font-semibold text-white";
-
-function Create({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (path: string) => void }) {
-  const tx = useTx(sdk, t);
-  const stocks = useLoad<StockOption[]>(async () => {
-    const count = await api.factory<bigint>("stockCount");
-    const n = count > 32n ? 32 : Number(count);
-    const list = await Promise.all(Array.from({ length: n }, (_, i) => api.factory<Address>("stockAt", [BigInt(i)])));
-    return Promise.all(list.map(async (address) => ({ address, symbol: await api.symbolOf(address) })));
-  }, []);
-  const [stockPick, setStockPick] = useState<Address>();
-  const stock = stockPick ?? stocks.data?.[0]?.address;
-  const stockSymbol = stocks.data?.find((s) => sameAddr(s.address, stock))?.symbol ?? "";
-  const [tier, setTier] = useState(1);
-  const [name, setName] = useState("");
-  const [symbolEdit, setSymbolEdit] = useState<string>();
-  const symbol = symbolEdit ?? (stockSymbol ? suggestSymbol(stockSymbol, tier) : "");
-  const [meta, setMeta] = useState("");
-  const createAllowance = useAllowance(sdk, "more-launch-factory", stock, tx.tx.phase);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState(false);
-  const [taxBps, setTaxBps] = useState(100);
-  const [capText, setCapText] = useState("100000");
-  const [navText, setNavText] = useState("1");
-  const [period, setPeriod] = useState(259_200);
-  const [quotePick, setQuotePick] = useState<Address>();
-  const [backText, setBackText] = useState("");
-  const [quoteText, setQuoteText] = useState("");
-  const [feeText, setFeeText] = useState("");
-  const [mining, setMining] = useState<number | null>(null);
-
-  const capacityUsd = parseAmount(capText) ?? 0n;
-  const initialNav = parseAmount(navText) ?? 0n;
-  const env = useLoad<QuoteEnv | undefined>(async () => {
-    if (!stock) return undefined;
-    const lockFee = await api.portal<bigint>("SALT_LOCK_FEE");
-    const candidates: Address[] = [NATIVE, USD_QUOTE];
-    const checked = await Promise.all(candidates.map(async (q) => {
-      const [supported, route, flap] = await Promise.all([
-        api.config<boolean>("isQuoteSupported", [q]), api.config<boolean>("hasRoute", [q, stock]),
-        api.portal<readonly [boolean, bigint]>("launchQuoteConfig", [0, q]),
-      ]).catch(() => [false, false, [false, 0n] as const] as const);
-      if (!supported || !route || !flap[0]) return null;
-      const native = sameAddr(q, NATIVE);
-      const decimals = native ? 18 : (await sdk.readErc20Metadata(q, { decimalsOnly: true })).decimals;
-      return { address: q, symbol: native ? "BNB" : await api.symbolOf(q), decimals };
-    }));
-    const options = checked.flatMap((o) => (o ? [o] : []));
-    return { options, lockFee };
-  }, [stock]);
-  const options = env.data?.options ?? [];
-  const quoteOpt = options.find((o) => sameAddr(o.address, quotePick)) ?? options[0];
-  const quote = quoteOpt?.address;
-  const native = sameAddr(quote, NATIVE);
-  const qDec = quoteOpt?.decimals ?? 18;
-
-  const ready = Boolean(stock && quote && capacityUsd > 0n && initialNav > 0n);
-  const mins = useLoad(async () => {
-    if (!stock || !quote || !ready) return undefined;
-    const [m, price, qMkt, qFlap] = await Promise.all([
-      api.factory<readonly [bigint, bigint, bigint, bigint]>("minimums", [stock, tier, capacityUsd, initialNav, quote]),
-      api.config<readonly [bigint, bigint]>("quoteUsd", [stock, stock]).then((r) => r[0]).catch(() => undefined),
-      api.config<readonly [bigint, bigint]>("quoteUsd", [quote, stock]).then((r) => r[0]).catch(() => undefined),
-      api.portal<readonly [boolean, bigint]>("launchQuoteConfig", [0, quote]).then((r) => r[1]).catch(() => undefined),
-    ]);
-    return { backing: m[0], quote: m[1], fee: m[2], supply: m[3], price, qMkt, qFlap };
-  }, [stock, quote, tier, capacityUsd.toString(), initialNav.toString()]);
-
-  // Suggested deposits: the larger of the minimums and an r = 1 sizing plus 15% (UI-PLAN §2.4 step 5).
-  const plan = useMemo(() => {
-    const m = mins.data;
-    if (!m) return undefined;
-    let sugBacking = (m.backing * 115n) / 110n, sugQuote = (m.quote * 115n) / 110n;
-    let useBacking: bigint | undefined, useQuote: bigint | undefined;
-    if (m.price && m.qMkt && m.qFlap) {
-      const poolUsd = (m.backing * m.price * 10_000n) / WAD / 11_000n; // the minimum carries +10% headroom
-      const poolUsdR1 = sqrtB((poolUsd * poolUsd * m.qFlap) / m.qMkt);
-      const sugUsd = (poolUsdR1 * 115n) / 100n;
-      sugBacking = maxB(m.backing, ceilDiv(sugUsd * WAD, m.price));
-      sugQuote = maxB(m.quote, ceilDiv(sugUsd * 10n ** BigInt(qDec), m.qMkt));
-      const openUsd = (poolUsd * 102n) / 100n; // slice at the floor + 2%
-      useBacking = ceilDiv(openUsd * WAD, m.price);
-      useQuote = ceilDiv(openUsd * 10n ** BigInt(qDec), m.qMkt);
-    }
-    return { sugBacking, sugQuote, sugFee: m.fee, useBacking, useQuote, useFee: m.fee };
-  }, [mins.data, qDec]);
-
-  const backing = backText ? parseAmount(backText) : plan?.sugBacking ?? null;
-  const quoteBudget = quoteText ? parseAmount(quoteText, qDec) : plan?.sugQuote ?? null;
-  const feeStock = feeText ? parseAmount(feeText) : plan?.sugFee ?? null;
-  const lockFee = env.data?.lockFee;
-  const value = lockFee !== undefined && quoteBudget !== null ? lockFee + (native ? quoteBudget : 0n) : undefined;
-  const lock = withdrawLockOf(period);
-
-  const problems: string[] = [];
-  if (!stock) problems.push(t("create.err.stock"));
-  if (stock && env.data && !options.length) problems.push(t("create.err.noQuote"));
-  if (byteLength(name.trim()) < 1 || byteLength(name.trim()) > 32) problems.push(t("create.err.name"));
-  if (!/^[A-Z0-9]{1,16}$/.test(symbol)) problems.push(t("create.err.symbol"));
-  if (!meta) problems.push(t("create.err.image"));
-  if (capacityUsd < 1_000n * WAD) problems.push(t("create.err.capacity"));
-  if (initialNav < 10n ** 16n || initialNav > 10n ** 22n) problems.push(t("create.err.nav"));
-  if (mins.data && backing !== null && backing < mins.data.backing) problems.push(t("create.err.below", undefined, { item: t("cost.backing") }));
-  if (mins.data && quoteBudget !== null && quoteBudget < mins.data.quote) problems.push(t("create.err.below", undefined, { item: t("cost.poolQuote") }));
-  if (mins.data && feeStock !== null && feeStock < mins.data.fee) problems.push(t("create.err.below", undefined, { item: t("cost.launchFee") }));
-  if (backing === null || quoteBudget === null || feeStock === null) problems.push(t("create.err.amount"));
-  if (value !== undefined && value > MAX_VALUE_WEI) problems.push(t("create.err.value"));
-  if ((backing ?? 0n) + (feeStock ?? 0n) > MAX_APPROVAL || (!native && (quoteBudget ?? 0n) > MAX_APPROVAL)) problems.push(t("create.err.approval"));
-
-  async function upload(file: File | undefined) {
-    if (!file) return;
-    setUploading(true);
-    setUploadError(false);
-    try { setMeta((await sdk.uploadImage(file)).cid); } catch { setUploadError(true); } finally { setUploading(false); }
-  }
-
-  async function create() {
-    const account = sdk.wallet.address;
-    if (!account || !stock || !quote || backing === null || quoteBudget === null || feeStock === null || value === undefined) return;
-    let launcher: Address | undefined;
-    await tx.run(async () => {
-      const [stockBal, nativeBal] = await Promise.all([sdk.readErc20Balance(stock), sdk.getBalance(account)]);
-      if (stockBal < backing + feeStock || nativeBal < value) throw new Error("balance");
-      if (!native && (await sdk.readErc20Balance(quote)) < quoteBudget) throw new Error("balance");
-      const impl = await api.factory<Address>("tokenImpl");
-      // Any wallet can lock a Flap salt for SALT_LOCK_FEE before us (SPEC-FLAP §3.4 step 12): mine again while
-      // the mined salt is already locked. Each Create press mines a fresh salt, so a front-run only costs a retry.
-      let salt: Hex | undefined;
-      for (let attempt = 0; attempt < 3 && !salt; attempt++) {
-        setMining(0);
-        const seed = keccak256(toHex(`${account}:${Date.now()}:${Math.random()}:${attempt}`));
-        const mined = await mineSalt(seed, impl, (n) => setMining(n));
-        const [locker] = await api.portal<readonly [Address, number, boolean]>("getSaltLock", [mined]);
-        if (/^0x0{40}$/i.test(locker)) salt = mined;
-      }
-      setMining(null);
-      if (!salt) throw new Error("salt");
-      const predicted = await api.factory<Address>("predictToken", [salt]);
-      if (!predicted.toLowerCase().endsWith("7777")) throw new Error("salt");
-      launcher = await api.factory<Address>("predictLauncher", [account, salt]);
-      await tx.approveFixed("more-launch-factory", stock, backing + feeStock, account);
-      if (!native) await tx.approveFixed("more-launch-factory", quote, quoteBudget, account);
-      // abi.encode(LaunchConfig) (SPEC-FLAP §2.1); the escrow period is the struct's `window` field.
-      const data = encodeAbiParameters(launchConfigParams, [{
-        stock, tier, name: name.trim(), symbol, meta, salt, quoteToken: quote, quoteBudget, backingStock: backing, feeStock,
-        capacityUsd, initialNav, taxBps, window: period,
-      }]);
-      await tx.send({ address: PORTAL, abi: portalAbi, functionName: "newLauncher", args: [FACTORY, data], value });
-    }, () => { if (launcher) push(`/launch/${launcher}`); });
-    setMining(null);
-  }
-
-  const busy = tx.busy || mining !== null || uploading;
+function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale: string; push: (path: string) => void }) {
+  const list = useLoad(() => listMarkets(api), [], REFRESH_MS);
   return <div className="space-y-4">
-    <h1 className="text-xl font-semibold">{t("create.title")}</h1>
-    <p className="text-sm text-white/60">{t("create.intro")}</p>
-    {stocks.error ? <LoadError error={stocks.error} onRetry={stocks.reload} t={t} /> : null}
-    <Card><CardHeader><CardTitle>{t("create.step1")}</CardTitle></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2">
-      <Field label={t("create.stock")}>
-        <select className={selectClass} value={stock ?? ""} onChange={(e) => setStockPick(e.target.value as Address)} disabled={!stocks.data?.length}>
-          {(stocks.data ?? []).map((s) => <option key={s.address} value={s.address}>{s.symbol}</option>)}
-        </select>
-      </Field>
-      <Field label={t("create.tier")} hint={tier === 1 ? t("create.band2x") : t("create.band15x")}>
-        <select className={selectClass} value={tier} onChange={(e) => setTier(e.target.value === "0" ? 0 : 1)}>
-          <option value={1}>2x</option><option value={0}>1.5x</option>
-        </select>
-      </Field>
-    </CardContent></Card>
-    <Card><CardHeader><CardTitle>{t("create.step2")}</CardTitle></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2">
-      <Field label={t("create.name")} hint={t("create.nameHint")}><Input value={name} maxLength={32} onChange={(e) => setName(e.target.value)} /></Field>
-      <Field label={t("create.symbol")} hint={t("create.symbolHint")}>
-        <Input value={symbol} maxLength={16} onChange={(e) => setSymbolEdit(e.target.value.toUpperCase())} />
-      </Field>
-      <Field label={t("create.image")} hint={uploadError ? t("create.imageFailed") : t("create.imageHint")}>
-        <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={uploading} className="sr-only"
-          onChange={(e) => { void upload(e.target.files?.[0]); }} />
-        <span className="flex h-11 w-full cursor-pointer items-center rounded-[6px] border border-[#303236] bg-black px-3 text-sm font-semibold text-white">
-          {uploading ? t("create.imageUploading") : meta ? t("create.imageDone") : t("create.imagePick")}
-        </span>
-      </Field>
-      <Field label={t("create.tax")}>
-        <select className={selectClass} value={taxBps} onChange={(e) => setTaxBps(TAXES.find((x) => String(x) === e.target.value) ?? 100)}>
-          {TAXES.map((x) => <option key={x} value={x}>{fmtBpsPct(x)}</option>)}
-        </select>
-      </Field>
-    </CardContent></Card>
-    <Card><CardHeader><CardTitle>{t("create.step3")}</CardTitle></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2">
-      <Field label={t("create.capacity")} hint={t("create.capacityHint")}><Input inputMode="decimal" value={capText} onChange={(e) => setCapText(e.target.value)} /></Field>
-      <Field label={t("create.nav")} hint={t("create.navHint")}><Input inputMode="decimal" value={navText} onChange={(e) => setNavText(e.target.value)} /></Field>
-      <Field label={t("create.period")} hint={t("rule.lock", undefined, { lock: fmtDuration(lock, t), days: Math.ceil((lock + 4 * 86_400) / 86_400) })}>
-        <select className={selectClass} value={period} onChange={(e) => setPeriod(WINDOWS.find((x) => String(x) === e.target.value) ?? 259_200)}>
-          {WINDOWS.map((x) => <option key={x} value={x}>{fmtDuration(x, t)}</option>)}
-        </select>
-      </Field>
-      <Field label={t("create.quote")} hint={t("create.quoteHint")}>
-        <select className={selectClass} value={quote ?? ""} onChange={(e) => setQuotePick(e.target.value as Address)} disabled={!options.length}>
-          {options.map((o) => <option key={o.address} value={o.address}>{o.symbol}</option>)}
-        </select>
-      </Field>
-      <div className="sm:col-span-2 text-xs text-white/55">
-        {t("create.supply", undefined, { supply: mins.data ? fmt(mins.data.supply, 18, 0) : "-" })}
-      </div>
-    </CardContent></Card>
-    <Card><CardHeader><CardTitle>{t("create.step4")}</CardTitle></CardHeader><CardContent className="space-y-3">
-      {mins.error ? <LoadError error={mins.error} onRetry={mins.reload} t={t} /> : null}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Field label={withSym(t("cost.backing"), stockSymbol)} hint={t("create.min", undefined, { amount: fmt(mins.data?.backing) })}>
-          <Input inputMode="decimal" value={backText || (plan ? formatUnits(plan.sugBacking, 18) : "")} onChange={(e) => setBackText(e.target.value)} />
-        </Field>
-        <Field label={withSym(t("cost.poolQuote"), quoteOpt?.symbol)} hint={t("create.min", undefined, { amount: fmt(mins.data?.quote, qDec) })}>
-          <Input inputMode="decimal" value={quoteText || (plan ? formatUnits(plan.sugQuote, qDec) : "")} onChange={(e) => setQuoteText(e.target.value)} />
-        </Field>
-        <Field label={withSym(t("cost.launchFee"), stockSymbol)} hint={t("create.min", undefined, { amount: fmt(mins.data?.fee) })}>
-          <Input inputMode="decimal" value={feeText || (plan ? formatUnits(plan.sugFee, 18) : "")} onChange={(e) => setFeeText(e.target.value)} />
-        </Field>
-      </div>
-      <Button size="sm" variant="secondary" onClick={() => { setBackText(""); setQuoteText(""); setFeeText(""); }}>{t("create.useSuggested")}</Button>
-    </CardContent></Card>
-    <Card><CardHeader><CardTitle>{t("create.step5")}</CardTitle></CardHeader><CardContent>
-      <Line label={t("cost.lockFee")}>{fmt(lockFee)} BNB</Line>
-      <Line label={t("cost.poolQuote")}>{fmt(quoteBudget ?? undefined, qDec)} {quoteOpt?.symbol}</Line>
-      <Line label={t("cost.backing")}>{fmt(backing ?? undefined)} {stockSymbol}</Line>
-      <Line label={t("cost.launchFee")}>{fmt(feeStock ?? undefined)} {stockSymbol}</Line>
-      <Line label={t("cost.totalBnb")}>{fmt(value)} BNB</Line>
-      <Line label={t("confirm.allowance")}>{fmt(createAllowance.data)} {stockSymbol}</Line>
-      <Line label={t("cost.approve", undefined, { symbol: stockSymbol })}>
-        {backing !== null && feeStock !== null ? fmt(backing + feeStock) : "-"} {stockSymbol} → <span className="inline-flex items-center gap-1">{short(FACTORY)}<CopyButton value={FACTORY} /></span>
-      </Line>
-      <Line label={t("cost.expectedUse")}>
-        {plan?.useBacking !== undefined ? `${fmt(plan.useBacking)} ${stockSymbol} · ${fmt(plan.useQuote, qDec)} ${quoteOpt?.symbol ?? ""} · ${fmt(plan.useFee)} ${stockSymbol}` : "-"}
-      </Line>
-      <Line label={t("cost.expectedRefund")}>
-        {plan?.useBacking !== undefined && plan.useQuote !== undefined && backing !== null && quoteBudget !== null && feeStock !== null
-          ? `${fmt(maxB(backing - plan.useBacking, 0n) + maxB(feeStock - plan.useFee, 0n))} ${stockSymbol} · ${fmt(maxB(quoteBudget - plan.useQuote, 0n), qDec)} ${quoteOpt?.symbol ?? ""}`
-          : "-"}
-      </Line>
-      <p className="mt-2 text-xs text-white/55">{t("cost.returned")}</p>
-      {mins.data ? <p className="mt-1 text-xs">
-        {backing !== null && quoteBudget !== null && backing >= mins.data.backing && quoteBudget >= mins.data.quote ? t("floor.ok") : t("floor.low")}
-      </p> : null}
-    </CardContent></Card>
-    <WalletGate sdk={sdk} t={t} />
-    {problems.length && ready ? <Alert tone="warning"><ul className="list-disc pl-4">{problems.map((p) => <li key={p}>{p}</li>)}</ul></Alert> : null}
-    {mining !== null ? <Alert tone="info">{t("create.mining", undefined, { n: mining })}</Alert> : null}
-    <TxNote tx={tx.tx} t={t} />
-    <Button className="w-full" disabled={busy || problems.length > 0 || !canSign(sdk)} loading={busy} onClick={() => { void create(); }}>
-      {t("create.submit")}
-    </Button>
+    <CoinBanner api={api} sdk={sdk} t={t} push={push} />
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h1 className="text-xl font-semibold">{t("nav.markets")}</h1>
+      <Button size="sm" onClick={() => push("/create")}>{t("home.create")}</Button>
+    </div>
+    {list.error && !list.data ? <LoadError error={list.error} onRetry={list.reload} t={t} /> : null}
+    {list.loading && !list.data && !list.error ? <Skeleton /> : null}
+    {list.data && list.data.length === 0 ? <p className="text-sm text-white/55">{t("home.empty")}</p> : null}
+    <div className="grid gap-3 md:grid-cols-2">
+      {(list.data ?? []).map((row) => <MarketCard key={row.pool} row={row} t={t} locale={locale} onOpen={() => push(`/market/${row.pool}`)} />)}
+    </div>
     <RiskUpgrade t={t} />
   </div>;
 }
 
 // ---------------------------------------------------------------------------------------------
-// `/launch/<launcher>` Launch page (UI-PLAN §2.5)
+// `/market/<pool>`: deposit, withdraw, rewards, closing and settlement
 // ---------------------------------------------------------------------------------------------
-function useAllowance(sdk: Sdk, contractId: FixedSpender, token: Address | undefined, nonce: unknown) {
-  const connected = sdk.wallet.isConnected;
-  return useLoad(async () => (token && connected && !sameAddr(token, NATIVE) ? (await sdk.readErc20Approval({ contractId, token })).allowance : undefined),
-    [contractId, token, connected, nonce]);
+interface MarketDetail {
+  row: MarketRow; stockBal?: bigint; acct?: AccountView; xToken: Address; xSymbol: string; extraSymbol?: string; cs: CloseStatus;
+  set: FactorySettings; delay: Delay; coin: Address; coinSymbol: string; coinBal?: bigint;
 }
 
-function SidePicker({ side, setSide, t }: { side: 0 | 1; setSide: (s: 0 | 1) => void; t: T }) {
-  return <div className="flex flex-wrap gap-2">
-    <Button size="sm" variant={side === 0 ? "default" : "outline"} onClick={() => setSide(0)}>{t("side.lev")}</Button>
-    <Button size="sm" variant={side === 1 ? "default" : "outline"} onClick={() => setSide(1)}>{t("side.usd")}</Button>
-  </div>;
+async function loadMarket(api: Api, sdk: Sdk, pool: Address, me?: Address): Promise<MarketDetail> {
+  const known = await api.registry<Address>("poolOf", [pool]);
+  if (!sameAddr(known, pool)) throw new Error("not-found");
+  const [row, xh, coin] = await Promise.all([loadRow(api, pool), sdk.resolveContract("leverage-token", [pool]), api.factory<Address>("coin")]);
+  const [xSymbol, extraSymbol, coinSymbol, acct, stockBal, coinBal, cs, set, delay] = await Promise.all([
+    api.symbolOf(xh.address),
+    isZero(row.view.extraRewardToken) ? Promise.resolve(undefined) : api.symbolOf(row.view.extraRewardToken),
+    api.symbolOf(coin),
+    me ? api.lens<AccountView>("accountView", [pool, me]) : Promise.resolve(undefined),
+    me ? sdk.readErc20Balance(row.view.stock) : Promise.resolve(undefined),
+    me ? sdk.readErc20Balance(coin) : Promise.resolve(undefined),
+    api.factory<CloseStatus>("closeStatus", [pool]),
+    loadSettings(api),
+    loadDelay(api, sdk, pool, me),
+  ]);
+  return { row, stockBal, acct, xToken: xh.address, xSymbol, extraSymbol, cs, set, delay, coin, coinSymbol, coinBal };
 }
 
-function LaunchPage({ sdk, api, t, locale, push, launcher, initialSide }: {
-  sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void; launcher: Address; initialSide: 0 | 1;
-}) {
-  const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
-  const tx = useTx(sdk, t);
-  const d = useLoad(() => loadLaunchDetail(api, sdk, launcher, me), [launcher, me], REFRESH_MS);
-  const [side, setSide] = useState<0 | 1>(initialSide);
-  const [amountText, setAmountText] = useState("");
-  const [kind, setKind] = useState<0 | 1 | 2>(0);
-  const [topText, setTopText] = useState("");
-  const [toText, setToText] = useState("");
-  const stockAllowance = useAllowance(sdk, "more-launch-factory", d.data?.row.stock, tx.tx.phase);
-  const quoteAllowance = useAllowance(sdk, "more-launch-factory", d.data?.quoteToken, tx.tx.phase);
-
-  if (d.error && !d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><LoadError error={d.error} onRetry={d.reload} t={t} /></div>;
-  if (!d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><Skeleton /></div>;
-  const x = d.data, row = x.row, m = x.me;
-  const stockSym = row.stockSymbol;
-  const amount = parseAmount(amountText);
-  const topAmount = parseAmount(topText, kind === 2 ? x.quoteDecimals : 18);
-  const isCreator = Boolean(me && sameAddr(me, x.creator));
-  const native = sameAddr(x.quoteToken, NATIVE);
-  const raising = row.status === St.Escrow || row.status === St.Locked;
-  const p = x.preview;
-  const lStar = p?.matchedLeverage ?? row.matched;
-  const dm = p?.matchedDollar ?? x.matchedDollar;
-  const myLevRefund = m && row.levTotal > 0n ? ((row.levTotal - (lStar > row.levTotal ? row.levTotal : lStar)) * m.lev) / row.levTotal : 0n;
-  const myUsdRefund = m && row.usdTotal > 0n ? ((row.usdTotal - (dm > row.usdTotal ? row.usdTotal : dm)) * m.usd) / row.usdTotal : 0n;
-  const share = (mine: bigint, total: bigint) => (total === 0n ? "-" : fmtPct((mine * WAD) / total, 2));
-  const tokenLabel = row.symbol || t("launch.marketToken");
-
-  async function launcherCall(functionName: string, args: unknown[] = []) {
-    await tx.run(async () => {
-      const launcherHandle = await sdk.resolveContract("launcher", [row.index]);
-      if (!sameAddr(launcherHandle.address, launcher)) throw new Error("not-found");
-      await tx.send({ contract: launcherHandle, abi: launcherAbi, functionName, args });
-    }, d.reload);
-  }
-  async function escrow() {
-    const account = sdk.wallet.address;
-    if (!account || amount === null || amount < MIN_ESCROW) return;
-    await tx.run(async () => {
-      if ((await sdk.readErc20Balance(row.stock)) < amount) throw new Error("balance");
-      await tx.approveFixed("more-launch-factory", row.stock, amount, account);
-      await tx.send({ address: FACTORY, abi: factoryAbi, functionName: "escrow", args: [launcher, side, amount] });
-    }, () => { setAmountText(""); d.reload(); });
-  }
-  async function topUp() {
-    const account = sdk.wallet.address;
-    if (!account || topAmount === null || topAmount === 0n) return;
-    await tx.run(async () => {
-      if (kind !== 2) await tx.approveFixed("more-launch-factory", row.stock, topAmount, account);
-      else if (!native) await tx.approveFixed("more-launch-factory", x.quoteToken, topAmount, account);
-      await tx.send({
-        address: FACTORY, abi: factoryAbi, functionName: "topUp", args: [launcher, kind, topAmount],
-        value: kind === 2 && native ? topAmount : undefined,
-      });
-    }, () => { setTopText(""); d.reload(); });
-  }
-
-  const myEscrow = side === 0 ? m?.lev ?? 0n : m?.usd ?? 0n;
-  // manifest.json caps: the host rejects an approval above 1e23 or a value above 100 BNB (review fix, as in the create form).
-  const escrowCap = amount !== null && amount > MAX_APPROVAL ? t("cap.approval") : null;
-  const topCap = topAmount === null ? null : kind === 2 && native ? (topAmount > MAX_VALUE_WEI ? t("cap.value") : null)
-    : topAmount > MAX_APPROVAL ? t("cap.approval") : null;
-  const canWithdraw = Boolean(m && (m.withdrawable > 0n || m.tokens > 0n));
-  return <div className="space-y-4">
-    <BackLink t={t} push={push} />
-    <Card><CardContent className="space-y-2 pt-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="break-all text-xl font-semibold">{tokenLabel}</h1>
-        <StatusBadge>{tierLabel(row.tierBps)}</StatusBadge>
-        <StatusChip status={row.status} t={t} />
-        {row.status === St.Locked ? <StatusBadge tone="warning">{t("launch.locked")}</StatusBadge> : null}
-      </div>
-      <div className="text-sm text-white/60">{t("card.stock", undefined, { stock: stockSym })}</div>
-      <div className="text-sm">
-        {t("card.deadline", undefined, { date: fmtDate(row.deadline, locale) })}
-        {raising ? <span> · <Countdown targetTimeMs={Number(row.deadline) * 1000} /></span> : null}
-      </div>
-      {row.status === St.Ready ? <div className="text-sm">{t("card.openBy", undefined, { date: fmtDate(row.deadline + 4n * 86_400n, locale) })}</div> : null}
-      <AddressLine label={t("addr.launcher")} value={launcher} />
-      <AddressLine label={t("addr.token")} value={sameAddr(x.token, NATIVE) ? x.expectedToken : x.token} />
-      <RiskUpgrade t={t} />
-    </CardContent></Card>
-
-    <div className="grid gap-3 md:grid-cols-2">
-      {([0, 1] as const).map((s) => <Card key={s}><CardContent className="space-y-1 pt-5">
-        <div className="font-semibold">{s === 0 ? t("side.lev") : t("side.usd")}</div>
-        <div className="text-xs text-white/55">{s === 0 ? t("side.lev.gets", undefined, { symbol: tokenLabel }) : t("side.usd.gets")}</div>
-        <Line label={t("launch.total")}>{fmt(s === 0 ? row.levTotal : row.usdTotal)} {stockSym}</Line>
-        <Line label={t("launch.mine")}>{m ? `${fmt(s === 0 ? m.lev : m.usd)} ${stockSym}` : "-"}</Line>
-        <Line label={t("launch.share")}>{m ? share(s === 0 ? m.lev : m.usd, s === 0 ? row.levTotal : row.usdTotal) : "-"}</Line>
-      </CardContent></Card>)}
-    </div>
-
-    <Card><CardContent className="space-y-1 pt-5">
-      <SidesBar lev={row.levTotal} usd={row.usdTotal} matched={lStar} t={t} />
-      <p className="pt-2 text-sm">{t("rule.open")}</p>
-      <p className="text-sm text-white/60">{t("rule.refund")}</p>
-      <p className="text-sm text-white/60">{t("rule.fail")}</p>
-      <p className="text-sm text-white/60">{t("rule.lock", undefined, { lock: fmtDuration(Number(x.withdrawLock), t), days: Math.ceil((Number(x.withdrawLock) + 4 * 86_400) / 86_400) })}</p>
-      {p ? <div className="pt-2">
-        <Line label={t("launch.matchedLev")}>{fmt(p.matchedLeverage)} {stockSym}</Line>
-        <Line label={t("launch.matchedUsd")}>{fmt(p.matchedDollar)} {stockSym}</Line>
-        <Line label={t("cost.backing")}>{fmt(p.backingUsed)} {stockSym}</Line>
-        <Line label={t("cost.poolQuote")}>{fmt(p.poolQuote, x.quoteDecimals)} {x.quoteSymbol}</Line>
-        <Line label={t("cost.launchFee")}>{fmt(p.launchFee)} {stockSym}</Line>
-        <Line label={t("launch.myRefund")}>{m ? `${fmt(myLevRefund + myUsdRefund)} ${stockSym}` : "-"}</Line>
-        <p className="text-xs">{p.meetsFloor ? t("floor.ok") : t("floor.low")}{p.priceFresh ? "" : ` · ${t("blocker.3")}`}</p>
-      </div> : null}
-    </CardContent></Card>
-
-    {row.status === St.Ready ? <Card><CardContent className="space-y-3 pt-5">
-      {x.canOpen ? <p className="text-sm">{t("launch.canOpen")}</p> : <Alert tone="warning">{blockerText(row.blocker, t)}</Alert>}
-      <div className="flex flex-wrap gap-2">
-        <Button disabled={!(x.canOpen || row.blocker === PRICE_UNCONFIRMED) || tx.busy || !canSign(sdk)} loading={tx.busy} onClick={() => { void launcherCall("open"); }}>{t("action.open")}</Button>
-        {ABORTABLE.includes(row.blocker) ? <Button variant="destructive" disabled={tx.busy || !canSign(sdk)} onClick={() => { void launcherCall("abort"); }}>{t("action.abort")}</Button> : null}
-      </div>
-    </CardContent></Card> : null}
-
-    {raising ? <Card><CardHeader><CardTitle>{t("action.escrow")}</CardTitle></CardHeader><CardContent className="space-y-3">
-      <SidePicker side={side} setSide={setSide} t={t} />
-      <Field label={t("launch.amount", undefined, { symbol: stockSym })} hint={t("launch.balance", undefined, { amount: m ? fmt(m.stockBal) : "-", symbol: stockSym })}>
-        <Input inputMode="decimal" value={amountText} onChange={(e) => setAmountText(e.target.value)} placeholder="0.0" />
-      </Field>
-      <div className="rounded-md border border-white/10 p-3">
-        <Line label={t("confirm.token")}>{stockSym}</Line>
-        <Line label={t("confirm.amount")}>{fmt(amount ?? undefined)}</Line>
-        <Line label={t("confirm.spender")}><span className="inline-flex items-center gap-1">{short(FACTORY)}<CopyButton value={FACTORY} /></span></Line>
-        <Line label={t("confirm.allowance")}>{fmt(stockAllowance.data)}</Line>
-      </div>
-      {escrowCap ? <Alert tone="warning">{escrowCap}</Alert> : null}
-      <Button className="w-full" disabled={tx.busy || !canSign(sdk) || amount === null || amount < MIN_ESCROW || Boolean(escrowCap)} loading={tx.busy} onClick={() => { void escrow(); }}>
-        {stockAllowance.data !== undefined && amount !== null && stockAllowance.data < amount
-          ? t("action.approve", undefined, { amount: fmt(amount), symbol: stockSym }) : t("action.escrow")}
-      </Button>
-      {row.status === St.Escrow && myEscrow > 0n ? <Button className="w-full" variant="outline" disabled={tx.busy || !canSign(sdk) || amount === null || amount === 0n || amount > myEscrow}
-        onClick={() => { if (amount !== null) void launcherCall("withdrawEscrow", [side, amount]); }}>{t("action.withdrawEscrow")}</Button> : null}
-    </CardContent></Card> : null}
-
-    {isCreator && raising ? <Card><CardHeader><CardTitle>{t("launch.creatorBox")}</CardTitle></CardHeader><CardContent className="space-y-3">
-      <Line label={t("cost.backing")}>{fmt(x.budgets[0])} {stockSym}</Line>
-      <Line label={t("cost.launchFee")}>{fmt(x.budgets[1])} {stockSym}</Line>
-      <Line label={t("cost.poolQuote")}>{fmt(x.budgets[2], x.quoteDecimals)} {x.quoteSymbol}</Line>
-      <select className={selectClass} value={kind} onChange={(e) => setKind(e.target.value === "1" ? 1 : e.target.value === "2" ? 2 : 0)}>
-        <option value={0}>{t("cost.backing")}</option><option value={1}>{t("cost.launchFee")}</option><option value={2}>{t("cost.poolQuote")}</option>
-      </select>
-      <Input inputMode="decimal" value={topText} onChange={(e) => setTopText(e.target.value)} placeholder="0.0" aria-label={t("launch.topUp")} />
-      {kind === 2 && !native ? <Line label={t("confirm.allowance")}>{fmt(quoteAllowance.data, x.quoteDecimals)} {x.quoteSymbol}</Line> : null}
-      {topCap ? <Alert tone="warning">{topCap}</Alert> : null}
-      <Button className="w-full" variant="secondary" disabled={tx.busy || !canSign(sdk) || topAmount === null || topAmount === 0n || Boolean(topCap)} onClick={() => { void topUp(); }}>{t("launch.topUp")}</Button>
-    </CardContent></Card> : null}
-
-    {row.status === St.Opened ? <Card><CardContent className="space-y-2 pt-5">
-      <Line label={t("launch.myTokens", undefined, { symbol: tokenLabel })}>{m ? fmt(m.tokens) : "-"}</Line>
-      <Line label={t("launch.myStake")}>{m ? fmt(m.stake) : "-"}</Line>
-      <div className="flex flex-wrap gap-2">
-        {m && (m.stake > 0n || m.tokens > 0n) && me ? <Button disabled={tx.busy || !canSign(sdk)} onClick={() => { void launcherCall("settle", [me]); }}>{t("action.claimLaunch")}</Button> : null}
-        <Button variant="secondary" onClick={() => push(`/market/${x.token}`)}>{t("action.trade")}</Button>
-      </div>
-    </CardContent></Card> : null}
-
-    {canWithdraw && m ? <Card><CardContent className="space-y-3 pt-5">
-      <Line label={t("launch.withdrawable")}>{fmt(m.withdrawable)} {stockSym}{m.tokens > 0n ? ` · ${fmt(m.tokens)} ${tokenLabel}` : ""}</Line>
-      <Button className="w-full" disabled={tx.busy || !canSign(sdk)} onClick={() => { void launcherCall("withdraw"); }}>{t("action.withdraw")}</Button>
-      <Field label={t("action.withdrawTo")}><Input value={toText} onChange={(e) => setToText(e.target.value.trim())} placeholder="0x…" /></Field>
-      <Button className="w-full" variant="outline" disabled={tx.busy || !canSign(sdk) || !isAddress(toText) || sameAddr(toText, NATIVE)}
-        onClick={() => { void launcherCall("withdrawTo", [toText]); }}>{t("action.withdrawTo")}</Button>
-    </CardContent></Card> : null}
-
-    <WalletGate sdk={sdk} t={t} />
-    <TxNote tx={tx.tx} t={t} />
-  </div>;
-}
-
-function BackLink({ t, push }: { t: T; push: (path: string) => void }) {
-  return <Button size="sm" variant="ghost" onClick={() => push("/")}>← {t("back.markets")}</Button>;
-}
-
-// ---------------------------------------------------------------------------------------------
-// `/market/<token>` Trade (UI-PLAN §2.6)
-// ---------------------------------------------------------------------------------------------
-type TradeTab = "lev" | "usd" | "yield" | "pair" | "more";
-type Action = "levAdd" | "levReduce" | "usdDeposit" | "usdUnstake" | "usdRedeemStaked" | "usdRedeemWallet" | "pair";
-const TRADE_TABS: { id: TradeTab; key: string }[] = [
-  { id: "lev", key: "tab.lev" }, { id: "usd", key: "tab.usd" }, { id: "yield", key: "tab.yield" }, { id: "pair", key: "tab.pair" },
-  { id: "more", key: "tab.more" },
-];
-const ACTIONS: Record<TradeTab, { id: Action; key: string }[]> = {
-  lev: [{ id: "levAdd", key: "action.add" }, { id: "levReduce", key: "action.reduce" }],
-  usd: [{ id: "usdDeposit", key: "action.deposit" }, { id: "usdUnstake", key: "action.unstake" },
-    { id: "usdRedeemStaked", key: "action.redeemStaked" }, { id: "usdRedeemWallet", key: "action.redeemWallet" }],
-  yield: [], pair: [{ id: "pair", key: "action.pairExit" }], more: [],
+type Tab = "deposit" | "withdraw" | "rewards";
+const TAB_KEYS: Record<Tab, string> = { deposit: "tab.deposit", withdraw: "tab.withdraw", rewards: "tab.rewards" };
+type Action = "dollar" | "leverage" | "stake" | "unstake" | "sell" | "sellWallet" | "redeemX" | "pair";
+type Source = "stock" | "x" | "sWallet" | "staked";
+/** Gateway function, what the input is spent from, and the token handle to approve (if any). */
+const ACTIONS: Record<Action, { fn: string; from: Source; handle?: HandleId; key: string; about: string }> = {
+  dollar: { fn: "depositDollar", from: "stock", handle: "stock", key: "action.earn", about: "about.dollar" },
+  leverage: { fn: "depositLeverage", from: "stock", handle: "stock", key: "action.leverage", about: "about.leverage" },
+  stake: { fn: "stake", from: "sWallet", handle: "dollar-token", key: "action.stake", about: "about.stake" },
+  unstake: { fn: "unstake", from: "staked", key: "action.unstake", about: "about.unstake" },
+  sell: { fn: "unstakeAndRedeem", from: "staked", key: "action.sell", about: "about.sell" },
+  sellWallet: { fn: "redeemDollar", from: "sWallet", key: "action.sellWallet", about: "about.sellWallet" },
+  redeemX: { fn: "redeemLeverage", from: "x", handle: "leverage-token", key: "action.redeemX", about: "about.redeemX" },
+  pair: { fn: "pairExit", from: "x", handle: "leverage-token", key: "action.pair", about: "about.pair" },
 };
-const ADVANCE: { target: "pool" | "vault"; fn: string; key: string }[] = [
-  { target: "pool", fn: "rebalance", key: "adv.rebalance" }, { target: "pool", fn: "accrue", key: "adv.accrue" },
-  { target: "pool", fn: "pokePrice", key: "adv.pokePrice" }, { target: "vault", fn: "cycle", key: "adv.cycle" },
-  { target: "vault", fn: "cover", key: "adv.cover" }, { target: "vault", fn: "sync", key: "adv.sync" },
-];
-/** A lens quote, tagged with the input it was made for so a stale quote is never used (review fix). */
-interface Quote { out: bigint; out2?: bigint; fee?: bigint; allowed: boolean; debt?: bigint; sNeeded?: bigint; key: string }
+/** Tabs of a market in each state. A closing market takes no new deposits (only staking wallet sUSD); a settled one pays out. */
+function tabsFor(state: MState): Tab[] {
+  if (state === MState.Settled) return ["rewards"];
+  return state === MState.Closing ? ["withdraw", "deposit", "rewards"] : ["deposit", "withdraw", "rewards"];
+}
+function actionsFor(tab: Tab, state: MState): Action[] {
+  if (tab === "deposit") return state === MState.Live ? ["dollar", "leverage", "stake"] : ["stake"];
+  return ["unstake", "sell", "sellWallet", "redeemX", "pair"];
+}
 
-function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; push: (path: string) => void; token: Address }) {
+/** A lens quote, tagged with the input it was made for so a stale quote is never used. */
+interface Quote {
+  out: bigint; out2?: bigint; fee?: bigint; allowed: boolean; debt?: bigint; sNeeded?: bigint; key: string;
+  /** Deposits: MarketLens.DepositStatus for this amount, and the leverage after the deposit (0 when not readable). */
+  status?: number; levAfter?: bigint;
+}
+
+function MarketPage({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void; pool: Address }) {
   const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
   const tx = useTx(sdk, t);
-  const d = useLoad(() => loadMarket(api, sdk, token, me), [token, me], REFRESH_MS);
-  const [tab, setTab] = useState<TradeTab>("lev");
-  const [action, setAction] = useState<Action>("levAdd");
+  const d = useLoad(() => loadMarket(api, sdk, pool, me), [pool, me], REFRESH_MS);
+  const [tabPick, setTabPick] = useState<Tab | null>(null);
+  const [actionPick, setActionPick] = useState<Action | null>(null);
   const [amountText, setAmountText] = useState("");
   const [riskAck, setRiskAck] = useState(false);
   const [riskOpen, setRiskOpen] = useState(false);
   const [riskTick, setRiskTick] = useState(false);
+  const state = d.data?.row.state ?? MState.Live;
+  const tabs = tabsFor(state);
+  const tab = tabPick && tabs.includes(tabPick) ? tabPick : tabs[0];
+  const actions = tab === "rewards" ? [] : actionsFor(tab, state);
+  const action = actionPick && actions.includes(actionPick) ? actionPick : actions[0] ?? "unstake";
   const amount = parseAmount(amountText);
-  const pool = d.data?.pool;
-  const stockAllowance = useAllowance(sdk, "more-router", d.data?.row.stock, tx.tx.phase);
-  const index = d.data?.row.index;
-  const tokenAllowance = useLoad(async () => {
-    if (!me || index === undefined) return undefined;
-    const h = await sdk.resolveContract("market-token", [index]);
-    return api.at<bigint>(h, erc20Abi, "allowance", [me, ROUTER]);
-  }, [me, index, tx.tx.phase]);
-  const quoteKey = (a: Action, amt: bigint | null) => `${pool ?? ""}:${a}:${amt?.toString() ?? ""}`;
+  const cfg = ACTIONS[action];
+  const allowance = useAllowance(sdk, api, cfg.handle, pool, me, tx.tx.phase);
+  const quoteKey = (a: Action, amt: bigint | null) => `${pool}:${a}:${amt?.toString() ?? ""}`;
+  const acct = d.data?.acct;
+
   /** Quotes `a` for `amt` at the latest price (MarketLens), tagged with its input. */
   async function getQuote(a: Action, amt: bigint): Promise<Quote> {
-    const p = pool as Address;
     const key = quoteKey(a, amt);
-    if (a === "levAdd") {
-      const [out, fee, allowed] = await api.lens<readonly [bigint, bigint, boolean, bigint]>("quoteMintLeverage", [p, amt]);
-      return { out, fee, allowed, key };
+    if (a === "leverage") {
+      const [mint, status, levAfter] = await Promise.all([
+        api.lens<readonly [bigint, bigint, boolean, bigint]>("quoteMintLeverage", [pool, amt]),
+        api.lens<number>("depositStatus", [pool, false, amt]),
+        api.lens<bigint>("quoteLeverageAfterMintLeverage", [pool, amt]),
+      ]);
+      return { out: mint[0], fee: mint[1], allowed: mint[2] && Number(status) === DEPOSIT_OPEN, status: Number(status), levAfter, key };
     }
-    if (a === "levReduce") {
-      const [out, fee, debt, allowed] = await api.lens<readonly [bigint, bigint, bigint, boolean, bigint]>("quoteRedeemLeverage", [p, amt]);
+    if (a === "dollar") {
+      // out is net of the sUSD mint fee; the fee (in sUSD) stays in the market.
+      const [mint, status, levAfter] = await Promise.all([
+        api.lens<readonly [bigint, boolean, bigint, bigint]>("quoteMintDollar", [pool, amt]),
+        api.lens<number>("depositStatus", [pool, true, amt]),
+        api.lens<bigint>("quoteLeverageAfterMintDollar", [pool, amt]),
+      ]);
+      return { out: mint[0], fee: mint[3], allowed: mint[1] && Number(status) === DEPOSIT_OPEN, status: Number(status), levAfter, key };
+    }
+    if (a === "sell" || a === "sellWallet") {
+      const [out, out2] = await api.lens<readonly [bigint, bigint, bigint]>("quoteRedeemDollar", [pool, amt]);
+      return { out, out2, allowed: out + out2 > 0n, key };
+    }
+    if (a === "redeemX") {
+      const [out, fee, debt, allowed] = await api.lens<readonly [bigint, bigint, bigint, boolean, bigint]>("quoteRedeemLeverage", [pool, amt]);
       return { out, fee, debt, allowed, key };
     }
-    if (a === "usdDeposit") {
-      // out is net of the sUSD mint fee; fee (in sUSD) stays in the market as equity of the market token.
-      const [out, allowed, , fee] = await api.lens<readonly [bigint, boolean, bigint, bigint]>("quoteMintDollar", [p, amt]);
-      return { out, fee, allowed, key };
-    }
-    if (a === "usdRedeemStaked" || a === "usdRedeemWallet") {
-      const [out, out2] = await api.lens<readonly [bigint, bigint, bigint]>("quoteRedeemDollar", [p, amt]);
-      return { out, out2, allowed: Boolean(d.data?.row.state?.redeemPriceFresh) && out + out2 > 0n, key };
-    }
     if (a === "pair") {
-      const [sNeeded, out, out2, fee] = await api.lens<readonly [bigint, bigint, bigint, bigint]>("quoteRedeemPair", [p, amt]);
-      const m = d.data?.me;
-      return { out, out2, fee, sNeeded, allowed: !m || m.susdBal + m.staked >= sNeeded, key };
+      const [sNeeded, out, out2, fee] = await api.lens<readonly [bigint, bigint, bigint, bigint]>("quoteRedeemPair", [pool, amt]);
+      const have = acct ? acct.dollarBalance + acct.stake : undefined;
+      return { out, out2, fee, sNeeded, allowed: (have === undefined || have >= sNeeded) && out + out2 > 0n, key };
     }
     return { out: amt, allowed: true, key };
   }
+  const needsQuote = action !== "stake" && action !== "unstake";
   const quote = useLoad<Quote | undefined>(async () => {
-    if (!pool || amount === null || amount === 0n) return undefined;
+    if (tab === "rewards" || !needsQuote || amount === null || amount === 0n) return undefined;
     return getQuote(action, amount);
-  }, [pool, action, amount?.toString(), tx.tx.phase]);
+  }, [pool, tab, action, amount?.toString(), tx.tx.phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (d.error && !d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><LoadError error={d.error} onRetry={d.reload} t={t} /></div>;
-  if (!d.data || !d.data.row.state) return <div className="space-y-4"><BackLink t={t} push={push} /><Skeleton /></div>;
-  const x = d.data, row = x.row, s = row.state!, m = x.me;
-  const sym = row.symbol || t("launch.marketToken");
-  const stockSym = row.stockSymbol;
-  // Vault mints also need inventory left and leverage at or above the buy line (MarketVault marketInfo().mintOpen).
-  const mintOpen = s.mintPriceFresh && !s.priceJumpPending && !row.mintsPaused && x.inventory > 0n && s.leverage >= s.effBand.buy;
-  const redeemOpen = s.mintPriceFresh && !s.priceJumpPending;
-  // Only a finished quote made for exactly this action and amount is used (review fix).
-  const q = quote.data && !quote.loading && !quote.error && quote.data.key === quoteKey(action, amount) ? quote.data : undefined;
-  const usesStock = action === "levAdd" || action === "usdDeposit";
-  const usesToken = action === "levReduce" || action === "pair";
-  const allowance = usesStock ? stockAllowance.data : usesToken ? tokenAllowance.data : undefined;
-  const needsApproval = allowance !== undefined && amount !== null && allowance < amount;
-  const inSymbol = usesStock ? stockSym : usesToken ? sym : "sUSD";
-  const balance = !m ? undefined : usesStock ? m.stockBal : usesToken ? m.tokenBal
-    : action === "usdRedeemWallet" ? m.susdBal : m.staked;
-  const outSymbol = action === "levAdd" ? sym : action === "usdDeposit" ? t("unit.stakedSusd") : action === "usdUnstake" ? "sUSD" : stockSym;
-  const feeKey = action === "levAdd" || action === "levReduce" ? "fee.mint" : action === "usdDeposit" ? "fee.dollarMint"
-    : action === "usdRedeemStaked" || action === "usdRedeemWallet" ? "fee.redeemDollar" : action === "pair" ? "fee.pair" : "fee.none";
-  // The sUSD mint fee is in sUSD; its rate comes from the lens quote (fee / (out + fee)), not a fixed number.
-  const feeSymbol = action === "usdDeposit" ? "sUSD" : stockSym;
-  const feeGross = q?.fee !== undefined ? q.out + q.fee : 0n;
+  if (!d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><Skeleton /></div>;
+  const x = d.data, row = x.row, v = row.view;
+  const sym = row.symbol;
+  const settled = row.state === MState.Settled;
+  const blocked = Boolean(acct?.operatorBlocked);
+  // Only a finished quote made for exactly this action and amount is used.
+  const q = !needsQuote ? (amount ? { out: amount, allowed: true, key: quoteKey(action, amount) } : undefined)
+    : quote.data && !quote.loading && !quote.error && quote.data.key === quoteKey(action, amount) ? quote.data : undefined;
+  const balance = !me ? undefined : cfg.from === "stock" ? x.stockBal : cfg.from === "x" ? acct?.leverageBalance
+    : cfg.from === "sWallet" ? acct?.dollarBalance : acct?.stake;
+  const inSymbol = cfg.from === "stock" ? sym : cfg.from === "x" ? x.xSymbol : "sUSD";
+  const outSymbol = action === "dollar" ? t("unit.stakedSusd") : action === "leverage" ? x.xSymbol : action === "stake" ? t("unit.stakedSusd")
+    : action === "unstake" ? "sUSD" : sym;
+  const feeSymbol = action === "dollar" ? "sUSD" : sym;
+  const feeGross = q?.fee === undefined ? 0n : action === "leverage" ? (amount ?? 0n) : action === "dollar" ? q.out + q.fee
+    : action === "redeemX" ? q.out + q.fee : action === "pair" ? q.out + q.fee : 0n;
   const feeRate = feeGross > 0n ? fmtBpsPct(((q?.fee ?? 0n) * BPS + feeGross / 2n) / feeGross) : "-";
-  const feeText = t(feeKey, undefined, { rate: feeRate, symbol: sym });
-  const actionKey = ACTIONS[tab].find((a) => a.id === action)?.key ?? "action.add";
+  const isDeposit = action === "dollar" || action === "leverage";
+  const levAfter = q && q.allowed && isDeposit && q.levAfter ? q.levAfter : undefined;
+  const needsApproval = cfg.handle !== undefined && allowance.data !== undefined && amount !== null && allowance.data < amount;
+  // A withdrawal delay on the market's StabilityPool: unstaking must be requested first and waits for the delay.
+  const stakeNeed = action === "unstake" || action === "sell" ? amount ?? 0n
+    : action === "pair" && q?.sNeeded !== undefined ? (q.sNeeded < (acct?.stake ?? 0n) ? q.sNeeded : acct?.stake ?? 0n) : 0n;
+  const dp = delayPhase(x.delay, stakeNeed);
+  const gate = !q ? null : q.allowed ? null
+    : isDeposit ? (q.status ? t(DEPOSIT_KEYS[q.status] ?? "gate.depositClosed") : t("gate.depositClosed"))
+    : action === "redeemX" ? (q.debt && q.debt > 0n ? t("hint.delever") : t("gate.redeemXClosed"))
+    : action === "pair" ? t("hint.pairSusd", undefined, { amount: fmt(q.sNeeded) }) : t("gate.blocked");
 
-  async function approveToken(value: bigint, account: Address) {
-    const tokenHandle = await sdk.resolveContract("market-token", [row.index]);
-    if ((await api.at<bigint>(tokenHandle, erc20Abi, "allowance", [account, ROUTER])) >= value) return;
-    await tx.send({ contract: tokenHandle, abi: erc20Abi, functionName: "approve", args: [ROUTER, value] });
-    if ((await api.at<bigint>(tokenHandle, erc20Abi, "allowance", [account, ROUTER])) < value) throw new Error("allowance");
-  }
-  async function vaultCall(functionName: string, args: unknown[] = []) {
-    const vaultHandle = await sdk.resolveContract("vault", [row.index]);
-    if (!sameAddr(vaultHandle.address, x.vault)) throw new Error("not-found");
-    await tx.send({ contract: vaultHandle, abi: vaultAbi, functionName, args });
-  }
-  async function poolCall(functionName: string) {
-    const poolHandle = await sdk.resolveContract("pool", [row.index]);
-    await tx.send({ contract: poolHandle, abi: poolAbi, functionName, args: [] });
-  }
   async function act() {
     const account = sdk.wallet.address;
     if (!account || amount === null || amount === 0n) return;
-    if (action === "levAdd" && !riskAck) { setRiskOpen(true); return; }
-    if (action === "levAdd" && !mintOpen) return;
+    if (dp === "ask") {
+      await tx.run(() => tx.send({ address: GATEWAY, abi: gatewayAbi, functionName: "requestUnstake", args: [pool, stakeNeed] }), d.reload);
+      return;
+    }
+    if (action === "leverage" && !riskAck) { setRiskOpen(true); return; }
     await tx.run(async () => {
       if (balance !== undefined && amount > balance) throw new Error("balance");
       // Re-quote this exact action and amount right before any approval or write; the minimum comes from it.
-      const fresh = pool ? await getQuote(action, amount) : undefined;
-      if (!fresh) throw new Error("quote");
+      const fresh = await getQuote(action, amount);
       if (!fresh.allowed) throw new Error("blocked");
       const outMin = minus(fresh.out, SLIPPAGE_BPS);
       const out2Min = fresh.out2 !== undefined ? minus(fresh.out2, SLIPPAGE_BPS) : 0n;
-      if (action === "levAdd" || action === "usdDeposit") {
-        await tx.approveFixed("more-router", row.stock, amount, account);
-        await tx.send({ address: ROUTER, abi: routerAbi, functionName: action === "levAdd" ? "depositLeverage" : "depositDollar", args: [x.vault, amount, outMin] });
-      } else if (action === "levReduce") {
-        await approveToken(amount, account);
-        await tx.send({ address: ROUTER, abi: routerAbi, functionName: "redeemLeverage", args: [x.vault, amount, outMin] });
-      } else if (action === "pair") {
-        await approveToken(amount, account);
-        await tx.send({ address: ROUTER, abi: routerAbi, functionName: "pairExit", args: [x.vault, amount, outMin, out2Min] });
-      } else if (action === "usdUnstake") {
-        await vaultCall("unstake", [amount]);
-      } else {
-        await vaultCall(action === "usdRedeemStaked" ? "unstakeAndRedeem" : "redeemDollar", [amount, outMin, out2Min]);
+      if (cfg.handle) {
+        const handle = await tokenHandle(sdk, cfg.handle, pool);
+        const expected = cfg.handle === "stock" ? v.stock : cfg.handle === "leverage-token" ? x.xToken : undefined;
+        if (expected && !sameAddr(handle.address, expected)) throw new Error("not-found");
+        await tx.approveGateway(handle, amount, account);
       }
+      const args = action === "dollar" || action === "leverage" || action === "redeemX" ? [pool, amount, outMin]
+        : action === "stake" || action === "unstake" ? [pool, amount] : [pool, amount, outMin, out2Min];
+      await tx.send({ address: GATEWAY, abi: gatewayAbi, functionName: cfg.fn, args });
     }, () => { setAmountText(""); d.reload(); });
   }
+  async function claim() {
+    await tx.run(() => tx.send({ address: GATEWAY, abi: gatewayAbi, functionName: "claim", args: [pool] }), d.reload);
+  }
+  const perDay = (rate: bigint) => fmt((rate * DAY) / WAD, 18, 2);
+  const pending = acct ? [acct.pendingReward, acct.pendingStock, acct.pendingExtra] : [];
+  const actionLabel = dp === "ask" ? t("action.requestUnstake")
+    : needsApproval && amount !== null ? t("action.approve", undefined, { amount: fmt(amount), symbol: inSymbol }) : t(cfg.key, undefined, { symbol: x.xSymbol });
 
-  const gate = action === "levAdd" && !mintOpen ? t("stat.mintClosed") : !q ? null : q.allowed ? null
-    : action === "levAdd" || action === "usdDeposit" ? (mintOpen ? t("gate.blocked") : t("stat.mintClosed"))
-    : action === "levReduce" ? (q.debt && q.debt > 0n ? t("hint.delever") : redeemOpen ? t("gate.blocked") : t("stat.redeemWaiting"))
-    : action === "pair" ? t("hint.pairSusd", undefined, { amount: fmt(q.sNeeded) }) : t("stat.redeemWaiting");
   return <div className="space-y-4">
     <BackLink t={t} push={push} />
     <Card><CardContent className="space-y-3 pt-5">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="break-all text-xl font-semibold">{sym}</h1>
-        <StatusBadge>{tierLabel(row.tierBps)}</StatusBadge>
-        <ZoneChip zone={s.zone} t={t} />
+        <StatusBadge>{tierLabel(v.tier)}</StatusBadge>
+        <StateChip row={row} t={t} />
       </div>
-      <div className="text-sm text-white/60">{t("card.stock", undefined, { stock: stockSym })}</div>
-      {!mintOpen ? <Alert tone="warning">{t("stat.mintClosed")}</Alert> : null}
-      {!redeemOpen ? <Alert tone="warning">{t("stat.redeemWaiting")}</Alert> : null}
-      {s.priceJumpPending ? <Alert tone="warning">{t("stat.priceJump")}</Alert> : null}
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label={t("stat.price")} value={fmtUsd(s.price)} sub={priceAgeText(s.priceUpdatedAt, t)} />
-        <Stat label={t("stat.nav")} value={fmtUsd(s.nav)} />
-        <Stat label={t("stat.backing")} value={fmtPct(s.backing, 1)} />
-        <Stat label={t("stat.funding")} value={fmtPct(s.fundingRate)} />
-      </div>
-      <div><div className="mb-1 text-xs text-white/55">{t("stat.leverage")} {fmtLev(s.leverage)}</div><BandBar state={s} t={t} /></div>
-      <p className="text-xs text-white/55">{t("stat.circulating", undefined, { n: fmt(x.circulating, 18, 2), m: fmt(x.inventory, 18, 2) })}</p>
-      {m ? <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label={t("me.tokens", undefined, { symbol: sym })} value={fmt(m.tokenBal)} sub={fmtUsd((m.tokenBal * s.nav) / WAD)} />
-        <Stat label={t("me.staked")} value={fmt(m.staked)} />
-        <Stat label={t("me.walletSusd")} value={fmt(m.susdBal)} />
-        <Stat label={t("me.claimable")} value={`${fmt(m.pending[0])} ${stockSym}`} sub={`${fmt(m.pending[1])} sUSD · ${fmt(m.pending[2])}`} />
+      {settled ? <p className="text-sm text-white/70">{t("state.settledNote")}</p> : <>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Stat label={t("stat.leverageNow")} value={fmtLev(v.leverage)} sub={t("stat.cap", undefined, { cap: fmtLev(v.effBand.sell) })} />
+          <Stat label={t("stat.price")} value={fmtUsd(v.price)} sub={priceAgeText(v.priceAge, t)} />
+          <Stat label={t("stat.pays")} value={fmtPct(v.fundingRate)} sub={t("stat.paysSub")} />
+          <Stat label={t("stat.nav", undefined, { symbol: x.xSymbol })} value={fmtUsd(v.nav)} />
+          <Stat label={t("stat.roomDollar")} value={`${fmt(v.dollarMintRoom, 18, 2)} ${sym}`} />
+          <Stat label={t("stat.roomLeverage")} value={`${fmt(v.leverageMintRoom, 18, 2)} ${sym}`} />
+          <Stat label={t("stat.staked")} value={`${fmt(v.totalStaked, 18, 2)} sUSD`} />
+        </div>
+        {row.state === MState.Closing ? <Alert tone="warning"><ClosingSummary info={row.info} t={t} locale={locale} /></Alert> : null}
+        {row.state === MState.Live && v.mintsPaused ? <Alert tone="warning">{t("note.paused")}</Alert> : null}
+        {row.state === MState.Live && !row.open && !v.mintsPaused
+          ? <Alert tone="warning">{t("note.closed", undefined, { reason: t(DEPOSIT_KEYS[row.reason] ?? "gate.depositClosed"), age: priceAgeText(v.priceAge, t) })}</Alert> : null}
+        <p className="text-xs leading-5 text-white/55">{t("note.floats")}</p>
+        <p className="text-xs leading-5 text-white/55">{t("note.discount")}</p>
+      </>}
+      {blocked ? <Alert tone="warning">{t("note.blocked")}</Alert> : null}
+      {acct ? <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label={t("me.tokens", undefined, { symbol: x.xSymbol })} value={fmt(acct.leverageBalance)} sub={settled ? undefined : fmtUsd(acct.leverageValueUsd)} />
+        <Stat label={t("me.staked")} value={fmt(acct.stake)} />
+        <Stat label={t("me.walletSusd")} value={fmt(acct.dollarBalance)} />
+        {settled ? null : <Stat label={t("me.stock", undefined, { symbol: sym })} value={fmt(x.stockBal)} />}
       </div> : null}
-      <RiskUpgrade t={t} />
     </CardContent></Card>
 
-    <div className="flex flex-wrap gap-2" role="tablist">
-      {TRADE_TABS.map((k) => <Button key={k.id} size="sm" role="tab" aria-selected={tab === k.id} variant={tab === k.id ? "default" : "outline"}
-        onClick={() => { setTab(k.id); setAction(ACTIONS[k.id][0]?.id ?? action); setAmountText(""); tx.reset(); }}>{t(k.key)}</Button>)}
-    </div>
     <WalletGate sdk={sdk} t={t} />
 
-    {ACTIONS[tab].length ? <Card><CardContent className="space-y-3 pt-5">
-      {ACTIONS[tab].length > 1 ? <div className="flex flex-wrap gap-2">
-        {ACTIONS[tab].map((a) => <Button key={a.id} size="sm" variant={a.id === action ? "secondary" : "ghost"}
-          onClick={() => { setAction(a.id); setAmountText(""); }}>{t(a.key)}</Button>)}
-      </div> : null}
-      {tab === "pair" ? <p className="text-xs text-white/55">{t("pair.hint")}</p> : null}
-      <Field label={t("launch.amount", undefined, { symbol: inSymbol })} hint={t("launch.balance", undefined, { amount: fmt(balance), symbol: inSymbol })}>
+    {settled ? <SettlementPanel sdk={sdk} api={api} t={t} locale={locale} pool={pool} row={row} onDone={d.reload} /> : null}
+    {row.state === MState.Closing ? <ClosePanel sdk={sdk} api={api} t={t} locale={locale} pool={pool} x={x} me={me} reload={d.reload} /> : null}
+
+    <div className="flex flex-wrap gap-2" role="tablist">
+      {tabs.map((k) => <Button key={k} size="sm" role="tab" aria-selected={tab === k} variant={tab === k ? "default" : "outline"}
+        onClick={() => { setTabPick(k); setActionPick(null); setAmountText(""); tx.reset(); }}>{t(TAB_KEYS[k])}</Button>)}
+    </div>
+
+    {tab !== "rewards" ? <Card><CardContent className="space-y-3 pt-5">
+      <div className="flex flex-wrap gap-2">
+        {actions.map((a) => <Button key={a} size="sm" variant={a === action ? "secondary" : "ghost"} aria-pressed={a === action}
+          onClick={() => { setActionPick(a); setAmountText(""); }}>{t(ACTIONS[a].key, undefined, { symbol: x.xSymbol })}</Button>)}
+      </div>
+      <p className="text-xs text-white/55">{t(cfg.about, undefined, { symbol: x.xSymbol })}</p>
+      <Field label={t("field.amount", undefined, { symbol: inSymbol })} hint={t("field.balance", undefined, { amount: fmt(balance), symbol: inSymbol })}>
         <div className="flex gap-2">
           <Input inputMode="decimal" value={amountText} onChange={(e) => setAmountText(e.target.value)} placeholder="0.0" />
-          <Button size="sm" variant="outline" className="h-11" disabled={balance === undefined} onClick={() => { if (balance !== undefined) setAmountText(formatUnits(balance, 18)); }}>
-            {action === "levReduce" ? t("action.close") : t("action.max")}
-          </Button>
+          <Button size="sm" variant="outline" className="h-11" disabled={balance === undefined}
+            onClick={() => { if (balance !== undefined) setAmountText(formatUnits(balance, 18)); }}>{t("action.max")}</Button>
         </div>
       </Field>
       <div className="rounded-md border border-white/10 p-3">
         <Line label={t("confirm.token")}>{inSymbol}</Line>
         <Line label={t("confirm.amount")}>{fmt(amount ?? undefined)}</Line>
-        <Line label={t("confirm.receive")}>{q ? `${fmt(q.out)} ${outSymbol}${q.out2 ? ` + ${fmt(q.out2)}` : ""}` : "-"}</Line>
-        <Line label={t("confirm.minOut")}>{q && action !== "usdUnstake" ? `${fmt(minus(q.out, SLIPPAGE_BPS))} ${outSymbol}` : "-"}</Line>
-        <Line label={t("confirm.fee")}>{q?.fee !== undefined ? `${fmt(q.fee)} ${feeSymbol} · ${feeText}` : feeText}</Line>
-        {usesStock || usesToken ? <>
-          <Line label={t("confirm.spender")}><span className="inline-flex items-center gap-1">{short(ROUTER)}<CopyButton value={ROUTER} /></span></Line>
-          <Line label={t("confirm.allowance")}>{fmt(allowance)}</Line>
+        <Line label={t("confirm.receive")}>{q ? `${fmt(q.out)} ${outSymbol}${q.out2 ? ` + ${fmt(q.out2)} ${t("unit.reserve")}` : ""}` : "-"}</Line>
+        {needsQuote ? <Line label={t("confirm.minOut")}>{q ? `${fmt(minus(q.out, SLIPPAGE_BPS))} ${outSymbol}` : "-"}</Line> : null}
+        {needsQuote ? <Line label={t("confirm.fee")}>{q?.fee !== undefined ? `${fmt(q.fee)} ${feeSymbol} · ${feeRate}` : q ? t("fee.none") : "-"}</Line> : null}
+        {isDeposit ? <Line label={t("confirm.levAfter")}>{levAfter !== undefined ? `≈ ${fmtLev(levAfter)}` : "-"}</Line> : null}
+        {action === "pair" && q?.sNeeded !== undefined ? <Line label={t("confirm.susdUsed")}>{fmt(q.sNeeded)} sUSD</Line> : null}
+        {cfg.handle ? <>
+          <Line label={t("confirm.spender")}><span className="inline-flex items-center gap-1">{short(GATEWAY)}<CopyButton value={GATEWAY} /></span></Line>
+          <Line label={t("confirm.allowance")}>{fmt(allowance.data)}</Line>
         </> : null}
       </div>
+      {action === "sell" || action === "sellWallet" ? <p className="text-xs text-white/55">{t("fee.sell")}</p>
+        : action !== "stake" && action !== "unstake" ? <p className="text-xs text-white/55">{t("fee.taken")}</p> : null}
+      {dp !== "none" ? <Alert tone="info">{dp === "wait" || dp === "ready"
+        ? t("delay.waiting", undefined, { date: fmtDate(x.delay.readyAt, locale) }) : t("delay.about", undefined, { delay: fmtDuration(x.delay.delay, t) })}</Alert> : null}
       {gate ? <Alert tone="warning">{gate}</Alert> : null}
-      <Button className="w-full" disabled={tx.busy || !canSign(sdk) || amount === null || amount === 0n || !q || Boolean(gate)} loading={tx.busy} onClick={() => { void act(); }}>
-        {needsApproval && amount !== null ? t("action.approve", undefined, { amount: fmt(amount), symbol: inSymbol }) : t(actionKey)}
+      <Button className="w-full" loading={tx.busy}
+        disabled={tx.busy || !canSign(sdk) || blocked || amount === null || amount === 0n || !q || Boolean(gate) || dp === "wait"} onClick={() => { void act(); }}>
+        {actionLabel}
       </Button>
-    </CardContent></Card> : null}
+    </CardContent></Card> : <Card><CardContent className="space-y-2 pt-5">
+      <p className="text-xs text-white/55">{t("rewards.pending")}</p>
+      <Line label={t("rewards.susd")}>{acct ? `${fmt(pending[0])} sUSD` : "-"}</Line>
+      <Line label={t("rewards.stock")}>{acct ? `${fmt(pending[1])} ${sym}` : "-"}</Line>
+      <Line label={t("rewards.coin")}>{acct ? `${fmt(pending[2])} ${x.extraSymbol ?? t("coin.name")}` : "-"}</Line>
+      {settled ? null : <>
+        <p className="pt-2 text-xs text-white/55">{t("rewards.perDay")}</p>
+        <Line label={t("rewards.susd")}>{perDay(v.dollarRewardRate)} sUSD</Line>
+        <Line label={t("rewards.stock")}>{perDay(v.stockRewardRate)} {sym}</Line>
+        <Line label={t("rewards.coin")}>{perDay(v.extraRewardRate)} {x.extraSymbol ?? t("coin.name")}</Line>
+      </>}
+      <Button className="w-full" loading={tx.busy} disabled={tx.busy || !canSign(sdk) || blocked || !acct || pending.every((p) => p === 0n)}
+        onClick={() => { void claim(); }}>{t("action.claim")}</Button>
+    </CardContent></Card>}
 
-    {tab === "yield" ? <Card><CardContent className="space-y-2 pt-5">
-      <Line label={t("yield.stock")}>{m ? `${fmt(m.pending[0])} ${stockSym}` : "-"}</Line>
-      <Line label={t("yield.susd")}>{m ? `${fmt(m.pending[1])} sUSD` : "-"}</Line>
-      <Line label={t("yield.quote")}>{m ? fmt(m.pending[2]) : "-"}</Line>
-      <Button className="w-full" disabled={tx.busy || !canSign(sdk) || !m || m.pending.every((v) => v === 0n)}
-        onClick={() => { void tx.run(() => vaultCall("claimYield"), d.reload); }}>{t("action.claim")}</Button>
-    </CardContent></Card> : null}
+    {row.state === MState.Live ? <ClosePanel sdk={sdk} api={api} t={t} locale={locale} pool={pool} x={x} me={me} reload={d.reload} /> : null}
 
-    {tab === "more" ? <Card><CardHeader><CardTitle>{t("adv.title")}</CardTitle></CardHeader><CardContent className="space-y-3">
-      <p className="text-xs text-white/55">{t("adv.hint")}</p>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-        {ADVANCE.map((a) => <Button key={a.fn} size="sm" variant="secondary" disabled={tx.busy || !canSign(sdk)}
-          onClick={() => { void tx.run(() => (a.target === "pool" ? poolCall(a.fn) : vaultCall(a.fn)), d.reload); }}>{t(a.key)}</Button>)}
-      </div>
-      <AddressLine label={t("addr.vault")} value={x.vault} />
-      <AddressLine label={t("addr.token")} value={x.token} />
-      <AddressLine label={t("addr.stock")} value={row.stock} />
-      <AddressLine label={t("addr.pool")} value={x.pool} />
-      <AddressLine label={t("addr.susd")} value={x.dollarToken} />
-    </CardContent></Card> : null}
+    <Card><CardHeader><CardTitle>{t("addr.title")}</CardTitle></CardHeader><CardContent>
+      <AddressLine label={t("addr.pool")} value={pool} />
+      <AddressLine label={t("addr.stock")} value={v.stock} />
+      <AddressLine label={t("addr.leverageToken")} value={x.xToken} />
+      <AddressLine label={t("addr.gateway")} value={GATEWAY} />
+      <AddressLine label={t("addr.factory")} value={MARKET_FACTORY} />
+    </CardContent></Card>
 
     <TxNote tx={tx.tx} t={t} />
+    <RiskUpgrade t={t} />
 
     {riskOpen ? <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true">
       <div className="w-full max-w-sm space-y-3 rounded-md border border-white/15 bg-[#0d0f10] p-5">
@@ -1445,93 +963,565 @@ function TradePage({ sdk, api, t, push, token }: { sdk: Sdk; api: Api; t: T; pus
 }
 
 // ---------------------------------------------------------------------------------------------
-// `/me` My positions (UI-PLAN §2.7): newest launches with account getters; no indexer
+// Closing a market: only the actions the contract would accept now (MarketFactory.closeStatus and marketInfo)
 // ---------------------------------------------------------------------------------------------
-interface MyRow {
-  row: LaunchRow; lev: bigint; usd: bigint; withdrawable: bigint; tokens: bigint; stake: bigint; isCreator: boolean;
-  budgets: readonly [bigint, bigint, bigint]; tokenBal: bigint; staked: bigint; pending: readonly [bigint, bigint, bigint];
+function ClosePanel({ sdk, api, t, locale, pool, x, me, reload }: {
+  sdk: Sdk; api: Api; t: T; locale: string; pool: Address; x: MarketDetail; me?: Address; reload: () => void;
+}) {
+  const tx = useTx(sdk, t);
+  const { row, cs, set } = x;
+  const info = row.info;
+  if (info.state === MState.None) return null;
+  const sign = canSign(sdk);
+  const live = row.state === MState.Live;
+  const closing = row.state === MState.Closing;
+  const isCreator = Boolean(me && sameAddr(info.creator, me));
+  const canFlag = live && ((cs.inactiveNow && info.inactiveSince === 0n) || (cs.underbackedNow && info.underbackedSince === 0n));
+  const canUnflag = live && ((info.inactiveSince > 0n && !cs.inactiveNow) || (info.underbackedSince > 0n && !cs.underbackedNow));
+  const canRequest = live && cs.canRequestClose && isCreator;
+  const shortCoin = x.coinBal !== undefined && x.coinBal < set.launchStake;
+  const anything = canRequest || canFlag || canUnflag || cs.inactiveReady || cs.brokenReady || cs.canTakeOver || cs.canSettle;
+  const sym = x.coinSymbol;
+
+  const call = (fn: string) => tx.run(() => tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: fn, args: [pool] }), reload);
+  async function takeOver() {
+    const account = sdk.wallet.address;
+    if (!account) return;
+    await tx.run(async () => {
+      const stake = await api.factory<bigint>("launchStake");
+      const bal = await sdk.readErc20Balance(x.coin);
+      if (bal < stake) throw new Error("balance");
+      const h = await sdk.resolveContract("market-coin", []);
+      if (!sameAddr(h.address, x.coin)) throw new Error("not-found");
+      await tx.approveTo(h, MARKET_FACTORY, stake, account);
+      await tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "takeOver", args: [pool] });
+    }, reload);
+  }
+
+  return <Card><CardHeader><CardTitle>{t("close.title")}</CardTitle></CardHeader><CardContent className="space-y-3">
+    <AddressLine label={t("close.creator")} value={info.creator} />
+    <Line label={t("close.locked")}>{fmt(info.stake, 18, 2)} {sym}</Line>
+
+    {closing ? <>
+      <div className="space-y-1">
+        <ClosingSummary info={info} t={t} locale={locale} />
+        {info.settleAfter * 1000n > BigInt(Date.now()) ? <div className="text-sm text-white/70">
+          <Countdown targetTimeMs={Number(info.settleAfter) * 1000} /></div> : null}
+      </div>
+    </> : null}
+
+    {cs.inactiveNow ? <div className="space-y-1 text-sm text-white/70">
+      <p>{t("close.inactiveNow", undefined, { value: fmtUsd(cs.valueUsd), limit: fmtUsd(set.inactiveValueUsd) })}</p>
+      {live ? <p>{info.inactiveSince > 0n
+        ? t("close.flaggedAt", undefined, { date: fmtDate(info.inactiveSince, locale), ready: fmtDate(info.inactiveSince + set.inactivePeriod, locale) })
+        : t("close.notFlagged", undefined, { period: fmtDuration(set.inactivePeriod, t) })}</p> : null}
+    </div> : null}
+    {cs.underbackedNow ? <div className="space-y-1 text-sm text-white/70">
+      <p>{t("close.underbackedNow", undefined, { value: fmtUsd(cs.valueUsd), supply: fmtUsd(cs.dollarSupply) })}</p>
+      {live ? <p>{info.underbackedSince > 0n
+        ? t("close.flaggedAt", undefined, { date: fmtDate(info.underbackedSince, locale), ready: fmtDate(info.underbackedSince + set.underbackedPeriod, locale) })
+        : t("close.notFlagged", undefined, { period: fmtDuration(set.underbackedPeriod, t) })}</p> : null}
+    </div> : null}
+    {cs.delisted ? <p className="text-sm text-white/70">{t("close.delisted")}</p> : null}
+    {cs.stale ? <p className="text-sm text-white/70">{t("close.stale", undefined, { age: fmtDuration(cs.priceAge, t) })}</p> : null}
+
+    {canRequest ? <div className="space-y-2">
+      <p className="text-xs text-white/55">{t("close.requestAbout", undefined, { notice: fmtDuration(set.closeNotice, t), symbol: sym })}</p>
+      <Button className="w-full" variant="secondary" loading={tx.busy} disabled={tx.busy || !sign} onClick={() => { void call("requestClose"); }}>{t("close.request")}</Button>
+    </div> : null}
+
+    {canFlag || canUnflag || cs.inactiveReady || cs.brokenReady ? <div className="space-y-2">
+      <p className="text-xs text-white/55">{t("close.anyone")}</p>
+      <div className="flex flex-wrap gap-2">
+        {canFlag ? <Button size="sm" variant="secondary" disabled={tx.busy || !sign} onClick={() => { void call("flag"); }}>{t("close.flag")}</Button> : null}
+        {canUnflag ? <Button size="sm" variant="secondary" disabled={tx.busy || !sign} onClick={() => { void call("unflag"); }}>{t("close.unflag")}</Button> : null}
+        {cs.inactiveReady ? <Button size="sm" variant="secondary" disabled={tx.busy || !sign} onClick={() => { void call("closeInactive"); }}>{t("close.inactive")}</Button> : null}
+        {cs.brokenReady ? <Button size="sm" variant="secondary" disabled={tx.busy || !sign} onClick={() => { void call("closeBroken"); }}>{t("close.broken")}</Button> : null}
+      </div>
+    </div> : null}
+
+    {cs.canTakeOver ? <div className="space-y-2">
+      <p className="text-xs text-white/55">{t("close.takeOverAbout", undefined, { stake: fmt(set.launchStake, 18, 2), symbol: sym })}</p>
+      <Line label={t("close.coinBalance", undefined, { symbol: sym })}>{fmt(x.coinBal, 18, 2)}</Line>
+      {shortCoin ? <Alert tone="warning">{t("err.balance")}</Alert> : null}
+      <Button className="w-full" variant="secondary" loading={tx.busy} disabled={tx.busy || !sign || shortCoin} onClick={() => { void takeOver(); }}>{t("close.takeOver")}</Button>
+    </div> : null}
+
+    {closing ? <div className="space-y-2">
+      <p className="text-xs text-white/55">{t("close.settleAbout")}</p>
+      {cs.canSettle ? <Button className="w-full" loading={tx.busy} disabled={tx.busy || !sign} onClick={() => { void call("settle"); }}>{t("close.settle")}</Button>
+        : <p className="text-sm text-white/70">{t("state.settleAt", undefined, { date: fmtDate(cs.settleAfter, locale) })}</p>}
+    </div> : null}
+
+    {!anything && live ? <p className="text-sm text-white/55">{t("close.none")}</p> : null}
+    <TxNote tx={tx.tx} t={t} />
+  </CardContent></Card>;
 }
 
-async function loadMine(api: Api, sdk: Sdk, me: Address): Promise<MyRow[]> {
-  const rows = await api.listLaunches();
-  const zero3 = [0n, 0n, 0n] as const;
-  const out = await Promise.all(rows.map(async (row): Promise<MyRow> => {
-    const h = await sdk.resolveContract("launcher", [row.index]);
-    const r = <R,>(fn: string, args: unknown[] = []) => api.at<R>(h, launcherAbi, fn, args);
-    const [lev, usd, withdrawable, tokens, stake, creator, budgets] = await Promise.all([
-      r<bigint>("leverageOf", [me]), r<bigint>("dollarOf", [me]), r<bigint>("withdrawableOf", [me]), r<bigint>("tokenClaimableOf", [me]),
-      r<bigint>("stakeClaimableOf", [me]), r<Address>("creator"), r<readonly [bigint, bigint, bigint]>("creatorBudgets"),
-    ]);
-    let tokenBal = 0n, staked = 0n;
-    let pending: readonly [bigint, bigint, bigint] = zero3;
-    if (row.status === St.Opened && row.token && row.pool) {
-      const sp = await sdk.resolveContract("stability-pool", [row.pool]);
-      [tokenBal, staked, pending] = await Promise.all([
-        sdk.readErc20Balance(row.token), api.at<bigint>(sp, stabilityPoolAbi, "depositOf", [me]),
-        api.at<readonly [bigint, bigint, bigint]>(sp, stabilityPoolAbi, "pendingOf", [me]),
-      ]);
-    }
-    return { row, lev, usd, withdrawable, tokens, stake, isCreator: sameAddr(creator, me), budgets, tokenBal, staked, pending };
-  }));
-  return out;
+// ---------------------------------------------------------------------------------------------
+// Settlement: what each token is worth in stock, unstake sUSD, then claim (SettlementVault)
+// ---------------------------------------------------------------------------------------------
+interface SettledData {
+  s: Settlement; acct?: AccountView; stockSymbol: string; xSymbol: string; reserveSymbol?: string; reserveDecimals: number; delay: Delay;
+  /** quoteClaim for the sUSD and xSTOCK in the wallet (what a claim pays now) and with the staked sUSD included. */
+  now?: readonly [bigint, bigint]; all?: readonly [bigint, bigint];
 }
 
-function MyPositions({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (path: string) => void }) {
+async function loadSettled(api: Api, sdk: Sdk, pool: Address, me?: Address): Promise<SettledData> {
+  const s = await api.settlement<Settlement>("settlementOf", [pool]);
+  const xh = await sdk.resolveContract("leverage-token", [pool]);
+  const reserve = isZero(s.reserveAsset) ? undefined : await sdk.readErc20Metadata(s.reserveAsset).catch(() => undefined);
+  const [stockSymbol, xSymbol, acct, delay] = await Promise.all([
+    api.symbolOf(s.stock), api.symbolOf(xh.address),
+    me ? api.lens<AccountView>("accountView", [pool, me]) : Promise.resolve(undefined),
+    loadDelay(api, sdk, pool, me),
+  ]);
+  const quote = (sAmount: bigint, xAmount: bigint) => sAmount + xAmount === 0n ? Promise.resolve(undefined)
+    : api.settlement<readonly [bigint, bigint]>("quoteClaim", [pool, sAmount, xAmount]).catch(() => undefined);
+  const [now, all] = acct
+    ? await Promise.all([quote(acct.dollarBalance, acct.leverageBalance), quote(acct.dollarBalance + acct.stake, acct.leverageBalance)])
+    : [undefined, undefined];
+  return { s, acct, stockSymbol, xSymbol, reserveSymbol: reserve?.symbol ?? undefined, reserveDecimals: reserve?.decimals ?? 18, delay, now, all };
+}
+
+function SettlementPanel({ sdk, api, t, locale, pool, row, onDone }: {
+  sdk: Sdk; api: Api; t: T; locale: string; pool: Address; row: MarketRow; onDone?: () => void;
+}) {
   const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
+  const tx = useTx(sdk, t);
+  const d = useLoad(() => loadSettled(api, sdk, pool, me), [pool, me], REFRESH_MS);
+  if (d.error && !d.data) return <LoadError error={d.error} onRetry={d.reload} t={t} />;
+  if (!d.data) return <Skeleton />;
+  const { s, acct, delay } = d.data;
+  if (!s.settled) return null;
+  const sign = canSign(sdk);
+  const reserveSym = d.data.reserveSymbol ?? t("unit.reserve");
+  const stockSym = d.data.stockSymbol;
+  const reserveText = (amount: bigint) => `${fmt(amount, d.data?.reserveDecimals ?? 18, 6)} ${reserveSym}`;
+  const payout = (stock: bigint, reserve: bigint) => `${fmt(stock, 18, 6)} ${stockSym}${s.reserve > 0n || reserve > 0n ? ` + ${reserveText(reserve)}` : ""}`;
+  // Value of one token: the fixed split of its side, divided by that side's supply.
+  const each = (stock: bigint, reserve: bigint, supply: bigint) => supply === 0n ? "-" : payout((stock * WAD) / supply, (reserve * WAD) / supply);
+  const sWallet = acct?.dollarBalance ?? 0n;
+  const xWallet = acct?.leverageBalance ?? 0n;
+  const staked = acct?.stake ?? 0n;
+  const dpUnstake = delayPhase(delay, staked);
+  const done = () => { d.reload(); onDone?.(); };
+
+  async function unstake() {
+    if (dpUnstake === "ask") {
+      await tx.run(() => tx.send({ address: GATEWAY, abi: gatewayAbi, functionName: "requestUnstake", args: [pool, staked] }), done);
+      return;
+    }
+    await tx.run(() => tx.send({ address: GATEWAY, abi: gatewayAbi, functionName: "unstake", args: [pool, staked] }), done);
+  }
+  async function claim() {
+    const account = sdk.wallet.address;
+    if (!account || !me) return;
+    await tx.run(async () => {
+      // Claim exactly what the wallet holds now; the vault pulls those tokens and pays the fixed share.
+      const fresh = await api.lens<AccountView>("accountView", [pool, me]);
+      const sIn = fresh.dollarBalance, xIn = fresh.leverageBalance;
+      if (sIn + xIn === 0n) throw new Error("balance");
+      if (sIn > 0n) {
+        const h = await tokenHandle(sdk, "dollar-token", pool);
+        if (!sameAddr(h.address, s.dollarToken)) throw new Error("not-found");
+        await tx.approveTo(h, SETTLEMENT_VAULT, sIn, account);
+      }
+      if (xIn > 0n) {
+        const h = await tokenHandle(sdk, "leverage-token", pool);
+        if (!sameAddr(h.address, s.leverageToken)) throw new Error("not-found");
+        await tx.approveTo(h, SETTLEMENT_VAULT, xIn, account);
+      }
+      await tx.send({ address: SETTLEMENT_VAULT, abi: settlementVaultAbi, functionName: "claim", args: [pool, sIn, xIn] });
+    }, done);
+  }
+
+  return <Card><CardHeader><CardTitle>{t("settle.title", undefined, { symbol: row.symbol })}</CardTitle></CardHeader><CardContent className="space-y-3">
+    <p className="text-sm text-white/70">{t("settle.about", undefined, { price: fmtUsd(s.price) })}</p>
+    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+      <Stat label={t("settle.eachSusd")} value={each(s.dollarStock, s.dollarReserve, s.dollarSupply)} />
+      <Stat label={t("settle.eachX", undefined, { symbol: d.data.xSymbol })} value={each(s.leverageStock, s.leverageReserve, s.leverageSupply)} />
+    </div>
+    {s.leverageStock === 0n && s.leverageReserve === 0n && s.leverageSupply > 0n ? <p className="text-xs text-white/55">{t("settle.underbacked")}</p> : null}
+    {acct ? <div className="rounded-md border border-white/10 p-3">
+      <Line label={t("me.walletSusd")}>{fmt(sWallet)}</Line>
+      <Line label={t("me.staked")}>{fmt(staked)}</Line>
+      <Line label={t("me.tokens", undefined, { symbol: d.data.xSymbol })}>{fmt(xWallet)}</Line>
+      <Line label={t("settle.claimNow")}>{d.data.now ? payout(d.data.now[0], d.data.now[1]) : "-"}</Line>
+      {staked > 0n ? <Line label={t("settle.claimAll")}>{d.data.all ? payout(d.data.all[0], d.data.all[1]) : "-"}</Line> : null}
+      <Line label={t("confirm.spender")}><span className="inline-flex items-center gap-1">{short(SETTLEMENT_VAULT)}<CopyButton value={SETTLEMENT_VAULT} /></span></Line>
+    </div> : null}
+    {staked > 0n ? <div className="space-y-2">
+      <Alert tone="info">{t("settle.unstakeFirst", undefined, { amount: fmt(staked) })}</Alert>
+      {dpUnstake === "wait" || dpUnstake === "ready" ? <p className="text-xs text-white/55">{t("delay.waiting", undefined, { date: fmtDate(delay.readyAt, locale) })}</p> : null}
+      <Button className="w-full" variant="secondary" loading={tx.busy} disabled={tx.busy || !sign || dpUnstake === "wait" || Boolean(acct?.operatorBlocked)}
+        onClick={() => { void unstake(); }}>{dpUnstake === "ask" ? t("action.requestUnstake") : t("settle.unstake")}</Button>
+    </div> : null}
+    <Button className="w-full" loading={tx.busy} disabled={tx.busy || !sign || sWallet + xWallet === 0n} onClick={() => { void claim(); }}>{t("settle.claim")}</Button>
+    {sign && acct && sWallet + xWallet === 0n && staked === 0n ? <p className="text-sm text-white/55">{t("settle.nothing")}</p> : null}
+    <p className="text-xs text-white/55">{t("settle.noDeadline")}</p>
+    <TxNote tx={tx.tx} t={t} />
+  </CardContent></Card>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// `/coin`: the MORE coin sale, claim, refund, launch, and the reward reserve
+// ---------------------------------------------------------------------------------------------
+function CoinPage({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void }) {
+  const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
+  const tx = useTx(sdk, t);
+  const d = useLoad(() => loadCoin(api, sdk, me), [me], REFRESH_MS);
+  const [lotsText, setLotsText] = useState("1");
+  const markets = useLoad(async () => {
+    const r = d.data?.reward;
+    if (!r) return [];
+    return Promise.all(r.markets.map(async (p) => ({ pool: p, symbol: await api.lens<MarketView>("marketView", [p]).then((v) => api.symbolOf(v.stock), () => short(p)) })));
+  }, [d.data?.reward?.markets.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lots = parseWhole(lotsText);
+
+  if (d.error && !d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><LoadError error={d.error} onRetry={d.reload} t={t} /></div>;
+  if (!d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><Skeleton /></div>;
+  const x = d.data, s = x.sale, mine = x.mine;
+  const sym = x.symbol ?? t("coin.name");
+  if (!s) return <div className="space-y-4"><BackLink t={t} push={push} /><p className="text-sm text-white/65">{t("coin.notStarted")}</p></div>;
+
+  const left = s.lotCount - s.lotsSold;
+  const room = s.maxLotsPerWallet > 0n ? (s.maxLotsPerWallet > (mine?.lots ?? 0n) ? s.maxLotsPerWallet - (mine?.lots ?? 0n) : 0n) : left;
+  const maxLots = room < left ? room : left;
+  const cost = lots === null ? undefined : lots * s.lotPrice;
+  const now = nowSec();
+  const ended = now >= s.deadline;
+  const failable = s.state === Sale.Open && (ended && s.lotsSold < s.lotCount || s.lotsSold >= s.lotCount && now > s.launchDeadline);
+  const lotsErr = lots === null || lots === 0n ? "" : lots > maxLots ? t("coin.tooMany", undefined, { max: maxLots.toString() })
+    : x.bnb !== undefined && cost !== undefined && cost > x.bnb ? t("err.balance") : "";
+
+  async function launcherCall(fn: string, args: unknown[] = [], value?: bigint) {
+    await tx.run(async () => {
+      const h = await sdk.resolveContract("coin-launcher", []);
+      await tx.send({ contract: h, abi: coinLauncherAbi, functionName: fn, args, value });
+    }, d.reload);
+  }
+  async function vaultCall(fn: string) {
+    if (!x.coin) return;
+    const coin = x.coin;
+    await tx.run(async () => {
+      const h = await sdk.resolveContract("coin-vault", [coin]);
+      await tx.send({ contract: h, abi: coinVaultAbi, functionName: fn, args: [] });
+    }, d.reload);
+  }
+  const sign = canSign(sdk);
+
+  return <div className="space-y-4">
+    <BackLink t={t} push={push} />
+    <Card><CardContent className="space-y-3 pt-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="text-xl font-semibold">{t("coin.title", undefined, { symbol: sym })}</h1>
+        <SaleChip state={s.state} t={t} />
+      </div>
+      <p className="text-sm text-white/65">{t("coin.about")}</p>
+      <div className="space-y-2">
+        <Bar value={s.lotsSold} total={s.lotCount} />
+        <div className="text-sm text-white/70">{t("coin.progress", undefined, { sold: s.lotsSold.toString(), total: s.lotCount.toString() })}</div>
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label={t("coin.lotPriceLabel")} value={`${fmt(s.lotPrice)} BNB`} />
+        <Stat label={t("coin.perLot")} value={`${fmt(s.tokensPerLot, 18, 2)} ${sym}`} />
+        <Stat label={t("coin.raise")} value={`${fmt(s.raise)} BNB`} />
+        <Stat label={t("coin.timeLeft")} value={s.state === Sale.Open ? (ended ? t("coin.ended") : <Countdown targetTimeMs={Number(s.deadline) * 1000} />) : "-"}
+          sub={fmtDate(s.deadline, locale)} />
+      </div>
+      {mine ? <Line label={t("coin.myLots")}>{mine.lots.toString()}</Line> : null}
+    </CardContent></Card>
+
+    <WalletGate sdk={sdk} t={t} />
+
+    {s.state === Sale.Open ? <Card><CardContent className="space-y-3 pt-5">
+      {!ended && left > 0n ? <>
+        <Field label={t("coin.buyLots")} hint={t("coin.buyHint", undefined, { max: maxLots.toString(), bnb: fmt(x.bnb) })}>
+          <Input inputMode="numeric" value={lotsText} onChange={(e) => setLotsText(e.target.value)} placeholder="1" />
+        </Field>
+        <Line label={t("coin.cost")}>{cost !== undefined ? `${fmt(cost)} BNB` : "-"}</Line>
+        <Line label={t("coin.youGet")}>{lots !== null ? `${fmt(lots * s.tokensPerLot, 18, 2)} ${sym}` : "-"}</Line>
+        <p className="text-xs text-white/55">{t("coin.buyNote")}</p>
+        {lotsErr ? <Alert tone="warning">{lotsErr}</Alert> : null}
+        <Button className="w-full" loading={tx.busy} disabled={tx.busy || !sign || lots === null || lots === 0n || lots > maxLots || Boolean(lotsErr)}
+          onClick={() => { if (lots !== null && cost !== undefined) void launcherCall("buyLots", [Number(lots)], cost); }}>
+          {t("coin.buy", undefined, { n: lots?.toString() ?? "0" })}
+        </Button>
+      </> : null}
+      {s.lotsSold >= s.lotCount ? <>
+        <p className="text-sm text-white/70">{t("coin.soldOut")}</p>
+        <Button className="w-full" loading={tx.busy} disabled={tx.busy || !sign || !s.launchable} onClick={() => { void launcherCall("launch"); }}>{t("coin.launch")}</Button>
+        {!s.launchable ? <p className="text-xs text-white/55">{t("coin.notLaunchable")}</p> : null}
+      </> : null}
+      {failable ? <>
+        <p className="text-sm text-white/70">{t("coin.failable")}</p>
+        <Button className="w-full" variant="secondary" loading={tx.busy} disabled={tx.busy || !sign} onClick={() => { void launcherCall("fail"); }}>{t("coin.fail")}</Button>
+      </> : null}
+    </CardContent></Card> : null}
+
+    {(s.state === Sale.Failed || s.state === Sale.Cancelled) ? <Card><CardContent className="space-y-3 pt-5">
+      <p className="text-sm text-white/70">{t("coin.refundNote")}</p>
+      <Line label={t("coin.refundable")}>{mine ? `${fmt(mine.refundable)} BNB` : "-"}</Line>
+      <Button className="w-full" loading={tx.busy} disabled={tx.busy || !sign || !mine || mine.refundable === 0n} onClick={() => { void launcherCall("refund"); }}>{t("coin.refund")}</Button>
+    </CardContent></Card> : null}
+
+    {s.state === Sale.Launched ? <>
+      <Card><CardContent className="space-y-3 pt-5">
+        <Line label={t("coin.claimable")}>{mine ? `${fmt(mine.claimable)} ${sym}` : "-"}</Line>
+        <Button className="w-full" loading={tx.busy} disabled={tx.busy || !sign || !mine || mine.claimable === 0n} onClick={() => { void launcherCall("claim"); }}>{t("coin.claim")}</Button>
+      </CardContent></Card>
+      <Card><CardHeader><CardTitle>{t("coin.rewards")}</CardTitle></CardHeader><CardContent className="space-y-2">
+        <AddressLine label={t("coin.address")} value={x.coin} />
+        {x.vault ? <AddressLine label={t("coin.vault")} value={x.vault} /> : null}
+        {x.reward ? <>
+          <Line label={t("coin.reserve")}>{fmt(x.reward.reserve, 18, 2)} {sym}</Line>
+          <Line label={t("coin.rate")}>{t("coin.perDay", undefined, { amount: fmt(x.reward.rate * DAY, 18, 2), symbol: sym })}</Line>
+          <Line label={t("coin.releasable")}>{fmt(x.reward.releasable, 18, 2)} {sym}</Line>
+          <div className="pt-2 text-xs text-white/55">{t("coin.markets")}</div>
+          {x.reward.markets.length === 0 ? <p className="text-sm text-white/55">{t("coin.noMarkets")}</p> : null}
+          {x.reward.markets.map((p, i) => <Line key={p} label={markets.data?.[i]?.symbol ?? short(p)}>{fmtBpsPct(x.reward?.weightsBps[i] ?? 0)}</Line>)}
+          <p className="pt-2 text-xs text-white/55">{t("coin.keeper")}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" disabled={tx.busy || !sign} onClick={() => { void vaultCall("drip"); }}>{t("coin.drip")}</Button>
+            <Button size="sm" variant="secondary" disabled={tx.busy || !sign} onClick={() => { void vaultCall("cycle"); }}>{t("coin.cycle")}</Button>
+          </div>
+        </> : <p className="text-sm text-white/55">{t("coin.noVault")}</p>}
+      </CardContent></Card>
+    </> : null}
+
+    <TxNote tx={tx.tx} t={t} />
+    <RiskUpgrade t={t} />
+  </div>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// `/create`: open a market by locking the platform coin (MarketFactory.createMarket)
+// ---------------------------------------------------------------------------------------------
+interface StockOption { index: number; stock: Address; symbol: string; markets: Record<number, Address>; balance?: bigint }
+interface CreateData { stocks: StockOption[]; coin: Address; coinSymbol: string; coinBal?: bigint; launchStake: bigint }
+
+async function loadCreate(api: Api, sdk: Sdk, me?: Address): Promise<CreateData> {
+  const count = Number(await api.gateway<bigint>("stockCount"));
+  const indices = Array.from({ length: Math.min(count, LIST_LIMIT) }, (_, i) => i);
+  const addrs = await Promise.all(indices.map((i) => api.gateway<Address>("stockAt", [BigInt(i)])));
+  const listed = await Promise.all(addrs.map((a) => api.gateway<boolean>("stockListed", [a])));
+  const stocks = await Promise.all(indices.filter((i) => listed[i]).map(async (i): Promise<StockOption> => {
+    const stock = addrs[i];
+    const [symbol, m0, m1, balance] = await Promise.all([
+      api.symbolOf(stock), api.factory<Address>("marketOf", [stock, 0]), api.factory<Address>("marketOf", [stock, 1]),
+      me ? sdk.readErc20Balance(stock) : Promise.resolve(undefined),
+    ]);
+    return { index: i, stock, symbol, markets: { 0: m0, 1: m1 }, balance };
+  }));
+  const coin = await api.factory<Address>("coin");
+  const [coinSymbol, coinBal, launchStake] = await Promise.all([
+    api.symbolOf(coin), me ? sdk.readErc20Balance(coin) : Promise.resolve(undefined), api.factory<bigint>("launchStake"),
+  ]);
+  return { stocks, coin, coinSymbol, coinBal, launchStake };
+}
+
+const TIERS = [0, 1] as const;
+
+function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (path: string) => void }) {
+  const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
+  const tx = useTx(sdk, t);
+  const d = useLoad(() => loadCreate(api, sdk, me), [me], REFRESH_MS);
+  const [stockPick, setStockPick] = useState<number | null>(null);
+  const [tierPick, setTierPick] = useState<number | null>(null);
+  const [levText, setLevText] = useState("");
+  const [dolText, setDolText] = useState("");
+  const opened = useRef<Address | undefined>(undefined);
+
+  if (d.error && !d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><LoadError error={d.error} onRetry={d.reload} t={t} /></div>;
+  if (!d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><Skeleton /></div>;
+  const x = d.data;
+  const sel = x.stocks.find((s) => s.index === stockPick) ?? x.stocks.find((s) => TIERS.some((k) => isZero(s.markets[k]))) ?? x.stocks[0];
+  const free = (s: StockOption | undefined, k: number) => Boolean(s) && isZero(s?.markets[k]);
+  const tier = tierPick !== null && free(sel, tierPick) ? tierPick : TIERS.find((k) => free(sel, k));
+  const lev = parseAmount(levText);
+  const dol = dolText.trim() === "" ? 0n : parseAmount(dolText);
+  const maxDol = lev && tier !== undefined ? (lev * (TIER_TARGET[tier] - WAD)) / WAD : 0n;
+  const total = lev !== null && dol !== null ? lev + dol : undefined;
+  const dolErr = dol !== null && dol > maxDol && lev !== null ? t("create.dollarTooBig", undefined, { max: fmt(maxDol, 18, 6) }) : "";
+  const stockErr = sel && total !== undefined && sel.balance !== undefined && total > sel.balance ? t("err.balance") : "";
+  const coinErr = x.coinBal !== undefined && x.coinBal < x.launchStake ? t("create.coinShort", undefined, { symbol: x.coinSymbol }) : "";
+  const ready = Boolean(sel) && tier !== undefined && lev !== null && lev > 0n && dol !== null && !dolErr && !stockErr && !coinErr;
+  const sign = canSign(sdk);
+
+  async function open() {
+    const account = sdk.wallet.address;
+    if (!account || !sel || tier === undefined || lev === null || dol === null) return;
+    const chosen = sel;
+    await tx.run(async () => {
+      const stake = await api.factory<bigint>("launchStake");
+      if ((await sdk.readErc20Balance(x.coin)) < stake) throw new Error("balance");
+      if ((await sdk.readErc20Balance(chosen.stock)) < lev + dol) throw new Error("balance");
+      // The slot may have been taken since this screen loaded.
+      if (!isZero(await api.factory<Address>("marketOf", [chosen.stock, tier]))) throw new Error("taken");
+      const coinHandle = await sdk.resolveContract("market-coin", []);
+      if (!sameAddr(coinHandle.address, x.coin)) throw new Error("not-found");
+      const stockHandle = await sdk.resolveContract("listed-stock", [BigInt(chosen.index)]);
+      if (!sameAddr(stockHandle.address, chosen.stock)) throw new Error("not-found");
+      await tx.approveTo(coinHandle, MARKET_FACTORY, stake, account);
+      await tx.approveTo(stockHandle, MARKET_FACTORY, lev + dol, account);
+      // The opening amounts are set by the stock price when the market opens, so there is no minimum to check here.
+      await tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "createMarket", args: [chosen.stock, tier, lev, dol, 0n] });
+      opened.current = await api.factory<Address>("marketOf", [chosen.stock, tier]);
+    }, () => { if (opened.current && !isZero(opened.current)) push(`/market/${opened.current}`); else d.reload(); });
+  }
+
+  return <div className="space-y-4">
+    <BackLink t={t} push={push} />
+    <h1 className="text-xl font-semibold">{t("create.title")}</h1>
+    <p className="text-sm text-white/65">{t("create.intro")}</p>
+    <WalletGate sdk={sdk} t={t} />
+    {x.stocks.length === 0 ? <p className="text-sm text-white/55">{t("create.noStocks")}</p> : <>
+      <Card><CardContent className="space-y-3 pt-5">
+        <Field label={t("create.stock")}>
+          <div className="flex flex-wrap gap-2">
+            {x.stocks.map((s) => <Button key={s.stock} size="sm" variant={s.index === sel?.index ? "secondary" : "ghost"} aria-pressed={s.index === sel?.index}
+              onClick={() => { setStockPick(s.index); setTierPick(null); }}>{s.symbol}</Button>)}
+          </div>
+        </Field>
+        <Field label={t("create.tier")}>
+          <div className="flex flex-wrap gap-2">
+            {TIERS.map((k) => <Button key={k} size="sm" variant={k === tier ? "secondary" : "ghost"} aria-pressed={k === tier} disabled={!free(sel, k)}
+              onClick={() => setTierPick(k)}>{tierLabel(k)}</Button>)}
+          </div>
+        </Field>
+        {sel ? TIERS.filter((k) => !free(sel, k)).map((k) => <div key={k} className="flex flex-wrap items-center gap-2 text-sm text-white/70">
+          <span>{t("create.exists", undefined, { tier: tierLabel(k) })}</span>
+          <Button size="sm" variant="outline" onClick={() => push(`/market/${sel.markets[k]}`)}>{t("create.view")}</Button>
+        </div>) : null}
+        {sel && tier === undefined ? <Alert tone="warning">{t("create.allTaken")}</Alert> : null}
+      </CardContent></Card>
+
+      <Card><CardHeader><CardTitle>{t("create.stakeTitle")}</CardTitle></CardHeader><CardContent className="space-y-2">
+        <Line label={t("create.stakeNeeded")}>{fmt(x.launchStake, 18, 2)} {x.coinSymbol}</Line>
+        <Line label={t("close.coinBalance", undefined, { symbol: x.coinSymbol })}>{fmt(x.coinBal, 18, 2)}</Line>
+        <p className="text-xs text-white/55">{t("create.stakeAbout")}</p>
+        {coinErr ? <Alert tone="warning">{coinErr}</Alert> : null}
+      </CardContent></Card>
+
+      <Card><CardHeader><CardTitle>{t("create.depositTitle")}</CardTitle></CardHeader><CardContent className="space-y-3">
+        <Field label={t("create.levStock", undefined, { symbol: sel?.symbol ?? "" })} hint={t("field.balance", undefined, { amount: fmt(sel?.balance), symbol: sel?.symbol ?? "" })}>
+          <Input inputMode="decimal" value={levText} onChange={(e) => setLevText(e.target.value)} placeholder="0.0" />
+        </Field>
+        <Field label={t("create.dolStock", undefined, { symbol: sel?.symbol ?? "" })} hint={maxDol > 0n ? t("create.dolHint", undefined, { max: fmt(maxDol, 18, 6), symbol: sel?.symbol ?? "" }) : undefined}>
+          <Input inputMode="decimal" value={dolText} onChange={(e) => setDolText(e.target.value)} placeholder="0.0" />
+        </Field>
+        <p className="text-xs text-white/55">{t("create.receive")}</p>
+        {dolErr ? <Alert tone="warning">{dolErr}</Alert> : null}
+        {stockErr ? <Alert tone="warning">{stockErr}</Alert> : null}
+      </CardContent></Card>
+
+      <Card><CardContent className="space-y-3 pt-5">
+        <div className="rounded-md border border-white/10 p-3">
+          <Line label={t("create.reviewLock")}>{fmt(x.launchStake, 18, 2)} {x.coinSymbol}</Line>
+          <Line label={t("create.reviewDeposit")}>{total !== undefined ? `${fmt(total)} ${sel?.symbol ?? ""}` : "-"}</Line>
+          <Line label={t("confirm.spender")}><span className="inline-flex items-center gap-1">{short(MARKET_FACTORY)}<CopyButton value={MARKET_FACTORY} /></span></Line>
+        </div>
+        <Button className="w-full" loading={tx.busy} disabled={tx.busy || !sign || !ready} onClick={() => { void open(); }}>{t("create.open")}</Button>
+        <TxNote tx={tx.tx} t={t} />
+      </CardContent></Card>
+    </>}
+    <RiskUpgrade t={t} />
+  </div>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// `/me`: positions in every market, markets I opened, settlement claims and presale lots
+// ---------------------------------------------------------------------------------------------
+interface MyRow { row: MarketRow; acct: AccountView; xSymbol: string }
+interface MineData { rows: MyRow[]; coin: CoinData; owed: bigint; stakeSymbol: string }
+
+async function loadMine(api: Api, sdk: Sdk, me: Address): Promise<MineData> {
+  const markets = await listMarkets(api);
+  const rows = await Promise.all(markets.map(async (row): Promise<MyRow> => {
+    const [acct, xh] = await Promise.all([api.lens<AccountView>("accountView", [row.pool, me]), sdk.resolveContract("leverage-token", [row.pool])]);
+    return { row, acct, xSymbol: await api.symbolOf(xh.address) };
+  }));
+  const stakeCoin = await api.factory<Address>("coin");
+  const [owed, stakeSymbol, coin] = await Promise.all([
+    api.factory<bigint>("owed", [me]), api.symbolOf(stakeCoin), loadCoin(api, sdk, me).catch((): CoinData => ({})),
+  ]);
+  return { rows, coin, owed, stakeSymbol };
+}
+
+function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void }) {
+  const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
+  const tx = useTx(sdk, t);
   const mine = useLoad(async () => (me ? loadMine(api, sdk, me) : undefined), [me], REFRESH_MS * 2);
-  const all = mine.data ?? [];
-  const joined = all.filter((x) => x.row.status !== St.Opened && (x.lev > 0n || x.usd > 0n || x.withdrawable > 0n)
-    || x.row.status === St.Opened && (x.tokens > 0n || x.stake > 0n || x.withdrawable > 0n));
-  const held = all.filter((x) => x.row.status === St.Opened && (x.tokenBal > 0n || x.staked > 0n || x.pending.some((v) => v > 0n)));
-  const created = all.filter((x) => x.isCreator);
-  const label = (x: MyRow) => x.row.symbol || x.row.stockSymbol;
+  const held = (mine.data?.rows ?? []).filter((x) => x.acct.leverageBalance > 0n || x.acct.stake > 0n || x.acct.dollarBalance > 0n
+    || x.acct.pendingReward > 0n || x.acct.pendingStock > 0n || x.acct.pendingExtra > 0n);
+  const opened = (mine.data?.rows ?? []).filter((x) => me && x.row.state !== MState.Settled && x.row.info.state !== MState.None && sameAddr(x.row.info.creator, me));
+  const coin = mine.data?.coin;
+  const sym = coin?.symbol ?? t("coin.name");
+  const stakeSym = mine.data?.stakeSymbol ?? sym;
+  const owed = mine.data?.owed ?? 0n;
   return <div className="space-y-4">
     <h1 className="text-xl font-semibold">{t("nav.me")}</h1>
     <WalletGate sdk={sdk} t={t} />
     {me && mine.error && !mine.data ? <LoadError error={mine.error} onRetry={mine.reload} t={t} /> : null}
     {me && mine.loading && !mine.data && !mine.error ? <Skeleton /> : null}
     {mine.data ? <>
-      <Card><CardHeader><CardTitle>{t("me.joined")}</CardTitle></CardHeader><CardContent className="space-y-2">
-        {joined.length ? joined.map((x) => <button type="button" key={x.row.launcher} onClick={() => push(`/launch/${x.row.launcher}`)}
-          className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">
-          <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{label(x)}</span><StatusChip status={x.row.status} t={t} /></div>
-          <Line label={t("side.lev")}>{fmt(x.lev)} {x.row.stockSymbol}</Line>
-          <Line label={t("side.usd")}>{fmt(x.usd)} {x.row.stockSymbol}</Line>
-          <Line label={t("launch.withdrawable")}>{fmt(x.withdrawable)} {x.row.stockSymbol}</Line>
-          {x.tokens > 0n || x.stake > 0n ? <Line label={t("me.toClaim")}>{fmt(x.tokens)} {label(x)} · {fmt(x.stake)} sUSD</Line> : null}
-        </button>) : <p className="text-sm text-white/55">{t("me.none")}</p>}
+      <Card><CardHeader><CardTitle>{t("me.markets")}</CardTitle></CardHeader><CardContent className="space-y-2">
+        {held.length ? held.map((x) => <div key={x.row.pool} className="space-y-2">
+          <button type="button" onClick={() => push(`/market/${x.row.pool}`)}
+            className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">{x.row.symbol}</span><StatusBadge>{tierLabel(x.row.view.tier)}</StatusBadge><StateChip row={x.row} t={t} />
+            </div>
+            {x.row.state === MState.Closing ? <div className="py-1"><ClosingSummary info={x.row.info} t={t} locale={locale} /></div> : null}
+            <Line label={t("me.tokens", undefined, { symbol: x.xSymbol })}>{fmt(x.acct.leverageBalance)}{x.row.state === MState.Settled ? "" : ` · ${fmtUsd(x.acct.leverageValueUsd)}`}</Line>
+            <Line label={t("me.staked")}>{fmt(x.acct.stake)}</Line>
+            <Line label={t("me.walletSusd")}>{fmt(x.acct.dollarBalance)}</Line>
+            <Line label={t("me.pending")}>
+              {fmt(x.acct.pendingReward)} sUSD · {fmt(x.acct.pendingStock)} {x.row.symbol} · {fmt(x.acct.pendingExtra)} {sym}
+            </Line>
+          </button>
+          {x.row.state === MState.Settled ? <SettlementPanel sdk={sdk} api={api} t={t} locale={locale} pool={x.row.pool} row={x.row} onDone={mine.reload} /> : null}
+        </div>) : <p className="text-sm text-white/55">{t("me.none")}</p>}
       </CardContent></Card>
-      <Card><CardHeader><CardTitle>{t("me.held")}</CardTitle></CardHeader><CardContent className="space-y-2">
-        {held.length ? held.map((x) => <button type="button" key={x.row.launcher} onClick={() => push(`/market/${x.row.token}`)}
+      <Card><CardHeader><CardTitle>{t("me.opened")}</CardTitle></CardHeader><CardContent className="space-y-2">
+        {opened.length ? opened.map((x) => <button type="button" key={x.row.pool} onClick={() => push(`/market/${x.row.pool}`)}
           className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">
-          <div className="font-semibold">{label(x)}</div>
-          <Line label={t("me.tokens", undefined, { symbol: label(x) })}>{fmt(x.tokenBal)} · {fmtUsd(x.row.state ? (x.tokenBal * x.row.state.nav) / WAD : undefined)}</Line>
-          <Line label={t("me.staked")}>{fmt(x.staked)}</Line>
-          <Line label={t("me.claimable")}>{fmt(x.pending[0])} {x.row.stockSymbol} · {fmt(x.pending[1])} sUSD · {fmt(x.pending[2])}</Line>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-semibold">{x.row.symbol}</span><StatusBadge>{tierLabel(x.row.view.tier)}</StatusBadge><StateChip row={x.row} t={t} />
+          </div>
+          <Line label={t("close.locked")}>{fmt(x.row.info.stake, 18, 2)} {stakeSym}</Line>
         </button>) : <p className="text-sm text-white/55">{t("me.none")}</p>}
+        {owed > 0n ? <div className="space-y-2 rounded-md border border-white/10 p-3">
+          <Line label={t("me.owed")}>{fmt(owed, 18, 2)} {stakeSym}</Line>
+          <p className="text-xs text-white/55">{t("me.owedAbout")}</p>
+          <Button size="sm" variant="secondary" loading={tx.busy} disabled={tx.busy || !canSign(sdk)}
+            onClick={() => { void tx.run(() => tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "withdrawOwed", args: [] }), mine.reload); }}>
+            {t("me.withdrawOwed")}
+          </Button>
+          <TxNote tx={tx.tx} t={t} />
+        </div> : null}
       </CardContent></Card>
-      <Card><CardHeader><CardTitle>{t("me.created")}</CardTitle></CardHeader><CardContent className="space-y-2">
-        {created.length ? created.map((x) => <button type="button" key={x.row.launcher} onClick={() => push(`/launch/${x.row.launcher}`)}
-          className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">
-          <div className="flex flex-wrap items-center gap-2"><span className="font-semibold">{label(x)}</span><StatusChip status={x.row.status} t={t} /></div>
-          <Line label={t("cost.backing")}>{fmt(x.budgets[0])} {x.row.stockSymbol}</Line>
-          <Line label={t("cost.launchFee")}>{fmt(x.budgets[1])} {x.row.stockSymbol}</Line>
-          <Line label={t("cost.poolQuote")}>{fmt(x.budgets[2])}</Line>
-          <Line label={t("launch.withdrawable")}>{fmt(x.withdrawable)} {x.row.stockSymbol}</Line>
-        </button>) : <p className="text-sm text-white/55">{t("me.none")}</p>}
+      <Card><CardHeader><CardTitle>{t("me.lots")}</CardTitle></CardHeader><CardContent className="space-y-1">
+        {coin?.mine && coin.mine.lots > 0n ? <>
+          <Line label={t("coin.myLots")}>{coin.mine.lots.toString()}</Line>
+          <Line label={t("coin.claimable")}>{fmt(coin.mine.claimable)} {sym}</Line>
+          <Line label={t("coin.refundable")}>{fmt(coin.mine.refundable)} BNB</Line>
+          <Button size="sm" variant="secondary" onClick={() => push("/coin")}>{t("coin.open")}</Button>
+        </> : <p className="text-sm text-white/55">{t("me.none")}</p>}
       </CardContent></Card>
-      <p className="text-xs text-white/45">{t("me.limit", undefined, { n: LIST_LIMIT.toString() })}</p>
     </> : null}
   </div>;
 }
 
 // ---------------------------------------------------------------------------------------------
-// `/guide` (six expandable steps, two lines each) and the not-found page
+// `/guide` (expandable sections) and the not-found page
 // ---------------------------------------------------------------------------------------------
 const GUIDE: [string, string, string][] = [
   ["guide.1.title", "guide.1.a", "guide.1.b"], ["guide.2.title", "guide.2.a", "guide.2.b"],
   ["guide.3.title", "guide.3.a", "guide.3.b"], ["guide.4.title", "guide.4.a", "guide.4.b"],
   ["guide.5.title", "guide.5.a", "guide.5.b"], ["guide.6.title", "guide.6.a", "guide.6.b"],
+  ["guide.7.title", "guide.7.a", "guide.7.b"], ["guide.8.title", "guide.8.a", "guide.8.b"],
 ];
 
 function Guide({ t }: { t: T }) {
@@ -1557,10 +1547,10 @@ function NotFound({ t, push }: { t: T; push: (path: string) => void }) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// App shell and routes (UI-PLAN §2.2)
+// App shell and routes
 // ---------------------------------------------------------------------------------------------
 const NAV: { path: string; seg: string; key: string }[] = [
-  { path: "/", seg: "", key: "nav.markets" }, { path: "/create", seg: "create", key: "nav.create" },
+  { path: "/", seg: "", key: "nav.markets" }, { path: "/coin", seg: "coin", key: "nav.coin" },
   { path: "/me", seg: "me", key: "nav.me" }, { path: "/guide", seg: "guide", key: "nav.guide" },
 ];
 
@@ -1575,16 +1565,14 @@ export default function Component() {
   const push = route.push;
   const seg = route.segments;
   const first = seg[0] ?? "";
-  const side: 0 | 1 = /(?:^|[?&])side=usd(?:&|$)/.test(route.search) ? 1 : 0;
 
   let page: ReactNode;
-  if (seg.length === 0) page = <Home api={api} t={t} locale={locale} push={push} />;
-  else if (first === "create" && seg.length === 1) page = <Create sdk={sdk} api={api} t={t} push={push} />;
-  else if (first === "launch" && seg.length === 2 && isAddress(seg[1])) {
-    page = <LaunchPage key={seg[1]} sdk={sdk} api={api} t={t} locale={locale} push={push} launcher={seg[1] as Address} initialSide={side} />;
-  } else if (first === "market" && seg.length === 2 && isAddress(seg[1])) {
-    page = <TradePage key={seg[1]} sdk={sdk} api={api} t={t} push={push} token={seg[1] as Address} />;
-  } else if (first === "me" && seg.length === 1) page = <MyPositions sdk={sdk} api={api} t={t} push={push} />;
+  if (seg.length === 0) page = <Home api={api} sdk={sdk} t={t} locale={locale} push={push} />;
+  else if (first === "market" && seg.length === 2 && isAddress(seg[1])) {
+    page = <MarketPage key={seg[1]} sdk={sdk} api={api} t={t} locale={locale} push={push} pool={seg[1] as Address} />;
+  } else if (first === "create" && seg.length === 1) page = <CreatePage sdk={sdk} api={api} t={t} push={push} />;
+  else if (first === "coin" && seg.length === 1) page = <CoinPage sdk={sdk} api={api} t={t} locale={locale} push={push} />;
+  else if (first === "me" && seg.length === 1) page = <MyPositions sdk={sdk} api={api} t={t} locale={locale} push={push} />;
   else if (first === "guide" && seg.length === 1) page = <Guide t={t} />;
   else page = <NotFound t={t} push={push} />;
 
@@ -1601,3 +1589,4 @@ export default function Component() {
     <main className="mx-auto w-full max-w-5xl px-4 py-5">{page}</main>
   </div>;
 }
+
