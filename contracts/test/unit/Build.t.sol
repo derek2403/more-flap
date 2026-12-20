@@ -33,7 +33,7 @@ contract BuildTest is Test {
     }
 
     function test_deployableContractsFitTheSizeLimit() public view {
-        string[17] memory names = [
+        string[19] memory names = [
             "LeveragePool.sol:LeveragePool",
             "StabilityPool.sol:StabilityPool",
             "DollarToken.sol:DollarToken",
@@ -42,12 +42,14 @@ contract BuildTest is Test {
             "MarketLens.sol:MarketLens",
             "RiskConfig.sol:RiskConfig",
             "Treasury.sol:Treasury",
+            "RevenueDistributor.sol:RevenueDistributor",
             "MoreGateway.sol:MoreGateway",
             "SettlementVault.sol:SettlementVault",
             "MarketFactory.sol:MarketFactory",
             "CoinLauncher.sol:CoinLauncher",
             "CoinLauncherFactory.sol:CoinLauncherFactory",
             "CoinVault.sol:CoinVault",
+            "FounderVesting.sol:FounderVesting",
             "CoinVaultFactory.sol:CoinVaultFactory",
             "CoinVaultInfo.sol:CoinVaultInfo",
             "CoinVaultSchema.sol:CoinVaultSchema"
