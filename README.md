@@ -3,7 +3,7 @@
 MORE is a leveraged-stock product on [Flap](https://flap.sh), the token launchpad on BNB Smart Chain. Each
 market takes a whitelisted tokenized stock (a "bStock", for example NVDAB) and splits it into two tokens:
 **sUSD**, a stock-backed dollar that is staked in the market's StabilityPool, and **xSTOCK**, the leveraged
-side, whose leverage floats from 1.0 up to the sell line (2.10 at the 2x setting).
+side. Actual leverage floats and can cross either rebalance trigger.
 
 ## Version 2 (this branch, `v2-platform-coin`)
 
@@ -16,7 +16,13 @@ without a Flap launch:
   Tax buybacks refill rewards. Market fees fund buyback and burn via 0xdead. Reported total supply stays unchanged.
 - **Open a market by staking.** Anyone who locks the coin at `MarketFactory` opens a market on a whitelisted stock
   and setting, live in the same transaction. The stake comes back when the market closes or is taken over.
-- **Custom markets.** Both creation paths require at least $1,000 of stock in total. The Mini App
+- **Competing markets.** Multiple pools can share a stock and leverage range. Creators set two
+  triggers and a conservative, balanced or aggressive target. Advanced mode sets how far to move
+  across the range after a trigger. The [primary and backup keeper](keeper/README.md) can submit eligible trades.
+- **MORE membership.** A 24-hour qualifying stake earns [platform fee rebates](docs/SPEC-V2.md#more-membership)
+  when distribution is active. Users claim the stock in My Positions. This stake is separate
+  from a market creation bond and from sUSD staked in a StabilityPool.
+- **Custom markets.** All factory creation paths require at least $1,000 of stock in total. The Mini App
   previews opening collateral, tokens and leverage. [Custom settings](docs/SPEC-V2.md#custom-markets)
   let creators choose rebalance thresholds, a 0.10–0.30% staker incentive and a 0–0.15% commission.
   The timelock controls the 0.05–0.15% platform share. [Trading fee limits](docs/SPEC-V2.md#trading-fee-limits)
@@ -29,7 +35,7 @@ without a Flap launch:
 - **Closing.** The creator, anyone (inactive or broken markets) or the timelock/Guardian (emergency) can start a
   close; after the notice the pool settles into `SettlementVault`, where sUSD and xSTOCK holders claim fixed
   shares forever.
-- **Gateway and lens.** `MoreGateway` is the one approval spender; `MarketLens` gives the app one-call views.
+- **Gateway and lens.** `MoreGateway` handles trading approvals; `MarketLens` gives the app one-call views.
 
 The [interactive fee calculator](docs/more-fees.html) models standard markets and compares founder budgets, trading costs and burns. Open the HTML file locally.
 

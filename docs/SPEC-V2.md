@@ -272,10 +272,10 @@ live in the same transaction. MORE opens its own markets the same way.
   | `staleFeedPeriod` | 14 days | 3 to 90 days |
   | `underbackedPeriod` | 1 day | 1 hour to 30 days |
 
-- One live market per stock and setting: `marketOf[stock][tier]`. The slot frees when its market is
-  settled.
-- `createMarket(stock, tier, leverageStock, dollarStock, minXOut) → pool`: anyone. Reverts
-  `MarketExists` if the slot is taken. Pulls `launchStake` coin from the caller (exact amount,
+- Markets may share the same stock, leverage and fees. Each has its own pool address, registry
+  index, creator bond, collateral and settlement. Use the registry to enumerate pools. The legacy
+  `marketOf` lookup returns one recent matching pool and must never identify a transaction.
+- `createMarket(stock, tier, leverageStock, dollarStock, minXOut) → pool`: anyone. Pulls `launchStake` coin from the caller (exact amount,
   balance-checked). The label is the stock's symbol followed by `2X`
   or `15X`, the opening value is 1e18, the capacity is the stock's value cap in `RiskConfig`, the salt
   is derived from a nonce. It calls `registry.createMarket` (`leverageOpen: true`,
@@ -288,6 +288,51 @@ live in the same transaction. MORE opens its own markets the same way.
 - Views: `marketInfo(pool)` (creator, stake, state, close reason, when closing began, earliest
   settlement time, the two flag times), `marketOf(stock, tier)`, `closeStatus(pool)` (which closing
   paths are open right now and why).
+
+### Competing markets and leverage ranges
+
+The Mini App uses
+`createRange(stock, leverageStock, dollarStock, minXOut, lower, upper, commission, staker, strength, target)`.
+Zero commission and zero staker together select standard fees. It sends lower and upper triggers
+in hundredths of leverage. The default mode uses one target for buying and selling.
+With strength set to zero, choose the midpoint (target zero), or a target in hundredths from
+1.10× to 2.00× and at least 0.05× inside both boundaries. This sets the opening limit and
+funding reference. The presets aim near the lower end, midpoint or upper end.
+For a 1.60–1.90× range those are 1.65×, 1.75× and 1.85× respectively.
+
+Advanced mode sets target zero and strength to 20–80%. The midpoint remains the opening and
+funding reference. Strength controls how far a trade moves across the range.
+Below the lower trigger, buy toward lower + strength × width. Above the upper trigger, sell toward
+upper − strength × width. Targets are clamped to 1.10–2.00×. For 1.60–1.90× and 80% the two
+destinations are 1.84× and 1.66×. At or between the boundaries no rebalance executes.
+Strength sets the destination. Liquidity or a per-trade limit can stop a trade short.
+A range must span 0.10× to 0.30×, with a lower bound of at least 1.05×, an upper bound
+of at most 2.10× and a midpoint no higher than 2.00×. Half steps are exact.
+A new range must fit the current stock ceiling. A later risk reduction can shift all three
+values down. The triggers guide rebalancing and do not guarantee actual leverage.
+Existing fixed-tier entry points remain available. Each factory pool counts against the stock's
+shared USD deposit cap until settlement. At most 16 unsettled pools per stock keep checks bounded.
+Price moves can raise exposure above the cap. The cap restricts deposits, never exits.
+
+### MORE membership
+
+Stake MORE separately from the creator bond and sUSD. A deposit or top-up starts a 24-hour
+qualification period for the whole balance. Withdrawals are available at any time and immediately
+lower eligibility. At 10k, 50k, 100k, 500k, 1M and 5M MORE, the nominal rebates on the platform
+fee are 5%, 10%, 15%, 20%, 30% and 40%. The platform must retain at least 5 bp before its
+internal split and the effective total must remain at least 20 bp. Independent creator fees
+and the staker share are preserved. Gross quotes remain unchanged. With distribution active,
+eligible standalone mint and redemption recipients claim rebates in the underlying stock
+alongside commissions. Pair exits, sUSD, failed distributions and trading tax are excluded.
+Stake only through the active distributor. Withdraw principal and claim accrued balances
+from the original contract if governance replaces it.
+
+### Operations
+
+Use a primary keeper and a delayed backup with separate low-balance wallets. Public execution
+remains possible. Only simulate and submit eligible rebalances, reward drips and tax cycles.
+Buybacks, conversions and governance remain privileged. See [keeper runbook](../keeper/README.md).
+The keeper uses the existing on-chain price checks. Feed selection is unchanged.
 
 ### Custom markets
 
@@ -405,7 +450,7 @@ claims continue as normal until settlement.
 ### 9.3 Settlement (`MarketFactory.settle` and `contracts/src/periphery/SettlementVault.sol`)
 - `settle(pool)` (anyone): `Closing` and the notice has passed. Calls
   `registry.settleMarket(pool, settlementVault, 0)`, which needs a fresh guarded price. Then it
-  returns the creator's stake, frees the slot and sets the state to `Settled`.
+  returns the creator's stake, frees shared capacity and sets the state to `Settled`.
 - `settleWithPrice(pool, price)`: timelock or Guardian only, for a market whose price feed is dead.
   Same as `settle` with the given price.
 - `SettlementVault` is immutable, has no owner and holds the collateral of every settled market.
@@ -428,7 +473,7 @@ claims continue as normal until settlement.
   claim still work after settlement; the price override path; the size limit.
 - Registry: `setCloser`, `setClosing`, `settleMarket` authority; the closing flag pauses mints and
   only mints; it is independent of the pauser's pause.
-- Factory: stake pulled and returned exactly; `MarketExists`; label, capacity and salt derivation;
+- Factory: stake pulled and returned exactly; concurrent markets; label, capacity and salt derivation;
   every closing path with its condition true and false and the full period not yet passed; `flag`
   and `unflag`; `takeOver` (only in the two allowed cases, stake swap, deposits reopen); `settle`
   before and after the notice; `settleWithPrice` authority; the slot reopening after settlement;
@@ -517,7 +562,7 @@ For each stock its balance must cover `outstanding + reserve + pendingBuyback + 
 No swap or payment to an individual creator runs inside a trade.
 
 - Creators call `claim(stock)` from their own wallet. My Positions groups commissions by stock
-  across the Mini App's displayed markets (first 50 registry entries). The contract also accepts
+  across the Mini App's displayed markets (50 registry entries per page). The contract also accepts
   direct claims for stocks outside that list. Prior commissions survive takeover and settlement.
 - During Closing the commission returns to MORE. The successor earns future commissions after
   takeover. The treasury recipient and accounts marked by `setPlatformCreator` earn no commission.
