@@ -33,10 +33,19 @@ interface IMarketRegistry {
     /// @notice Creates the four contracts of a market; the caller becomes the pool's binder.
     function createMarket(MarketParams calldata p) external returns (MarketAddresses memory m);
 
-    /// @notice Factory-only creation with gaps in hundredths of leverage and creator fee in bps.
-    function createConfigured(MarketParams calldata p, uint8 buyGap, uint8 sellGap, uint8 fee, uint8 staker)
-        external
-        returns (MarketAddresses memory);
+    /// @notice Factory only. Range pools pass absolute triggers in hundredths. Fixed tiers pass gaps.
+    function createConfigured(
+        MarketParams calldata p,
+        uint8 buyGap,
+        uint8 sellGap,
+        uint8 fee,
+        uint8 staker,
+        uint8 strength,
+        uint8 target
+    ) external returns (MarketAddresses memory);
+    function rebalanceStrength(address pool) external view returns (uint8);
+    function stockRoom(address stock, address exclude) external view returns (uint256);
+    function latestPool(address stock, Tier tier, address factory) external view returns (address);
     event MarketFeesSet(address indexed pool, uint8 staker, uint8 creator, uint8 platform);
     function platformFee(address pool) external view returns (uint8);
     function setPlatformFee(address pool, uint8 platform) external;

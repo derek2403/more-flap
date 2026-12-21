@@ -75,7 +75,19 @@ interface IMarketFactory {
     event OwedWithdrawn(address indexed to, uint256 amount);
     event SettingChanged(bytes32 indexed field, uint256 oldValue, uint256 newValue);
 
-    error MarketExists(address pool);
+    function createRange(
+        address stock,
+        uint256 leverageStock,
+        uint256 dollarStock,
+        uint256 minXOut,
+        uint8 lower,
+        uint8 upper,
+        uint8 commission,
+        uint8 staker,
+        uint8 strength,
+        uint8 target
+    ) external returns (address pool);
+    function lastCreated(address account) external view returns (address);
     error UnknownMarket();
     error WrongState(State state);
     error NotMarketCreator();
@@ -127,7 +139,7 @@ interface IMarketFactory {
     function applyFee(address pool) external;
 
     /// @notice Opens the market of `(stock, tier)`: locks `launchStake` coin, creates, binds and seeds the pool with
-    ///         the caller's stock. The caller receives the xSTOCK and sUSD. Reverts `MarketExists` if the slot is taken.
+    ///         the caller's stock. The caller receives the xSTOCK and sUSD. Multiple independent pools can use the same settings.
     /// @param stock The listed bStock.
     /// @param tier The leverage setting.
     /// @param leverageStock Stock for the leverage side.

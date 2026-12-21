@@ -349,7 +349,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
 
         _pull(stock, stockIn);
         collateral = c2;
-        _payFees(fee, sb, tb, true);
+        _payFees(fee, sb, tb, to);
         _mint(leverageToken, to, xOut);
         _updateRate(cfg, P);
         emit LeverageMinted(msg.sender, to, stockIn, fee, xOut, P);
@@ -408,7 +408,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
             IStabilityPool(stabilityPool).offset(r.dSp, r.spStock);
             _burn(dollarToken, stabilityPool, r.dSp);
         }
-        _payFees(r.fee, r.sb, r.tb, true);
+        _payFees(r.fee, r.sb, r.tb, to);
         _send(stock, to, stockOut);
         _updateRate(cfg, P);
         deleverDebt = r.dSp;
@@ -472,7 +472,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         if (sBurned > 0) _burn(dollarToken, dollarFrom, sBurned);
         collateral -= pr.stockOut;
         reserveBalance -= reserveOut;
-        _payFees(pr.fee, pr.sb, pr.tb, false);
+        _payFees(pr.fee, pr.sb, pr.tb, address(0));
         _send(stock, to, stockOut);
         _send(reserveAsset, to, reserveOut);
         _updateRateAnyAge(cfg);
@@ -521,14 +521,13 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
         M memory m = _load(P);
         if (_vDown(m.C, m.U, P) <= m.S) revert NoEquity();
         levBefore = _levDown(m.C, m.U, m.S, P);
-        Band memory eb = _effBand();
-        Zone zone = LeverageMath.zoneOf(levBefore, eb);
+        (Zone zone, uint256 target) = LeverageMath.plan(levBefore, _effBand(), registry);
         if (zone == Zone.InBand) revert InBand();
         Moves memory mv;
         if (zone == Zone.Sell) {
-            mv = _sellZone(cfg, m, eb.target);
+            mv = _sellZone(cfg, m, target);
         } else {
-            mv = _buyZone(cfg, m, eb.target);
+            mv = _buyZone(cfg, m, target);
         }
         if (mv.spDebt == 0 && mv.dexIn == 0) revert NoRebalanceRoute();
         levAfter = _levDown(collateral, reserveBalance, _supply(dollarToken), P);
@@ -707,7 +706,7 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
 
     /// @inheritdoc ILeveragePool
     function mintCap() public view returns (uint256) {
-        uint256 cap = IRiskConfig(riskConfig).maxMarketValueUsd(stock);
+        uint256 cap = IMarketRegistry(registry).stockRoom(stock, address(this));
         return capacityUsd < cap ? capacityUsd : cap;
     }
 
@@ -762,10 +761,10 @@ contract LeveragePool is ILeveragePool, ReentrancyGuardTransient {
     }
 
     /// @dev xSTOCK mint and redeem fees, in bStock (SPEC-CORE §3.6).
-    function _payFees(uint256 fee, uint256 stakerBps, uint256 treasuryBps, bool trade) internal {
+    function _payFees(uint256 fee, uint256 stakerBps, uint256 treasuryBps, address recipient) internal {
         if (fee == 0) return;
         (uint256 stakerPart, uint256 treasuryPart) =
-            PoolSwapLib.payFees(_feesOwed, stock, stabilityPool, treasury, fee, stakerBps, treasuryBps, trade);
+            PoolSwapLib.payFees(_feesOwed, stock, stabilityPool, treasury, fee, stakerBps, treasuryBps, recipient);
         emit FeesPaid(stakerPart, treasuryPart);
     }
 

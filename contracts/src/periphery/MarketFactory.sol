@@ -4,6 +4,7 @@ pragma solidity 0.8.26;
 import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 import {TradingFees} from "../libraries/TradingFees.sol";
 
+import {LibString} from "solady/utils/LibString.sol";
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
 
@@ -79,7 +80,11 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
     /// @inheritdoc IMarketFactory
     mapping(address account => uint256 amount) public owed;
     /// @inheritdoc IMarketFactory
-    mapping(address stock => mapping(Tier tier => address pool)) public marketOf;
+    mapping(address => address) public lastCreated;
+
+    function marketOf(address stock, Tier tier) external view returns (address) {
+        return IMarketRegistry(registry).latestPool(stock, tier, address(this));
+    }
 
     mapping(address pool => Market) internal _markets;
 
@@ -140,6 +145,8 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         uint8 sellGap;
         uint8 fee;
         uint8 staker;
+        uint8 strength;
+        uint8 target;
     }
 
     struct Notice {
@@ -157,7 +164,31 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         IRiskConfig rc = IRiskConfig(riskConfig);
         StockConfig memory cfg = rc.config(stock);
         (price,) = OracleLib.readFresh(cfg, stock, cfg.mintMaxAge);
-        return (price, rc.maxMarketValueUsd(stock), rc.effectiveCeiling(stock));
+        return (price, IMarketRegistry(registry).stockRoom(stock, address(0)), rc.effectiveCeiling(stock));
+    }
+
+    /// @notice Set the two leverage triggers in hundredths. Zero for both fee fields selects standard fees.
+    function createRange(
+        address stock,
+        uint256 leverageStock,
+        uint256 dollarStock,
+        uint256 minXOut,
+        uint8 lower,
+        uint8 upper,
+        uint8 commission,
+        uint8 staker,
+        uint8 strength,
+        uint8 target
+    ) external nonReentrant returns (address pool) {
+        if (lower == 0 || (staker == 0 && commission != 0)) revert InvalidTerms();
+        pool = _open(
+            stock,
+            Tier.Range,
+            leverageStock,
+            dollarStock,
+            minXOut,
+            Options(lower, upper, commission, staker, strength, target)
+        );
     }
 
     function createConfiguredMarket(
@@ -199,7 +230,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         uint8 staker
     ) private returns (address pool) {
         if (buyGap < 5 || buyGap > 15 || sellGap < 5 || sellGap > 10 || !TradingFees.valid(staker, fee, 10)) revert InvalidTerms();
-        pool = _open(stock, tier, leverageStock, dollarStock, minXOut, Options(buyGap, sellGap, fee, staker));
+        pool = _open(stock, tier, leverageStock, dollarStock, minXOut, Options(buyGap, sellGap, fee, staker, 0, 0));
         emit TermsChosen(pool, buyGap, sellGap, fee);
     }
 
@@ -265,7 +296,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         nonReentrant
         returns (address pool)
     {
-        return _open(stock, tier, leverageStock, dollarStock, minXOut, Options(0, 0, 0, 0));
+        return _open(stock, tier, leverageStock, dollarStock, minXOut, Options(0, 0, 0, 0, 0, 0));
     }
 
     function _open(
@@ -276,8 +307,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         uint256 minXOut,
         Options memory opt
     ) internal returns (address pool) {
-        address existing = marketOf[stock][tier];
-        if (existing != address(0)) revert MarketExists(existing);
+        if (tier == Tier.Range && opt.buyGap < 105) revert InvalidTerms();
 
         uint256 stake = launchStake;
         _pullStake(msg.sender, stake);
@@ -294,7 +324,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
             inactiveSince: 0,
             underbackedSince: 0
         });
-        marketOf[stock][tier] = pool;
+        lastCreated[msg.sender] = pool;
         totalStaked += stake;
 
         (uint256 xOut, uint256 sOut) = _seed(pool, stock, leverageStock, dollarStock, minXOut);
@@ -582,7 +612,6 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         uint256 stake = m.stake;
         m.state = State.Settled;
         m.stake = 0;
-        marketOf[m.stock][m.tier] = address(0);
 
         IMarketRegistry(registry).settleMarket(pool, settlementVault, price);
         _refund(creator, stake);
@@ -619,7 +648,9 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
             extraRewardToken: coin
         });
         if (opt.buyGap == 0) return IMarketRegistry(registry).createMarket(params).pool;
-        return IMarketRegistry(registry).createConfigured(params, opt.buyGap, opt.sellGap, opt.fee, opt.staker).pool;
+        return IMarketRegistry(registry)
+        .createConfigured(params, opt.buyGap, opt.sellGap, opt.fee, opt.staker, opt.strength, opt.target)
+        .pool;
     }
 
     function _saltAt(uint256 n) internal view returns (bytes32) {
@@ -641,9 +672,11 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         if (xOut < minXOut) revert Slippage(xOut, minXOut);
     }
 
-    /// @dev The stock's symbol in capitals (letters and digits only) followed by `2X` or `15X`, at most 16 bytes.
+    /// @dev The stock's symbol in capitals (letters and digits only) followed by the legacy tier or a range pool serial.
     function _label(address stock, Tier tier) internal view returns (string memory) {
-        bytes memory suffix = tier == Tier.X2 ? bytes("2X") : bytes("15X");
+        bytes memory suffix = tier == Tier.Range
+            ? bytes(string.concat("R", LibString.toString(nonce)))
+            : tier == Tier.X2 ? bytes("2X") : bytes("15X");
         (bool ok, bytes memory ret) = stock.staticcall(abi.encodeWithSignature("symbol()"));
         if (!ok || ret.length < 64) revert BadStockSymbol();
         bytes memory sym = abi.decode(ret, (bytes));

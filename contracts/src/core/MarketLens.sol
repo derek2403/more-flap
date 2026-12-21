@@ -73,6 +73,9 @@ contract MarketLens {
         bool mintsPaused;
         Zone zone;
         bool settled; // the market was settled; the pool's own reads are zero, read the SettlementVault
+        uint8 strength;
+        uint256 buyTarget;
+        uint256 sellTarget;
         bool rebalanceable; // a `rebalance` call now would find a route (StabilityPool offset or DEX)
     }
 
@@ -302,6 +305,9 @@ contract MarketLens {
         m.dollarSupply = c.S;
         m.leverageSupply = c.X;
         m.effBand = c.eb;
+        m.strength = IMarketRegistry(c.pool.registry()).rebalanceStrength(pool);
+        m.buyTarget = LeverageMath.destination(c.eb, Zone.Buy, m.strength);
+        m.sellTarget = LeverageMath.destination(c.eb, Zone.Sell, m.strength);
         m.fundingRate = c.pool.fundingRate();
         m.mintsPaused = c.paused;
         m.settled = c.pool.settled();
@@ -314,7 +320,7 @@ contract MarketLens {
             m.zone = LeverageMath.zoneOf(m.leverage, c.eb);
             m.dollarMintRoom = _maxMintDollar(c);
             m.leverageMintRoom = _maxMintLeverage(c);
-            m.rebalanceable = !m.settled && _rebalanceable(c, m.zone);
+            m.rebalanceable = !m.settled && _rebalanceable(c, m.zone, m.sellTarget);
         }
         IStabilityPoolStreams sp = IStabilityPoolStreams(c.pool.stabilityPool());
         m.totalStaked = IStabilityPool(address(sp)).totalDeposits();
@@ -367,7 +373,7 @@ contract MarketLens {
 
     /// @dev True when `rebalance` would find a route: the pool's gates pass, the zone is outside the band and either
     ///      the StabilityPool can take a non-zero offset (sell zone) or the DEX route is set and off cooldown.
-    function _rebalanceable(Ctx memory c, Zone zone) internal view returns (bool) {
+    function _rebalanceable(Ctx memory c, Zone zone, uint256 sellTarget) internal view returns (bool) {
         if (!c.guardOk || c.age > c.cfg.mintMaxAge || _vDown(c, c.C) <= c.S || zone == Zone.InBand) return false;
         bool dexOk =
             c.cfg.dexRouter != address(0) && block.timestamp >= uint256(c.pool.lastDexTime()) + c.cfg.dexCooldown;
@@ -375,7 +381,7 @@ contract MarketLens {
         uint256 avail = IStabilityPool(c.pool.stabilityPool()).availableForOffset();
         if (avail != 0) {
             uint256 disc = c.cfg.spDiscountBps;
-            uint256 y = LeverageMath.sellSizeSp(c.C.mulDiv(c.P, WAD), _vDown(c, c.C) - c.S, c.eb.target, disc);
+            uint256 y = LeverageMath.sellSizeSp(c.C.mulDiv(c.P, WAD), _vDown(c, c.C) - c.S, sellTarget, disc);
             if ((y * (BPS - disc)) / BPS != 0) return true;
         }
         return dexOk && c.pool.reserveAsset() != address(0);

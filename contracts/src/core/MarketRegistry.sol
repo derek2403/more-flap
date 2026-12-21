@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {OracleLib} from "../libraries/OracleLib.sol";
 import {TradingFees} from "../libraries/TradingFees.sol";
 
 import {LibClone} from "solady/utils/LibClone.sol";
 import {MoreAuth} from "./MoreAuth.sol";
 import {ITreasury} from "../interfaces/ITreasury.sol";
 import {LeverageMath} from "../libraries/LeverageMath.sol";
-import {Band, PoolInit, MarketParams, MarketAddresses, MarketInfo} from "./MoreTypes.sol";
+import {Tier, Band, PoolInit, MarketParams, MarketAddresses, MarketInfo} from "./MoreTypes.sol";
 import {IMarketRegistry} from "../interfaces/IMarketRegistry.sol";
 import {IMarketCreatorAuthority} from "../interfaces/IMarketCreatorAuthority.sol";
 import {IRiskConfig} from "../interfaces/IRiskConfig.sol";
@@ -34,6 +35,45 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
     MarketInfo[] internal _markets;
     mapping(address => uint256) public marketIndexPlusOne;
     mapping(address => address[]) internal _stockMarkets;
+    // Only factory pools are admitted here. Never scan historical pools on a mint.
+    mapping(address => address[]) private _active;
+    uint256 public constant MAX_ACTIVE = 16;
+    error TooManyPools();
+    mapping(address => uint8) public rebalanceStrength;
+
+    function latestPool(address stock, Tier tier, address factory) external view returns (address) {
+        address[] storage pools = _active[stock];
+        uint256 best;
+        address result;
+        for (uint256 i; i < pools.length; ++i) {
+            uint256 index = marketIndexPlusOne[pools[i]];
+            MarketInfo storage m = _markets[index - 1];
+            if (index > best && m.tier == tier && m.creator == factory) {
+                best = index;
+                result = pools[i];
+            }
+        }
+        return result;
+    }
+
+    /// @dev The caller checks its own post-deposit value against the room left by other pools.
+    function stockRoom(address stock, address exclude) external view returns (uint256 room) {
+        IRiskConfig rc = IRiskConfig(riskConfig);
+        room = rc.maxMarketValueUsd(stock);
+        address[] storage pools = _active[stock];
+        if (pools.length == 0 || (pools.length == 1 && pools[0] == exclude)) return room;
+        if (exclude == address(0) && pools.length == MAX_ACTIVE) return 0;
+        (bool ok, uint256 price,) = OracleLib.tryRead(rc.config(stock), stock);
+        if (!ok) return 0;
+        for (uint256 i; i < pools.length; ++i) {
+            if (pools[i] == exclude) continue;
+            ILeveragePool other = ILeveragePool(pools[i]);
+            uint256 value = other.collateral() * price / 1e18 + other.reserveBalance() * other.reserveScale();
+            if (value >= room) return 0;
+            room -= value;
+        }
+    }
+
     mapping(address => bool) public isCreator;
     address[] public creatorAuthorities;
     /// @inheritdoc IMarketRegistry
@@ -116,17 +156,39 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
         _setRates(pool, staker, fee, _rates[pool].platform);
     }
 
-    function createConfigured(MarketParams calldata p, uint8 buyGap, uint8 sellGap, uint8 fee, uint8 staker)
-        external
-        returns (MarketAddresses memory m)
-    {
+    function createConfigured(
+        MarketParams calldata p,
+        uint8 buyGap,
+        uint8 sellGap,
+        uint8 fee,
+        uint8 staker,
+        uint8 strength,
+        uint8 target
+    ) external returns (MarketAddresses memory m) {
         if (msg.sender != closer) revert NotCloser();
-        if (buyGap < 5 || buyGap > 15 || sellGap < 5 || sellGap > 10 || fee > 15) revert BadParam();
-        Band memory band = LeverageMath.bandFor(p.tier);
-        band.buy = band.target - uint64(buyGap) * 1e16;
-        band.sell = band.target + uint64(sellGap) * 1e16;
+        Band memory band;
+        if (p.tier == Tier.Range) {
+            // In range mode these are absolute bounds in hundredths, not offsets.
+            if (
+                (strength != 0 && (strength < 20 || strength > 80 || target != 0)) || buyGap < 105 || sellGap < buyGap
+                    || sellGap - buyGap < 10 || sellGap - buyGap > 30 || sellGap > 210 || uint16(buyGap) + sellGap > 400
+            ) revert BadParam();
+            band.buy = uint64(buyGap) * 1e16;
+            band.sell = uint64(sellGap) * 1e16;
+            if (target != 0 && (target < 110 || target > 200 || target < buyGap + 5 || target + 5 > sellGap)) {
+                revert BadParam();
+            }
+            band.target = target == 0 ? (band.buy + band.sell) / 2 : uint64(target) * 1e16;
+            if (band.sell > IRiskConfig(riskConfig).effectiveCeiling(p.stock)) revert BadParam();
+        } else {
+            if (buyGap < 5 || buyGap > 15 || sellGap < 5 || sellGap > 10) revert BadParam();
+            band = LeverageMath.bandFor(p.tier);
+            band.buy = band.target - uint64(buyGap) * 1e16;
+            band.sell = band.target + uint64(sellGap) * 1e16;
+        }
         m = _createMarket(p, band);
-        _setRates(m.pool, staker, fee, 10);
+        if (p.tier == Tier.Range) rebalanceStrength[m.pool] = strength;
+        if (staker != 0 || fee != 0 || p.tier != Tier.Range) _setRates(m.pool, staker, fee, 10);
     }
 
     /// @inheritdoc IMarketRegistry
@@ -188,6 +250,10 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
         marketIndexPlusOne[m.stabilityPool] = index + 1;
         marketIndexPlusOne[m.dollarToken] = index + 1;
         marketIndexPlusOne[m.leverageToken] = index + 1;
+        if (msg.sender == closer) {
+            if (_active[p.stock].length >= MAX_ACTIVE) revert TooManyPools();
+            _active[p.stock].push(m.pool);
+        }
         _stockMarkets[p.stock].push(m.pool);
         emit MarketCreated(
             index, p.stock, msg.sender, p.tier, m.pool, m.stabilityPool, m.dollarToken, m.leverageToken, p.label
@@ -305,6 +371,13 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
     function settleMarket(address pool, address to, uint256 priceOverride) external {
         _requireCloser(pool);
         ILeveragePool(pool).settle(to, priceOverride);
+        address[] storage pools = _active[ILeveragePool(pool).stock()];
+        for (uint256 i; i < pools.length; ++i) {
+            if (pools[i] != pool) continue;
+            pools[i] = pools[pools.length - 1];
+            pools.pop();
+            break;
+        }
     }
 
     // =====================================================================

@@ -82,36 +82,118 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
         emit PlatformCreatorSet(account, enabled);
     }
 
-    /// @dev Configured markets collect the explicit commission once, in addition to the current platform fee.
-    function _shares(uint256 fee, IMarketFactory.Market memory m) private returns (uint256 commission, uint256 buy, uint256 risk, uint256 pay) {
-        (bool configured, uint8 rate) = registry.creatorFee(msg.sender);
-        uint256 creatorPart = configured ? fee * rate / (registry.platformFee(msg.sender) + rate) : fee * creatorBps / 10_000;
-        uint256 base = configured ? fee - creatorPart : fee;
-        if (m.state == IMarketFactory.State.Live && !platformCreator[m.creator] && m.creator != treasury.feeRecipient()) {
-            commission = creatorPart;
-        }
-        buy = base * (configured ? 4000 : buybackBps) / 10_000;
-        risk = base * (configured ? 1500 : reserveBps) / 10_000;
-        pay = _accruePay(m.stock, base);
+    struct Membership {
+        uint192 amount;
+        uint64 eligibleAt;
+    }
+    mapping(address => Membership) public membership;
+    uint256 public totalMembership;
+    event MembershipChanged(address indexed account, uint256 amount, uint64 eligibleAt);
+    event RebateCredited(address indexed account, address indexed stock, uint256 amount);
+
+    function stakeMore(uint192 amount) external nonReentrant {
+        address token = factory.coin();
+        if (amount == 0 || treasury.revenueDistributor() != address(this)) revert InvalidConfig();
+        uint256 before = token.balanceOf(address(this));
+        token.safeTransferFrom(msg.sender, address(this), amount);
+        if (token.balanceOf(address(this)) != before + amount) revert BadTransfer();
+        Membership storage m = membership[msg.sender];
+        m.amount += amount;
+        totalMembership += amount;
+        m.eligibleAt = uint64(block.timestamp + 1 days);
+        emit MembershipChanged(msg.sender, m.amount, m.eligibleAt);
     }
 
-    /// @dev The pool grants a temporary allowance capped at its current non-staker fee.
-    function collect(uint256 fee) external nonReentrant returns (uint256 pulled) {
+    function unstakeMore(uint192 amount) external nonReentrant {
+        Membership storage m = membership[msg.sender];
+        if (amount == 0 || amount > m.amount) revert InvalidConfig();
+        m.amount -= amount;
+        totalMembership -= amount;
+        if (m.amount == 0) delete m.eligibleAt;
+        factory.coin().safeTransfer(msg.sender, amount);
+        emit MembershipChanged(msg.sender, m.amount, m.eligibleAt);
+    }
+
+    function discountPercent(address account) public view returns (uint8) {
+        Membership memory m = membership[account];
+        if (block.timestamp < m.eligibleAt) return 0;
+        uint256 n = m.amount / 1e18;
+        if (n >= 5_000_000) return 40;
+        if (n >= 1_000_000) return 30;
+        if (n >= 500_000) return 20;
+        if (n >= 100_000) return 15;
+        if (n >= 50_000) return 10;
+        return n >= 10_000 ? 5 : 0;
+    }
+
+    struct Shares {
+        uint256 creator;
+        uint256 buy;
+        uint256 risk;
+        uint256 pay;
+        uint256 rebate;
+    }
+
+    /// @dev Rates in hundredths of a basis point. Both fee floors apply after rebates.
+    function _rebateRate(address account, uint256 platform, uint256 total) private view returns (uint256) {
+        uint256 rate = platform * discountPercent(account);
+        if (platform <= 5 || total <= 20) return 0;
+        if (rate > (platform - 5) * 100) rate = (platform - 5) * 100;
+        if (rate > (total - 20) * 100) rate = (total - 20) * 100;
+        return rate;
+    }
+
+    function rebateRate(address account, address pool, bool mint) external view returns (uint256) {
+        if (treasury.revenueDistributor() != address(this)) return 0;
+        (uint16 staker, uint16 other) = registry.tradeFee(pool, mint);
+        (, uint8 creator) = registry.creatorFee(pool);
+        return _rebateRate(account, other - creator, staker + other);
+    }
+
+    function _shares(uint256 fee, IMarketFactory.Market memory m, address recipient, uint256 staker, uint256 other)
+        private
+        returns (Shares memory s)
+    {
+        (bool configured, uint8 rate) = registry.creatorFee(msg.sender);
+        uint256 creatorPart = configured ? fee * rate / other : fee * creatorBps / 10_000;
+        s.rebate = fee * _rebateRate(recipient, other - rate, staker + other) / (100 * other);
+        // Standard commissions are embedded. Scale only the other allocations to absorb the rebate.
+        uint256 base = configured
+            ? fee - creatorPart - s.rebate
+            : fee - (s.rebate * 10_000 + 9999 - creatorBps) / (10_000 - creatorBps);
+        if (m.state == IMarketFactory.State.Live && !platformCreator[m.creator] && m.creator != treasury.feeRecipient())
+        {
+            s.creator = creatorPart;
+        }
+        s.buy = base * (configured ? 4000 : buybackBps) / 10_000;
+        s.risk = base * (configured ? 1500 : reserveBps) / 10_000;
+        s.pay = _accruePay(m.stock, base);
+    }
+
+    function collect(uint256 fee, address recipient, uint256 staker, uint256 other)
+        external
+        nonReentrant
+        returns (uint256 pulled)
+    {
         if (registry.poolOf(msg.sender) != msg.sender) revert NotAuthorized();
         IMarketFactory.Market memory m = factory.marketInfo(msg.sender);
         if (m.state == IMarketFactory.State.None || m.state == IMarketFactory.State.Settled) revert NotAuthorized();
         address stock = m.stock;
-        (uint256 commission, uint256 buy, uint256 risk, uint256 pay) = _shares(fee, m);
-        pulled = commission + buy + risk + pay;
+        Shares memory s = _shares(fee, m, recipient, staker, other);
+        pulled = s.creator + s.buy + s.risk + s.pay + s.rebate;
         if (pulled != 0) {
             uint256 before = stock.balanceOf(address(this));
             stock.safeTransferFrom(msg.sender, address(this), pulled);
             if (stock.balanceOf(address(this)) != before + pulled) revert BadTransfer();
-            if (commission != 0) _credit(m.creator, stock, commission);
-            pendingBuyback[stock] += buy;
-            reserve[stock] += risk;
+            if (s.creator != 0) _credit(m.creator, stock, s.creator);
+            if (s.rebate != 0) {
+                _credit(recipient, stock, s.rebate);
+                emit RebateCredited(recipient, stock, s.rebate);
+            }
+            pendingBuyback[stock] += s.buy;
+            reserve[stock] += s.risk;
         }
-        emit Allocated(msg.sender, stock, m.creator, commission, buy, fee - pulled, risk);
+        emit Allocated(msg.sender, stock, m.creator, s.creator, s.buy, fee - pulled, s.risk);
     }
 
     /// @notice Zero selects the direct stock/WBNB pair. A single governance-approved bridge is optional.

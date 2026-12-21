@@ -11,7 +11,7 @@ import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 import {ITreasury} from "../interfaces/ITreasury.sol";
 
 interface ITradeDistributor {
-    function collect(uint256 fee) external returns (uint256 pulled);
+    function collect(uint256 fee, address recipient, uint256 staker, uint256 other) external returns (uint256 pulled);
 }
 
 /// @title PoolSwapLib
@@ -21,10 +21,19 @@ library PoolSwapLib {
     error DexOutputLow();
     event DistributionSkipped(address indexed distributor, uint256 eligible);
 
-    function _share(address stock, address distributor, uint256 eligible) private returns (uint256 pulled) {
+    function _share(
+        address stock,
+        address distributor,
+        uint256 eligible,
+        address recipient,
+        uint256 staker,
+        uint256 other
+    ) private returns (uint256 pulled) {
         if (distributor == address(0) || eligible == 0) return 0;
         SafeTransferLib.safeApprove(stock, distributor, eligible);
-        try ITradeDistributor(distributor).collect{gas: 350000}(eligible) returns (uint256 amount) {
+        try ITradeDistributor(distributor).collect{gas: 450_000}(eligible, recipient, staker, other) returns (
+            uint256 amount
+        ) {
             pulled = amount;
         } catch {
             // Never strand exits because the distributor cannot receive this stock.
@@ -42,7 +51,7 @@ library PoolSwapLib {
     /// @param stock The pool's bStock.
     /// @param sp The pool's StabilityPool.
     /// @param treasury The Treasury.
-    /// @param trade True for standalone leverage mint/redeem.
+    /// @param recipient Standalone trade recipient, or zero for pair exits.
     /// @param fee Total fee.
     /// @param stakerBps Staker weight.
     /// @param treasuryBps Treasury weight.
@@ -56,7 +65,7 @@ library PoolSwapLib {
         uint256 fee,
         uint256 stakerBps,
         uint256 treasuryBps,
-        bool trade
+        address recipient
     ) public returns (uint256 stakerPart, uint256 treasuryPart) {
         stakerPart = IStabilityPool(sp).totalDeposits() == 0 ? 0 : (fee * stakerBps) / (stakerBps + treasuryBps);
         treasuryPart = fee - stakerPart;
@@ -64,10 +73,12 @@ library PoolSwapLib {
             SafeTransferLib.safeTransfer(stock, sp, stakerPart);
             IStabilityPool(sp).notifyStockFee(stakerPart);
         }
-        if (trade && treasuryBps != 0) {
+        if (recipient != address(0) && treasuryBps != 0) {
             // The unused staker share and previously parked fees always go straight to MORE.
             uint256 eligible = fee * treasuryBps / (stakerBps + treasuryBps);
-            treasuryPart -= _share(stock, ITreasury(treasury).revenueDistributor(), eligible);
+            treasuryPart -= _share(
+                stock, ITreasury(treasury).revenueDistributor(), eligible, recipient, stakerBps, treasuryBps
+            );
         }
         _payRecipient(owed, stock, ITreasury(treasury).feeRecipient(), treasuryPart);
     }

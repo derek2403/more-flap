@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
+import {IMarketRegistry} from "../interfaces/IMarketRegistry.sol";
 import {Tier, Zone, Band, FundingCurve, WAD, BPS, YEAR} from "../core/MoreTypes.sol";
 
 /// @title LeverageMath
@@ -17,6 +18,7 @@ library LeverageMath {
 
     /// @notice Creation band of a tier: (target - 0.15, target, min(target + 0.10, 2.10)).
     function bandFor(Tier tier) public pure returns (Band memory b) {
+        require(tier != Tier.Range);
         uint64 t = tier == Tier.X2 ? TARGET_2X : TARGET_1_5X;
         uint64 s = t + SELL_GAP;
         if (s > HARD_CAP) s = HARD_CAP;
@@ -42,6 +44,24 @@ library LeverageMath {
         if (lev > b.sell) return Zone.Sell;
         if (lev < b.buy) return Zone.Buy;
         return Zone.InBand;
+    }
+
+    /// @dev A linked library runs in the pool's context. Legacy tiers keep their asymmetric target.
+    function plan(uint256 leverageNow, Band memory band, address registry)
+        public
+        view
+        returns (Zone zone, uint256 target)
+    {
+        zone = zoneOf(leverageNow, band);
+        target = destination(band, zone, IMarketRegistry(registry).rebalanceStrength(address(this)));
+    }
+
+    function destination(Band memory band, Zone zone, uint8 strength) internal pure returns (uint256) {
+        if (strength == 0 || zone == Zone.InBand) return band.target;
+        uint256 distance = uint256(band.sell - band.buy) * strength / 100;
+        uint256 aim = zone == Zone.Buy ? band.buy + distance : band.sell - distance;
+        if (aim > TARGET_2X) return TARGET_2X;
+        return aim < 1.1e18 ? 1.1e18 : aim;
     }
 
     /// @notice Funding rate for a leverage value: piecewise linear through the curve points (SPEC-CORE §3.5).

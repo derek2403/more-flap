@@ -11,7 +11,8 @@ uint256 constant YEAR = 365 days;
 /// @notice Leverage tier of a market (SPEC-CORE §1.3).
 enum Tier {
     X1_5,
-    X2
+    X2,
+    Range
 }
 
 /// @notice Leverage zone relative to the effective band.
