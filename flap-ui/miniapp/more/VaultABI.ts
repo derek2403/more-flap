@@ -66,8 +66,7 @@ export const stabilityPoolAbi = parseAbi([...stabilityPoolSigs.allow, ...stabili
 /** MarketFactory (fixed root `more-market-factory`): opens markets for the platform coin and closes and settles them. */
 export const marketFactorySigs = {
   allow: [
-    "function createMarket(address stock, uint8 tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut) returns (address pool)",
-    "function createWithFees(address stock, uint8 tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut, uint8 buyGap, uint8 sellGap, uint8 fee, uint8 staker) returns (address pool)",
+    "function createRange(address stock, uint256 leverageStock, uint256 dollarStock, uint256 minXOut, uint8 lower, uint8 upper, uint8 commission, uint8 staker, uint8 strength, uint8 target) returns (address pool)",
     "function fundCampaign(address pool, uint256 amount, uint64 duration)",
     "function changeFees(address pool, uint8 fee, uint8 staker)",
     "function applyFee(address pool)",
@@ -90,7 +89,7 @@ export const marketFactorySigs = {
     "function staleFeedPeriod() view returns (uint256)",
     "function underbackedPeriod() view returns (uint256)",
     "function marketInfo(address pool) view returns ((address creator, uint8 state, uint8 reason, uint256 stake, address stock, uint8 tier, uint64 closingAt, uint64 settleAfter, uint64 inactiveSince, uint64 underbackedSince))",
-    "function marketOf(address stock, uint8 tier) view returns (address pool)",
+    "function lastCreated(address) view returns (address)",
     "function closeStatus(address pool) view returns ((uint8 state, bool canRequestClose, bool inactiveNow, bool inactiveReady, bool delisted, bool stale, bool underbackedNow, bool brokenReady, bool canTakeOver, bool canSettle, uint256 settleAfter, uint256 valueUsd, uint256 dollarSupply, uint256 priceAge) s)",
     "function owed(address account) view returns (uint256 amount)",
     "function openingInfo(address stock) view returns (uint256 price, uint256 capacity, uint64 ceiling)",
@@ -107,9 +106,14 @@ export const marketFactoryAbi = parseAbi([...marketFactorySigs.allow, ...marketF
 export const revenueSigs = {
   allow: [
     "function claim(address stock) returns (uint256 amount)",
+    "function stakeMore(uint192 amount)",
+    "function unstakeMore(uint192 amount)",
   ],
   read: [
     "function claimable(address creator, address stock) view returns (uint256)",
+    "function membership(address) view returns (uint192 amount, uint64 eligibleAt)",
+    "function discountPercent(address account) view returns (uint8)",
+    "function rebateRate(address account, address pool, bool mint) view returns (uint256)",
   ],
 } as const;
 export const revenueAbi = parseAbi([...revenueSigs.allow, ...revenueSigs.read]);
@@ -129,7 +133,7 @@ export const settlementVaultAbi = parseAbi([...settlementVaultSigs.allow, ...set
 /** MarketLens (fixed root `more-lens`): market and account views and quotes at the latest price. */
 export const lensSigs = {
   read: [
-    "function marketView(address pool) view returns ((address stock, uint8 tier, bool leverageOpen, uint256 price, uint256 priceAge, uint256 collateral, uint256 dollarSupply, uint256 leverageSupply, uint256 nav, uint256 leverage, uint256 backing, (uint64 buy, uint64 target, uint64 sell) effBand, uint256 fundingRate, uint256 dollarMintRoom, uint256 leverageMintRoom, uint256 totalStaked, uint256 dollarRewardRate, uint256 stockRewardRate, uint256 extraRewardRate, address extraRewardToken, bool mintsPaused, uint8 zone, bool settled, bool rebalanceable) m)",
+    "function marketView(address pool) view returns ((address stock, uint8 tier, bool leverageOpen, uint256 price, uint256 priceAge, uint256 collateral, uint256 dollarSupply, uint256 leverageSupply, uint256 nav, uint256 leverage, uint256 backing, (uint64 buy, uint64 target, uint64 sell) effBand, uint256 fundingRate, uint256 dollarMintRoom, uint256 leverageMintRoom, uint256 totalStaked, uint256 dollarRewardRate, uint256 stockRewardRate, uint256 extraRewardRate, address extraRewardToken, bool mintsPaused, uint8 zone, bool settled, uint8 strength, uint256 buyTarget, uint256 sellTarget, bool rebalanceable) m)",
     "function accountView(address pool, address account) view returns ((uint256 leverageBalance, uint256 leverageValueUsd, uint256 dollarBalance, uint256 stake, uint256 pendingReward, uint256 pendingStock, uint256 pendingExtra, bool operatorBlocked) a)",
     "function depositStatus(address pool, bool dollar, uint256 stockIn) view returns (uint8)",
     "function quoteLeverageAfterMintLeverage(address pool, uint256 stockIn) view returns (uint256)",
@@ -251,7 +255,6 @@ export const errorsAbi = parseAbi([
   "error LeverageTooHigh()",
   "error LeverageTooLow()",
   "error MarketClosed()",
-  "error MarketExists(address pool)",
   "error MarketSettled()",
   "error MintsPaused()",
   "error NoDeposits()",
@@ -316,6 +319,7 @@ export const errorsAbi = parseAbi([
   "error TokenMismatch(address got, address expected)",
   "error TooManyAuthorities()",
   "error TooManyMarkets()",
+  "error TooManyPools()",
   "error TransferAmountMismatch()",
   "error UnauthorizedDistributor()",
   "error Undercollateralized()",

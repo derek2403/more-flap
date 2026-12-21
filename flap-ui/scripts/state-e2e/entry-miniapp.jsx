@@ -85,7 +85,7 @@ const sdk = {
     if (world.reject) throw rejection();
     // An approval counts for that token handle only; the call to the market factory records the market it opens.
     if (request.functionName === "approve") world.allowed[request.contract.id] = request.args[1];
-    if (["createMarket", "createWithFees"].includes(request.functionName)) world.opened[`${String(request.args[0]).toLowerCase()}:${Number(request.args[1])}`] = fixtureOpenedPool;
+    if (request.functionName === "createRange") world.created = fixtureOpenedPool;
     return `0x${"ab".repeat(32)}`;
   },
   async waitForTx(hash) { note("waitForTx", null, [hash]); return later({ status: "success", transactionHash: hash }); },

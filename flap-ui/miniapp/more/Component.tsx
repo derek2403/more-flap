@@ -39,7 +39,6 @@ const REFRESH_MS = 15_000;
 /** Smallest amount used to ask the lens whether deposits are open (a gate check, not a price). */
 const PROBE = 10n ** 15n;
 /** Opening target leverage of each setting (Tier 0 = 1.5x, Tier 1 = 2x): the dollar side may be at most (target - 1) x the leverage side. */
-const TIER_TARGET: Record<number, bigint> = { 0: 15n * 10n ** 17n, 1: 2n * WAD };
 
 /** CoinLauncher states (CoinTypes.LauncherState). */
 enum Sale { Open = 0, Launched = 1, Failed = 2, Cancelled = 3 }
@@ -59,7 +58,7 @@ interface MarketView {
   leverageSupply: bigint; nav: bigint; leverage: bigint; backing: bigint; effBand: { buy: bigint; target: bigint; sell: bigint };
   fundingRate: bigint; dollarMintRoom: bigint; leverageMintRoom: bigint; totalStaked: bigint; dollarRewardRate: bigint;
   stockRewardRate: bigint; extraRewardRate: bigint; extraRewardToken: Address; mintsPaused: boolean; zone: number; settled: boolean;
-  rebalanceable: boolean;
+  strength: number; buyTarget: bigint; sellTarget: bigint; rebalanceable: boolean;
 }
 interface AccountView {
   leverageBalance: bigint; leverageValueUsd: bigint; dollarBalance: bigint; stake: bigint; pendingReward: bigint; pendingStock: bigint;
@@ -115,8 +114,8 @@ function fmt(v: bigint | undefined, decimals = 18, dp = 4): string {
 const fmtUsd = (wad?: bigint) => (wad === undefined ? "-" : `$${fmt(wad, 18, 2)}`);
 const fmtPct = (wad?: bigint, dp = 2) => (wad === undefined ? "-" : `${fmt(wad * 100n, 18, dp)}%`);
 const fmtBpsPct = (bps: bigint | number) => `${fmt(BigInt(bps) * 10n ** 16n, 18, 2)}%`; // 100 bps = 1%
-const fmtLev = (wad?: bigint) => (wad === undefined ? "-" : `${fmt(wad, 18, 2)}x`);
-const tierLabel = (tier: number) => (tier === 1 ? "2x" : "1.5x");
+const fmtLev = (wad?: bigint) => (wad === undefined ? "-" : `${fmt(wad, 18, 4)}x`);
+const bandLabel = (v: MarketView) => fmtLev(v.effBand.buy) + " – " + fmtLev(v.effBand.sell);
 const short = (a?: string) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "-");
 const nowSec = () => BigInt(Math.floor(Date.now() / 1000));
 const minus = (amount: bigint, bps: bigint) => (amount * (BPS - bps)) / BPS;
@@ -179,7 +178,7 @@ const ERROR_KEYS: Record<string, string> = {
   FloorNotMet: "err.floorNotMet", WrongState: "err.wrongState", NoDeposits: "err.noDeposits", ZeroLots: "err.zeroAmount",
   InsufficientStock: "err.insufficientStock", BadPrice: "err.stalePrice",
   OpeningTooSmall: "create.minimum", InvalidTerms: "create.invalid",
-  MarketSettled: "err.marketSettled", SeedTooSmall: "err.seedTooSmall", BadOpeningRatio: "err.badOpeningRatio", MarketExists: "err.marketExists",
+  MarketSettled: "err.marketSettled", SeedTooSmall: "err.seedTooSmall", BadOpeningRatio: "err.badOpeningRatio", TooManyPools: "create.capacity",
   BadStockSymbol: "err.badStockSymbol", StockNotListed: "err.stockNotListed", NoticeNotElapsed: "err.noticeNotElapsed",
   PeriodNotElapsed: "err.periodNotElapsed", NotInactive: "err.notInactive", NotBroken: "err.notBroken", NothingToFlag: "err.nothingToFlag",
   NothingToUnflag: "err.nothingToUnflag", NotMarketCreator: "err.notCreator", NotTakeable: "err.notTakeable", NothingOwed: "err.nothingOwed",
@@ -215,7 +214,7 @@ function revertName(error: unknown): string | undefined {
 /** Errors the UI raises itself before or after a transaction. */
 const LOCAL_ERRORS: Record<string, string> = {
   balance: "err.balance", allowance: "err.allowance", reverted: "err.reverted", blocked: "gate.blocked", quote: "err.quote",
-  "not-found": "load.notFound", taken: "err.marketExists",
+  "not-found": "load.notFound",
 };
 
 function explain(error: unknown, t: T): { rejected: boolean; message: string } {
@@ -269,7 +268,7 @@ type Api = ReturnType<typeof makeApi>;
 
 /** One market for the lists: the lens view, what the factory records, its state and whether deposits pass now. */
 interface MarketRow {
-  pool: Address; view: MarketView; symbol: string; info: FactoryMarket; state: MState; open: boolean;
+  mintBps: number; pool: Address; view: MarketView; symbol: string; info: FactoryMarket; state: MState; open: boolean;
   /** MarketLens.DepositStatus of the first closed deposit kind (0 when a deposit would pass). */
   reason: number;
 }
@@ -283,25 +282,26 @@ async function depositProbe(api: Api, pool: Address): Promise<[number, number]> 
 async function loadRow(api: Api, pool: Address): Promise<MarketRow> {
   const [view, info] = await Promise.all([api.lens<MarketView>("marketView", [pool]), api.factory<FactoryMarket>("marketInfo", [pool])]);
   const state: MState = info.state !== MState.None ? info.state : view.settled ? MState.Settled : MState.Live;
-  const [symbol, probe] = await Promise.all([
-    api.symbolOf(view.stock),
+  const [symbol, mintFee, probe] = await Promise.all([
+    api.symbolOf(view.stock), api.registry<Rates>("tradeFee", [pool,true]),
     state === MState.Live ? depositProbe(api, pool) : Promise.resolve<[number, number]>([DEPOSIT_OPEN, DEPOSIT_OPEN]),
   ]);
   const open = state === MState.Live && (probe[0] === DEPOSIT_OPEN || probe[1] === DEPOSIT_OPEN);
   const reason = probe[0] !== DEPOSIT_OPEN ? probe[0] : probe[1];
-  return { pool, view, symbol, info, state, open, reason };
+  return { mintBps: mintFee[0]+mintFee[1], pool, view, symbol, info, state, open, reason };
 }
 
-async function listMarkets(api: Api): Promise<MarketRow[]> {
+async function listMarkets(api: Api, page: number) {
   const count = Number(await api.registry<bigint>("marketCount"));
-  const indices = Array.from({ length: Math.min(count, LIST_LIMIT) }, (_, i) => BigInt(i));
+  const start = page * LIST_LIMIT;
+  const indices = Array.from({ length: Math.min(count-start, LIST_LIMIT) }, (_, i) => BigInt(start+i));
   const pools = await Promise.all(indices.map((i) => api.registry<Address>("poolAt", [i])));
   const settled = await Promise.allSettled(pools.map((p) => loadRow(api, p)));
   const rows = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
   const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
   if (!rows.length && failed) throw failed.reason;
   // Settled markets go last; the registry order is kept inside each group.
-  return [...rows.filter((r) => r.state !== MState.Settled), ...rows.filter((r) => r.state === MState.Settled)];
+  return { rows: [...rows.filter((r) => r.state !== MState.Settled), ...rows.filter((r) => r.state === MState.Settled)], pages: Math.ceil(count/LIST_LIMIT) };
 }
 
 async function loadSettings(api: Api): Promise<FactorySettings> {
@@ -621,17 +621,29 @@ function ClosingSummary({ info, t, locale }: { info: FactoryMarket; t: T; locale
   </div>;
 }
 
+function Pages({ page, pages, select, t }: { page: number; pages: number; select: (page: number) => void; t:T }) {
+  if (pages < 2) return null;
+  return <div className="flex items-center justify-between">
+    <Button size="sm" variant="outline" disabled={!page} onClick={() => select(page-1)}>{t("page.prev")}</Button>
+    {page+1} / {pages}
+    <Button size="sm" variant="outline" disabled={page+1 >= pages} onClick={() => select(page+1)}>{t("page.next")}</Button>
+  </div>;
+}
+
 function MarketCard({ row, t, locale, onOpen }: { row: MarketRow; t: T; locale: string; onOpen: () => void }) {
   const v = row.view;
   const settled = row.state === MState.Settled;
   return <button type="button" onClick={onOpen} className="w-full min-w-0 rounded-md border border-white/10 bg-black/50 p-4 text-left hover:border-[#D0FF00]/60">
     <div className="flex flex-wrap items-center gap-2">
       <span className="break-all text-base font-semibold">{row.symbol}</span>
-      <StatusBadge>{tierLabel(v.tier)}</StatusBadge>
+      <StatusBadge>{bandLabel(v)}</StatusBadge><span className="text-xs text-white/60">{short(row.pool)}</span>
       <StateChip row={row} t={t} />
     </div>
     {row.state === MState.Closing ? <div className="mt-3"><ClosingSummary info={row.info} t={t} locale={locale} /></div> : null}
     {settled ? <p className="mt-3 text-sm text-white/70">{t("state.settledNote")}</p> : <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {v.strength > 0 ? <Stat label={t("range.strength")} value={v.strength+"%"} /> : <Stat label={t("range.mid")} value={fmtLev(v.effBand.target)} />}
+      <Stat label={t("market.fee")} value={fmtBpsPct(row.mintBps)} />
+      <Stat label={t("stat.staked")} value={fmt(v.totalStaked) + " sUSD"} />
       <Stat label={t("stat.price")} value={fmtUsd(v.price)} sub={priceAgeText(v.priceAge, t)} />
       <Stat label={t("stat.leverageNow")} value={fmtLev(v.leverage)} sub={t("stat.cap", undefined, { cap: fmtLev(v.effBand.sell) })} />
       <Stat label={t("stat.pays")} value={fmtPct(v.fundingRate)} sub={t("stat.paysSub")} />
@@ -642,7 +654,15 @@ function MarketCard({ row, t, locale, onOpen }: { row: MarketRow; t: T; locale: 
 }
 
 function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale: string; push: (path: string) => void }) {
-  const list = useLoad(() => listMarkets(api), [], REFRESH_MS);
+  const [page,setPage] = useState(0);
+  const [sort,setSort] = useState("market.order");
+  const list = useLoad(() => listMarkets(api,page), [page], REFRESH_MS);
+  const rows = [...(list.data?.rows ?? [])];
+  if (sort !== "market.order") rows.sort((a,b) => {
+    if (a.state !== b.state) return a.state - b.state;
+    if (sort === "market.lowFee") return a.mintBps - b.mintBps;
+    return a.view.totalStaked === b.view.totalStaked ? 0 : a.view.totalStaked > b.view.totalStaked ? -1 : 1;
+  });
   return <div className="space-y-4">
     <CoinBanner api={api} sdk={sdk} t={t} push={push} />
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -651,9 +671,12 @@ function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale:
     </div>
     {list.error && !list.data ? <LoadError error={list.error} onRetry={list.reload} t={t} /> : null}
     {list.loading && !list.data && !list.error ? <Skeleton /> : null}
-    {list.data && list.data.length === 0 ? <p className="text-sm text-white/55">{t("home.empty")}</p> : null}
+    {list.data && list.data.rows.length === 0 ? <p className="text-sm text-white/55">{t("home.empty")}</p> : null}
+    <Pages page={page} pages={list.data?.pages ?? 0} select={setPage} t={t} />
+    {rows.length > 1 ? <div className="flex flex-wrap gap-2">{["market.order","market.lowFee","market.stakers"].map(k =>
+      <Button key={k} size="sm" variant={sort === k ? "secondary" : "outline"} onClick={() => setSort(k)}>{t(k)}</Button>)}</div> : null}
     <div className="grid gap-3 md:grid-cols-2">
-      {(list.data ?? []).map((row) => <MarketCard key={row.pool} row={row} t={t} locale={locale} onOpen={() => push(`/market/${row.pool}`)} />)}
+      {rows.map((row) => <MarketCard key={row.pool} row={row} t={t} locale={locale} onOpen={() => push(`/market/${row.pool}`)} />)}
     </div>
     <RiskUpgrade t={t} />
   </div>;
@@ -663,7 +686,7 @@ function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale:
 // `/market/<pool>`: deposit, withdraw, rewards, closing and settlement
 // ---------------------------------------------------------------------------------------------
 interface MarketDetail {
-  pendingStaker: number; campaign: readonly [Address, bigint, bigint, bigint, bigint]; unused: bigint;
+  rebates: bigint[]; pendingStaker: number; campaign: readonly [Address, bigint, bigint, bigint, bigint]; unused: bigint;
   creatorRate: readonly [boolean, number]; notice: readonly [number, bigint]; mint: Rates; redeem: Rates;
   row: MarketRow; stockBal?: bigint; acct?: AccountView; xToken: Address; xSymbol: string; extraSymbol?: string; cs: CloseStatus;
   set: FactorySettings; delay: Delay; coin: Address; coinSymbol: string; coinBal?: bigint;
@@ -685,14 +708,15 @@ async function loadMarket(api: Api, sdk: Sdk, pool: Address, me?: Address): Prom
     loadDelay(api, sdk, pool, me),
   ]);
   const sp = await sdk.resolveContract("stability-pool", [pool]);
-  const [pendingStaker, campaign, unused, creatorRate, notice, mint, redeem] = await Promise.all([
+  const [rebates, pendingStaker, campaign, unused, creatorRate, notice, mint, redeem] = await Promise.all([
+    me ? Promise.all([true, false].map((mint) => sdk.readContract<bigint>({ address: REVENUE, abi: revenueAbi, functionName: "rebateRate", args: [me,pool,mint] }).catch(() => 0n))) : [0n,0n],
     api.factory<number>("pendingStaker", [pool]),
     api.at<MarketDetail["campaign"]>(sp, stabilityPoolAbi, "campaign"),
     me ? api.at<bigint>(sp, stabilityPoolAbi, "unusedCampaign", [me]) : 0n,
     api.registry<readonly [boolean, number]>("creatorFee", [pool]), api.factory<readonly [number, bigint]>("feeNotice", [pool]),
     api.registry<Rates>("tradeFee", [pool, true]), api.registry<Rates>("tradeFee", [pool, false]),
   ]);
-  return { pendingStaker, campaign, unused, creatorRate, notice, mint, redeem, row, stockBal, acct, xToken: xh.address, xSymbol, extraSymbol, cs, set, delay, coin, coinSymbol, coinBal };
+  return { rebates, pendingStaker, campaign, unused, creatorRate, notice, mint, redeem, row, stockBal, acct, xToken: xh.address, xSymbol, extraSymbol, cs, set, delay, coin, coinSymbol, coinBal };
 }
 
 type Tab = "deposit" | "withdraw" | "rewards";
@@ -881,7 +905,7 @@ function MarketPage({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t
     <Card><CardContent className="space-y-3 pt-5">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="break-all text-xl font-semibold">{sym}</h1>
-        <StatusBadge>{tierLabel(v.tier)}</StatusBadge>
+        <StatusBadge>{bandLabel(v)}</StatusBadge><span className="text-xs text-white/60">{short(row.pool)}</span>
         <StateChip row={row} t={t} />
       </div>
       {settled ? <p className="text-sm text-white/70">{t("state.settledNote")}</p> : <>
@@ -899,7 +923,13 @@ function MarketPage({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t
         {row.state === MState.Live && !row.open && !v.mintsPaused
           ? <Alert tone="warning">{t("note.closed", undefined, { reason: t(DEPOSIT_KEYS[row.reason] ?? "gate.depositClosed"), age: priceAgeText(v.priceAge, t) })}</Alert> : null}
         <Line label={t("create.effective")}>{fmtLev(v.effBand.buy)} / {fmtLev(v.effBand.target)} / {fmtLev(v.effBand.sell)}</Line>
+        {v.strength > 0 ? <>
+          <Line label={t("range.strength")}>{v.strength}%</Line>
+          <Line label={t("range.buyAim")}>{fmtLev(v.buyTarget)}</Line>
+          <Line label={t("range.sellAim")}>{fmtLev(v.sellTarget)}</Line>
+        </> : null}
         <Line label={t("create.fees")}>{fmtBpsPct(x.mint[0] + x.mint[1])} / {fmtBpsPct(x.redeem[0] + x.redeem[1])}</Line>
+        {x.rebates.some((n) => n > 0n) ? <Line label={t("member.rebate")}>{x.rebates.map((n) => fmt(n,4,4) + "%").join(" / ")}</Line> : null}
         <Line label={t("fee.staker")}>{fmtBpsPct(x.mint[0])} / {fmtBpsPct(x.redeem[0])}</Line>
         <Line label={t("fee.platform")}>{fmtBpsPct(platform)} / {fmtBpsPct(x.redeem[1] - x.creatorRate[1])}</Line>
         {x.creatorRate[0] ? <>
@@ -1379,7 +1409,7 @@ function CoinPage({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; loc
 // ---------------------------------------------------------------------------------------------
 // `/create`: open a market by locking the platform coin (MarketFactory.createMarket)
 // ---------------------------------------------------------------------------------------------
-interface StockOption { opening?: readonly [bigint, bigint, bigint]; index: number; stock: Address; symbol: string; markets: Record<number, Address>; balance?: bigint }
+interface StockOption { opening?: readonly [bigint, bigint, bigint]; index: number; stock: Address; symbol: string; balance?: bigint }
 type Rates = readonly [number, number];
 interface CreateData { mint: Rates; redeem: Rates; stocks: StockOption[]; coin: Address; coinSymbol: string; coinBal?: bigint; launchStake: bigint }
 
@@ -1390,12 +1420,12 @@ async function loadCreate(api: Api, sdk: Sdk, me?: Address): Promise<CreateData>
   const listed = await Promise.all(addrs.map((a) => api.gateway<boolean>("stockListed", [a])));
   const stocks = await Promise.all(indices.filter((i) => listed[i]).map(async (i): Promise<StockOption> => {
     const stock = addrs[i];
-    const [symbol, m0, m1, balance, opening] = await Promise.all([
-      api.symbolOf(stock), api.factory<Address>("marketOf", [stock, 0]), api.factory<Address>("marketOf", [stock, 1]),
+    const [symbol, balance, opening] = await Promise.all([
+      api.symbolOf(stock),
       me ? sdk.readErc20Balance(stock) : Promise.resolve(undefined),
       api.factory<readonly [bigint, bigint, bigint]>("openingInfo", [stock]).catch(() => undefined),
     ]);
-    return { index: i, stock, symbol, opening, markets: { 0: m0, 1: m1 }, balance };
+    return { index: i, stock, symbol, opening, balance };
   }));
   const coin = await api.factory<Address>("coin");
   const [coinSymbol, coinBal, launchStake] = await Promise.all([
@@ -1405,7 +1435,6 @@ async function loadCreate(api: Api, sdk: Sdk, me?: Address): Promise<CreateData>
   return { stocks, coin, coinSymbol, coinBal, launchStake, mint, redeem };
 }
 
-const TIERS = [0, 1] as const;
 const STAKE_OPTIONS = Array.from({ length: 21 }, (_, i) => i + 10);
 const FEE_OPTIONS = Array.from({ length: 16 }, (_, i) => i);
 
@@ -1435,10 +1464,11 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
   const tx = useTx(sdk, t);
   const d = useLoad(() => loadCreate(api, sdk, me), [me], REFRESH_MS);
   const [stockPick, setStockPick] = useState<number | null>(null);
-  const [tierPick, setTierPick] = useState<number | null>(null);
   const [custom, setCustom] = useState(false);
-  const [buy, setBuy] = useState(15);
-  const [sell, setSell] = useState(10);
+  const [mode, setMode] = useState("range.balanced");
+  const [strength, setStrength] = useState(50);
+  const [low, setLow] = useState(140);
+  const [high, setHigh] = useState(160);
   const [commission, setCommission] = useState(3);
   const [incentive, setIncentive] = useState(15);
   const combined = 10 + incentive + commission;
@@ -1449,52 +1479,62 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
   if (d.error && !d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><LoadError error={d.error} onRetry={d.reload} t={t} /></div>;
   if (!d.data) return <div className="space-y-4"><BackLink t={t} push={push} /><Skeleton /></div>;
   const x = d.data;
-  const sel = x.stocks.find((s) => s.index === stockPick) ?? x.stocks.find((s) => TIERS.some((k) => isZero(s.markets[k]))) ?? x.stocks[0];
-  const free = (s: StockOption | undefined, k: number) => Boolean(s) && isZero(s?.markets[k]);
-  const tier = tierPick !== null && free(sel, tierPick) ? tierPick : TIERS.find((k) => free(sel, k));
+  const sel = x.stocks.find((s) => s.index === stockPick) ?? x.stocks[0];
+  const [price, capacity, ceiling] = sel?.opening ?? [0n, 0n, 0n];
+  const cap = ceiling ? Math.min(210, Number(ceiling / 10n ** 16n)) : 210;
+  const buy = Math.min(low, cap - 10);
+  const sell = Math.min(high, cap, 400 - buy);
+  const lower = BigInt(buy) * 10n ** 16n;
+  const upper = BigInt(sell) * 10n ** 16n;
+  const advanced = mode === "range.advanced";
+  const fixed = mode === "range.conservative" ? buy + 5 : mode === "range.aggressive" ? Math.min(200, sell - 5) : 0;
+  const target = fixed ? BigInt(fixed) * 10n ** 16n : (lower + upper) / 2n;
+  const distance = (upper - lower) * BigInt(strength) / 100n;
+  const clampTarget = (v: bigint) => v < 11n * WAD / 10n ? 11n * WAD / 10n : v > 2n * WAD ? 2n * WAD : v;
+  const buyTarget = advanced ? clampTarget(lower + distance) : target;
+  const sellTarget = advanced ? clampTarget(upper - distance) : target;
+  function moveLower(n: number) {
+    setLow(n);
+    setHigh(Math.min(cap, 400-n, n+30, Math.max(sell, n+10)));
+  }
+  function moveUpper(n: number) {
+    setHigh(n);
+    setLow(Math.min(400-n, n-10, Math.max(buy, n-30)));
+  }
   const lev = parseAmount(levText);
   const dol = dolText.trim() === "" ? 0n : parseAmount(dolText);
-  const maxDol = lev && tier !== undefined ? (lev * (TIER_TARGET[tier] - WAD)) / WAD : 0n;
+  const maxDol = lev ? (lev * (target - WAD)) / WAD : 0n;
   const total = lev !== null && dol !== null ? lev + dol : undefined;
   const dolErr = dol !== null && dol > maxDol && lev !== null ? t("create.dollarTooBig", undefined, { max: fmt(maxDol, 18, 6) }) : "";
   const stockErr = sel && total !== undefined && sel.balance !== undefined && total > sel.balance ? t("err.balance") : "";
   const coinErr = x.coinBal !== undefined && x.coinBal < x.launchStake ? t("create.coinShort", undefined, { symbol: x.coinSymbol }) : "";
-  const [price, capacity, ceiling] = sel?.opening ?? [0n, 0n, 0n];
   const openingValue = (total ?? 0n) * price / WAD;
   const xValue = (lev ?? 0n) * price / WAD;
   const sValue = (dol ?? 0n) * price / WAD;
   const xOut = xValue > 1000n ? xValue - 1000n : 0n;
   const minX = minus(xOut, SLIPPAGE_BPS);
-  const target = TIER_TARGET[tier ?? 1];
-  const sellGap = BigInt(custom ? sell : 10) * 10n ** 16n;
-  const effective = target + sellGap > ceiling ? ceiling - sellGap : target;
-  const lower = effective - BigInt(custom ? buy : 15) * 10n ** 16n;
-  const upper = effective + sellGap;
   const limitErr = !price ? t("create.feed") : lev && total !== undefined && !dolErr && !stockErr
     ? openingValue < 1000n * WAD ? t("create.minimum") : openingValue > capacity ? t("create.capacity") : "" : "";
-  const ready = (!custom || combined <= 40) && !limitErr && minX > 0n && Boolean(sel) && tier !== undefined && lev !== null && lev > 0n && dol !== null && !dolErr && !stockErr && !coinErr;
+  const ready = (!custom || combined <= 40) && !limitErr && minX > 0n && Boolean(sel) && lev !== null && lev > 0n && dol !== null && !dolErr && !stockErr && !coinErr;
   const sign = canSign(sdk);
 
   async function open() {
     const account = sdk.wallet.address;
-    if (!ready || !account || !sel || tier === undefined || lev === null || dol === null) return;
+    if (!ready || !account || !sel || lev === null || dol === null) return;
     const chosen = sel;
     await tx.run(async () => {
       const stake = await api.factory<bigint>("launchStake");
       if ((await sdk.readErc20Balance(x.coin)) < stake) throw new Error("balance");
       if ((await sdk.readErc20Balance(chosen.stock)) < lev + dol) throw new Error("balance");
-      // The slot may have been taken since this screen loaded.
-      if (!isZero(await api.factory<Address>("marketOf", [chosen.stock, tier]))) throw new Error("taken");
       const coinHandle = await sdk.resolveContract("market-coin", []);
       if (!sameAddr(coinHandle.address, x.coin)) throw new Error("not-found");
       const stockHandle = await sdk.resolveContract("listed-stock", [BigInt(chosen.index)]);
       if (!sameAddr(stockHandle.address, chosen.stock)) throw new Error("not-found");
       await tx.approveTo(coinHandle, MARKET_FACTORY, stake, account);
       await tx.approveTo(stockHandle, MARKET_FACTORY, lev + dol, account);
-      const args = [chosen.stock, tier, lev, dol, minX];
-      if (custom) await tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "createWithFees", args: [...args, buy, sell, commission, incentive] });
-      else await tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "createMarket", args });
-      opened.current = await api.factory<Address>("marketOf", [chosen.stock, tier]);
+      await tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "createRange",
+        args: [chosen.stock, lev, dol, minX, buy, sell, custom ? commission : 0, custom ? incentive : 0, advanced ? strength : 0, fixed] });
+      opened.current = await api.factory<Address>("lastCreated", [account]);
     }, () => { if (opened.current && !isZero(opened.current)) push(`/market/${opened.current}`); else d.reload(); });
   }
 
@@ -1508,20 +1548,31 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
         <Field label={t("create.stock")}>
           <div className="flex flex-wrap gap-2">
             {x.stocks.map((s) => <Button key={s.stock} size="sm" variant={s.index === sel?.index ? "secondary" : "ghost"} aria-pressed={s.index === sel?.index}
-              onClick={() => { setStockPick(s.index); setTierPick(null); }}>{s.symbol}</Button>)}
+              onClick={() => { setStockPick(s.index); }}>{s.symbol}</Button>)}
           </div>
         </Field>
-        <Field label={t("create.tier")}>
+        <div className="mt-4 space-y-3">
+          <Line label={t("create.tier")}>{fmtLev(lower)} – {fmtLev(upper)}</Line>
+          <label className="block text-sm">{t("create.buy")} · {fmtLev(lower)}
+            <input aria-label={t("create.buy")} className="block w-full accent-[#D0FF00]" type="range" min={105} max={Math.min(195,cap-10)} step={1} value={buy} onChange={(e) => moveLower(Number(e.target.value))} />
+          </label>
+          <label className="block text-sm">{t("create.sell")} · {fmtLev(upper)}
+            <input aria-label={t("create.sell")} className="block w-full accent-[#D0FF00]" type="range" min={115} max={cap} step={1} value={sell} onChange={(e) => moveUpper(Number(e.target.value))} />
+          </label>
           <div className="flex flex-wrap gap-2">
-            {TIERS.map((k) => <Button key={k} size="sm" variant={k === tier ? "secondary" : "ghost"} aria-pressed={k === tier} disabled={!free(sel, k)}
-              onClick={() => setTierPick(k)}>{tierLabel(k)}</Button>)}
+            {["range.conservative","range.balanced","range.aggressive","range.advanced"].map(k =>
+              <Button key={k} size="sm" aria-pressed={mode === k} variant={mode === k ? "secondary" : "outline"} onClick={() => setMode(k)}>{t(k)}</Button>)}
           </div>
-        </Field>
-        {sel ? TIERS.filter((k) => !free(sel, k)).map((k) => <div key={k} className="flex flex-wrap items-center gap-2 text-sm text-white/70">
-          <span>{t("create.exists", undefined, { tier: tierLabel(k) })}</span>
-          <Button size="sm" variant="outline" onClick={() => push(`/market/${sel.markets[k]}`)}>{t("create.view")}</Button>
-        </div>) : null}
-        {sel && tier === undefined ? <Alert tone="warning">{t("create.allTaken")}</Alert> : null}
+          <Line label={t("range.mid")}>{fmtLev(target)}</Line>
+          {advanced ? <>
+          <label className="block text-sm">{t("range.strength")} · {strength}%
+            <input aria-label={t("range.strength")} className="block w-full accent-[#D0FF00]" type="range" min={20} max={80} step={1} value={strength} onChange={(e) => setStrength(Number(e.target.value))} />
+          </label>
+          <Line label={t("range.buyAim")}>{fmtLev(buyTarget)}</Line>
+          <Line label={t("range.sellAim")}>{fmtLev(sellTarget)}</Line>
+          </> : null}
+          <p className="text-xs text-white/60">{t(advanced ? "create.algorithm" : "range.explain")}</p>
+        </div>
       </CardContent></Card>
 
       <Card><CardHeader><CardTitle>{t("create.stakeTitle")}</CardTitle></CardHeader><CardContent className="space-y-2">
@@ -1538,6 +1589,7 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
         <Field label={t("create.dolStock", undefined, { symbol: sel?.symbol ?? "" })} hint={maxDol > 0n ? t("create.dolHint", undefined, { max: fmt(maxDol, 18, 6), symbol: sel?.symbol ?? "" }) : undefined}>
           <Input inputMode="decimal" value={dolText} onChange={(e) => setDolText(e.target.value)} placeholder="0.0" />
         </Field>
+        {maxDol > 0n ? <Button size="sm" variant="outline" onClick={() => setDolText(formatUnits(maxDol,18))}>{t("range.fill")} · {fmtLev(target)}</Button> : null}
         <p className="text-xs text-white/55">{t("create.receive")}</p>
         {dolErr ? <Alert tone="warning">{dolErr}</Alert> : null}
         {stockErr ? <Alert tone="warning">{stockErr}</Alert> : null}
@@ -1554,15 +1606,13 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
         <p className="text-xs text-white/60">{t("create.rewards")}</p>
       </CardContent></Card>
 
-      {tier !== undefined ? <Card><CardHeader><CardTitle>{t("create.strategy")}</CardTitle></CardHeader>
+      <Card><CardHeader><CardTitle>{t("create.strategy")}</CardTitle></CardHeader>
         <CardContent className="space-y-3">
           <div className="flex gap-2">
             <Button size="sm" aria-pressed={!custom} variant={!custom ? "secondary" : "ghost"} onClick={() => setCustom(false)}>{t("create.standard")}</Button>
             <Button size="sm" aria-pressed={custom} variant={custom ? "secondary" : "ghost"} onClick={() => setCustom(true)}>{t("create.custom")}</Button>
           </div>
           {custom ? <>
-            <RatePicker label={t("create.buy")} options={[5, 10, 15]} value={buy} onPick={setBuy} format={(n) => fmtLev(target - BigInt(n) * 10n ** 16n)} />
-            <RatePicker label={t("create.sell")} options={[5, 8, 10]} value={sell} onPick={setSell} format={(n) => fmtLev(target + BigInt(n) * 10n ** 16n)} />
             <RatePicker label={t("create.commission")} options={FEE_OPTIONS} value={commission} onPick={setCommission} format={fmtBpsPct} />
             <RatePicker label={t("fee.staker")} options={STAKE_OPTIONS} value={incentive} onPick={setIncentive} format={fmtBpsPct} />
             <Line label={t("fee.platform")}>{fmtBpsPct(10)}</Line>
@@ -1571,11 +1621,10 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
             <Line label={t("create.earn")}>{fmtUsd(BigInt(commission) * 100n * WAD)}</Line>
             <p className="text-xs text-white/60">{t("create.split")}</p>
           </> : <p className="text-xs text-white/60">{t("create.standardInfo")}</p>}
-          {price > 0n ? <Line label={t("create.effective")}>{fmtLev(lower)} / {fmtLev(effective)} / {fmtLev(upper)}</Line> : null}
-          <p className="text-xs text-white/60">{t("create.algorithm")}</p>
+          {price > 0n ? <Line label={t("create.effective")}>{fmtLev(lower)} / {fmtLev(target)} / {fmtLev(upper)}</Line> : null}
           <Line label={t("create.fees")}>{fmtBpsPct(custom ? combined : x.mint[0] + x.mint[1])} / {fmtBpsPct(custom ? combined : x.redeem[0] + x.redeem[1])}</Line>
         </CardContent>
-      </Card> : null}
+      </Card>
 
       <Card><CardContent className="space-y-3 pt-5">
         <div className="rounded-md border border-white/10 p-3">
@@ -1595,10 +1644,10 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
 // `/me`: positions in every market, markets I opened, settlement claims and presale lots
 // ---------------------------------------------------------------------------------------------
 interface MyRow { row: MarketRow; acct: AccountView; xSymbol: string }
-interface MineData { rows: MyRow[]; coin: CoinData; owed: bigint; stakeSymbol: string }
+interface MineData { pages: number; rows: MyRow[]; coin: CoinData; owed: bigint; stakeSymbol: string }
 
-async function loadMine(api: Api, sdk: Sdk, me: Address): Promise<MineData> {
-  const markets = await listMarkets(api);
+async function loadMine(api: Api, sdk: Sdk, me: Address, page: number): Promise<MineData> {
+  const { rows: markets, pages } = await listMarkets(api,page);
   const rows = await Promise.all(markets.map(async (row): Promise<MyRow> => {
     const [acct, xh] = await Promise.all([api.lens<AccountView>("accountView", [row.pool, me]), sdk.resolveContract("leverage-token", [row.pool])]);
     return { row, acct, xSymbol: await api.symbolOf(xh.address) };
@@ -1607,7 +1656,7 @@ async function loadMine(api: Api, sdk: Sdk, me: Address): Promise<MineData> {
   const [owed, stakeSymbol, coin] = await Promise.all([
     api.factory<bigint>("owed", [me]), api.symbolOf(stakeCoin), loadCoin(api, sdk, me).catch((): CoinData => ({})),
   ]);
-  return { rows, coin, owed, stakeSymbol };
+  return { pages, rows, coin, owed, stakeSymbol };
 }
 
 // Read all displayed stocks, including settled markets and markets now held by a successor.
@@ -1637,10 +1686,54 @@ function CreatorFees({ sdk, me, rows, t }: { sdk: Sdk; me: Address; rows: MyRow[
   </Card>;
 }
 
+function Membership({ sdk, me, t, locale }: { sdk: Sdk; me: Address; t: T; locale: string }) {
+  const tx = useTx(sdk,t);
+  const [text, setText] = useState("");
+  const data = useLoad(async () => {
+    const coin = await sdk.resolveContract("market-coin", []);
+    const [[amount, eligible], percent, wallet] = await Promise.all([
+      sdk.readContract<readonly [bigint,bigint]>({ address: REVENUE, abi: revenueAbi, functionName: "membership", args: [me] }),
+      sdk.readContract<number>({ address: REVENUE, abi: revenueAbi, functionName: "discountPercent", args: [me] }),
+      sdk.readErc20Balance(coin.address),
+    ]);
+    return { amount, eligible, percent, wallet, coin };
+  }, [me], REFRESH_MS);
+  const x = data.data;
+  const n = parseAmount(text) ?? 0n;
+  async function change(add: boolean) {
+    if (!x || !n) return;
+    await tx.run(async () => {
+      if (add) await tx.approveTo(x.coin, REVENUE, n, me);
+      await tx.send({ address: REVENUE, abi: revenueAbi, functionName: add ? "stakeMore" : "unstakeMore", args: [n] });
+    }, () => { setText(""); data.reload(); });
+  }
+  if (data.error) return <LoadError error={data.error} onRetry={data.reload} t={t} />;
+  if (!x) return <Skeleton />;
+  const disabled = !canSign(sdk) || tx.busy || !n;
+  return <Card><CardHeader><CardTitle>{t("member.title")}</CardTitle></CardHeader>
+    <CardContent className="space-y-3">
+      <Line label={t("member.staked")}>{fmt(x.amount)} MORE</Line>
+      <Line label={t("member.percent")}>{x.percent}%</Line>
+      {x.eligible > nowSec() ? <Line label={t("member.at")}>{fmtDate(x.eligible,locale)}</Line> : null}
+      <p className="text-xs text-white/60">{t("member.rules")}</p>
+      <p className="text-xs text-white/60">10K · 5% / 50K · 10% / 100K · 15% / 500K · 20% / 1M · 30% / 5M · 40%</p>
+      <Field label="MORE" hint={t("field.balance",undefined,{ amount: fmt(x.wallet), symbol: "MORE" })}>
+        <Input inputMode="decimal" value={text} placeholder="10000" onChange={(e) => setText(e.target.value)} />
+      </Field>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={disabled || n > x.wallet} onClick={() => { void change(true); }}>{t("member.add")}</Button>
+        <Button variant="outline" disabled={disabled || n > x.amount} onClick={() => { void change(false); }}>{t("member.remove")}</Button>
+      </div>
+      <TxNote tx={tx.tx} t={t} />
+    </CardContent>
+  </Card>;
+}
+
 function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void }) {
   const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
   const tx = useTx(sdk, t);
-  const mine = useLoad(async () => (me ? loadMine(api, sdk, me) : undefined), [me], REFRESH_MS * 2);
+  const [page,setPage] = useState(0);
+  const mine = useLoad(async () => (me ? loadMine(api, sdk, me, page) : undefined), [me,page], REFRESH_MS * 2);
   const held = (mine.data?.rows ?? []).filter((x) => x.acct.leverageBalance > 0n || x.acct.stake > 0n || x.acct.dollarBalance > 0n
     || x.acct.pendingReward > 0n || x.acct.pendingStock > 0n || x.acct.pendingExtra > 0n);
   const opened = (mine.data?.rows ?? []).filter((x) => me && x.row.state !== MState.Settled && x.row.info.state !== MState.None && sameAddr(x.row.info.creator, me));
@@ -1654,12 +1747,13 @@ function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; 
     {me && mine.error && !mine.data ? <LoadError error={mine.error} onRetry={mine.reload} t={t} /> : null}
     {me && mine.loading && !mine.data && !mine.error ? <Skeleton /> : null}
     {mine.data ? <>
+      <Pages page={page} pages={mine.data.pages} select={setPage} t={t} />
       <Card><CardHeader><CardTitle>{t("me.markets")}</CardTitle></CardHeader><CardContent className="space-y-2">
         {held.length ? held.map((x) => <div key={x.row.pool} className="space-y-2">
           <button type="button" onClick={() => push(`/market/${x.row.pool}`)}
             className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold">{x.row.symbol}</span><StatusBadge>{tierLabel(x.row.view.tier)}</StatusBadge><StateChip row={x.row} t={t} />
+              <span className="font-semibold">{x.row.symbol}</span><StatusBadge>{bandLabel(x.row.view)}</StatusBadge> {short(x.row.pool)} <StateChip row={x.row} t={t} />
             </div>
             {x.row.state === MState.Closing ? <div className="py-1"><ClosingSummary info={x.row.info} t={t} locale={locale} /></div> : null}
             <Line label={t("me.tokens", undefined, { symbol: x.xSymbol })}>{fmt(x.acct.leverageBalance)}{x.row.state === MState.Settled ? "" : ` · ${fmtUsd(x.acct.leverageValueUsd)}`}</Line>
@@ -1672,12 +1766,13 @@ function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; 
           {x.row.state === MState.Settled ? <SettlementPanel sdk={sdk} api={api} t={t} locale={locale} pool={x.row.pool} row={x.row} onDone={mine.reload} /> : null}
         </div>) : <p className="text-sm text-white/55">{t("me.none")}</p>}
       </CardContent></Card>
+      {me ? <Membership key={"stake"+me} sdk={sdk} me={me} t={t} locale={locale} /> : null}
       {me ? <CreatorFees key={me} sdk={sdk} me={me} rows={mine.data.rows} t={t} /> : null}
       <Card><CardHeader><CardTitle>{t("me.opened")}</CardTitle></CardHeader><CardContent className="space-y-2">
         {opened.length ? opened.map((x) => <button type="button" key={x.row.pool} onClick={() => push(`/market/${x.row.pool}`)}
           className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold">{x.row.symbol}</span><StatusBadge>{tierLabel(x.row.view.tier)}</StatusBadge><StateChip row={x.row} t={t} />
+            <span className="font-semibold">{x.row.symbol}</span><StatusBadge>{bandLabel(x.row.view)}</StatusBadge> {short(x.row.pool)} <StateChip row={x.row} t={t} />
           </div>
           <Line label={t("close.locked")}>{fmt(x.row.info.stake, 18, 2)} {stakeSym}</Line>
         </button>) : <p className="text-sm text-white/55">{t("me.none")}</p>}
