@@ -12,6 +12,134 @@ import {MoreAuth} from "../../../src/core/MoreAuth.sol";
 
 /// @notice `MarketFactory` opening and settings (SPEC-V2 §8).
 contract MarketFactoryTest is MarketFactoryBase {
+    function test_fixedTargetPresetsAndNoInsideTrade() public {
+        vm.startPrank(alice);
+        vm.expectRevert();
+        factory.createRange(address(stock), 100e18, 50e18, 0, 160, 190, 0, 0, 0, 189);
+        vm.expectRevert();
+        factory.createRange(address(stock), 100e18, 50e18, 0, 160, 190, 0, 0, 80, 185);
+        address low = factory.createRange(address(stock), 100e18, 65e18, 0, 160, 190, 0, 0, 0, 165);
+        address mid = factory.createRange(address(stock), 100e18, 75e18, 0, 160, 190, 0, 0, 0, 0);
+        address high = factory.createRange(address(stock), 100e18, 85e18, 0, 160, 190, 0, 0, 0, 185);
+        vm.stopPrank();
+        assertEq(lens.marketView(low).buyTarget, 1.65e18);
+        assertEq(lens.marketView(mid).sellTarget, 1.75e18);
+        assertEq(lens.marketView(high).buyTarget, 1.85e18);
+        assertEq(lens.marketView(high).sellTarget, 1.85e18);
+        _use(high);
+        _stake(alice, sUSD.balanceOf(alice));
+        vm.expectRevert(ILeveragePool.InBand.selector);
+        pool.rebalance();
+        _price(92e18);
+        (, uint256 afterLev) = pool.rebalance();
+        assertApproxEqAbs(afterLev, 1.85e18, 1e10);
+    }
+
+    function test_rangeBuyWithReserveRestoresExposure() public {
+        _asTimelock();
+        risk.setReserveAsset(address(stock), address(usd));
+        vm.prank(alice);
+        address a = factory.createRange(address(stock), 100e18, 75e18, 0, 160, 190, 3, 15, 50, 0);
+        _use(a);
+        usd.mint(address(v2), 1_000_000e18);
+        stock.mint(address(v2), 1_000_000e18);
+        _asTimelock();
+        risk.setDexRoute(address(stock), 0, address(v2), address(0), 0, 0, 100, 5000e18, 300);
+        _jumpTo(80e18);
+        v2.setRate(address(stock), address(usd), 80e18);
+        pool.rebalance();
+        uint256 reserve = pool.reserveBalance();
+        assertGt(reserve, 0);
+        _jumpTo(95e18);
+        v2.setRate(address(usd), address(stock), 0.010526315789473684e18);
+        assertTrue(lens.marketView(a).rebalanceable);
+        (uint256 beforeLev, uint256 afterLev) = pool.rebalance();
+        assertLt(beforeLev, 1.6e18);
+        assertGt(afterLev, beforeLev);
+        assertLt(pool.reserveBalance(), reserve);
+        assertApproxEqAbs(afterLev, 1.75e18, 1e10);
+    }
+
+    function test_strengthControlsBothDestinations() public {
+        vm.startPrank(alice);
+        vm.expectRevert();
+        factory.createRange(address(stock), 100e18, 75e18, 0, 160, 190, 3, 15, 81, 0);
+        vm.expectRevert();
+        factory.createRange(address(stock), 100e18, 75e18, 0, 160, 190, 3, 15, 19, 0);
+        address a = factory.createRange(address(stock), 100e18, 75e18, 0, 160, 190, 3, 15, 80, 0);
+        vm.stopPrank();
+        _use(a);
+        _stake(alice, sUSD.balanceOf(alice));
+        assertEq(lens.marketView(a).buyTarget, 1.84e18);
+        assertEq(lens.marketView(a).sellTarget, 1.66e18);
+        _price(89e18);
+        (, uint256 afterLev) = pool.rebalance();
+        assertApproxEqAbs(afterLev, 1.66e18, 1e10);
+    }
+
+    function test_rangeNoActionInsideSellBackToMidpoint() public {
+        vm.prank(alice);
+        address a = factory.createRange(address(stock), 100e18, 75e18, 0, 160, 190, 3, 15, 50, 0);
+        _use(a);
+        _stake(alice, sUSD.balanceOf(alice));
+        vm.expectRevert(ILeveragePool.InBand.selector);
+        pool.rebalance();
+        _price(89e18);
+        (uint256 beforeLev, uint256 afterLev) = pool.rebalance();
+        assertGt(beforeLev, 1.9e18);
+        assertApproxEqAbs(afterLev, 1.75e18, 1e10);
+        vm.expectRevert(ILeveragePool.InBand.selector);
+        pool.rebalance();
+    }
+
+    function test_rangesShareStockCap() public {
+        vm.prank(alice);
+        address a = factory.createRange(address(stock), 100e18, 70e18, 0, 160, 180, 3, 15, 50, 0);
+        _use(a);
+        Band memory band = pool.effectiveBand();
+        assertEq(band.target, 1.7e18);
+        assertEq(band.buy, 1.6e18);
+        assertEq(band.sell, 1.8e18);
+        vm.prank(bob);
+        address b = factory.createRange(address(stock), 100e18, 70e18, 0, 160, 180, 3, 15, 50, 0);
+        assertTrue(a != b);
+        assertEq(pool.mintCap(), CAP - 17_000e18);
+        _asTimelock();
+        risk.setMarketValueCap(address(stock), 34_000e18);
+        vm.prank(alice);
+        vm.expectRevert(ILeveragePool.CapacityExceeded.selector);
+        factory.createRange(address(stock), 100e18, 0, 0, 160, 180, 3, 15, 50, 0);
+    }
+
+    function testFuzz_strengthTargetsInsideRange(uint8 raw, uint8 widthSeed, uint8 startSeed) public {
+        uint8 strength = uint8(bound(raw, 20, 80));
+        uint8 width = uint8(bound(widthSeed, 10, 30));
+        uint8 maxLow = uint8((400 - uint256(width)) / 2);
+        if (maxLow + width > 210) maxLow = 210 - width;
+        uint8 lo = uint8(bound(startSeed, 105, maxLow));
+        vm.prank(alice);
+        address a = factory.createRange(address(stock), 100e18, 0, 0, lo, lo + width, 0, 0, strength, 0);
+        uint256 buy = lens.marketView(a).buyTarget;
+        uint256 sell = lens.marketView(a).sellTarget;
+        assertGt(buy, uint256(lo) * 1e16);
+        assertGt(sell, uint256(lo) * 1e16);
+        assertLt(buy, uint256(lo + width) * 1e16);
+        assertLt(sell, uint256(lo + width) * 1e16);
+        assertLe(buy, 2e18);
+        assertGe(sell, 1.1e18);
+    }
+
+    function testFuzz_rangeLimits(uint8 lo, uint8 hi) public {
+        bool valid = lo >= 105 && hi >= uint16(lo) + 10 && hi <= uint16(lo) + 30 && hi <= 210 && uint16(lo) + hi <= 400;
+        vm.prank(alice);
+        if (!valid) vm.expectRevert();
+        address a = factory.createRange(address(stock), 100e18, 0, 0, lo, hi, 0, 0, 50, 0);
+        if (valid) {
+            _use(a);
+            assertEq(pool.effectiveBand().target, (uint256(lo) + hi) * 5e15);
+        }
+    }
+
     function test_constants_and_defaults() public view {
         assertEq(factory.registry(), address(registry));
         assertEq(factory.gateway(), address(gateway));
@@ -119,17 +247,18 @@ contract MarketFactoryTest is MarketFactoryBase {
         assertTrue(p2 != p);
     }
 
-    function test_createMarket_one_per_stock_and_tier() public {
+    function test_createMarket_competingPools() public {
         address p = _open(alice);
         vm.prank(bob);
-        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.MarketExists.selector, p));
-        factory.createMarket(address(stock), Tier.X2, LEV, 0, 0);
+        address other = factory.createMarket(address(stock), Tier.X2, LEV, 0, 0);
+        assertTrue(other != p);
+        assertEq(factory.lastCreated(alice), p);
 
         // The other tier of the same stock is its own slot.
         address p2 = _openTier(bob, Tier.X1_5);
         assertEq(factory.marketOf(address(stock), Tier.X1_5), p2);
-        assertEq(factory.marketOf(address(stock), Tier.X2), p);
-        assertEq(factory.totalStaked(), 2 * STAKE);
+        assertEq(factory.marketOf(address(stock), Tier.X2), other);
+        assertEq(factory.totalStaked(), 3 * STAKE);
         _assertStakeBooks();
     }
 

@@ -233,11 +233,15 @@ contract MarketFactorySettleTest is MarketFactoryBase {
         _assertStakeBooks();
     }
 
-    function test_slot_stays_taken_while_closing() public {
+    function test_peerSurvivesSettlement() public {
         _close();
         vm.prank(bob);
-        vm.expectRevert(abi.encodeWithSelector(IMarketFactory.MarketExists.selector, p));
-        factory.createMarket(address(stock), Tier.X2, LEV, DOL, 0);
+        address peer = factory.createMarket(address(stock), Tier.X2, LEV, DOL, 0);
+        assertTrue(peer != p);
+        vm.warp(block.timestamp + 8 days);
+        _price(100e18);
+        factory.settle(p);
+        assertEq(factory.marketOf(address(stock), Tier.X2), peer);
     }
 
     function test_two_markets_hold_separate_stakes() public {

@@ -78,6 +78,56 @@ contract RevenueDistributorTest is MarketFactoryBase {
         _approveHolder(bob);
     }
 
+    function test_membershipMaturityFloorsAndWithdrawal() public {
+        _custom(5);
+        vm.startPrank(bob);
+        stakeCoin.approve(address(dist), type(uint256).max);
+        dist.stakeMore(1_000_000 ether);
+        vm.stopPrank();
+        assertEq(dist.discountPercent(bob), 0);
+        vm.warp(block.timestamp + 1 days);
+        _fresh();
+        assertEq(dist.rebateRate(bob, p, true), 300);
+        uint256 x = _trade();
+        assertEq(dist.claimable(bob, asset), 0.003 ether);
+        assertEq(dist.claimable(alice, asset), 0.005 ether);
+        _balanced();
+        vm.prank(bob);
+        gateway.redeemLeverage(p, x, 0);
+        assertGt(dist.claimable(bob, asset), 0.003 ether);
+        vm.prank(bob);
+        dist.claim(asset);
+        _balanced();
+        _asTimelock();
+        registry.setPlatformFee(p, 5);
+        assertEq(dist.rebateRate(bob, p, false), 0);
+        vm.startPrank(bob);
+        dist.unstakeMore(500_000 ether);
+        assertEq(dist.discountPercent(bob), 20);
+        dist.stakeMore(1);
+        assertEq(dist.discountPercent(bob), 0);
+        dist.unstakeMore(500_000 ether + 1);
+        vm.stopPrank();
+        assertEq(dist.totalMembership(), 0);
+    }
+
+    function test_membershipStandardAndCombinedFloor() public {
+        stakeCoin.mint(bob, 5_000_000 ether);
+        vm.startPrank(bob);
+        stakeCoin.approve(address(dist), type(uint256).max);
+        dist.stakeMore(5_000_000 ether);
+        vm.stopPrank();
+        vm.warp(block.timestamp + 1 days);
+        _fresh();
+        _trade();
+        assertEq(dist.claimable(alice, asset), PART);
+        assertEq(dist.claimable(bob, asset), 0.004 ether);
+        _balanced();
+        vm.prank(alice);
+        address other = factory.createRange(asset, 100e18, 50e18, 0, 160, 190, 1, 10, 50, 0);
+        assertEq(dist.rebateRate(bob, other, true), 100);
+    }
+
     function test_variableRatesAndPlatformRevenue() public {
         vm.prank(alice);
         p = factory.createWithFees(asset, Tier.X1_5, 100e18, 25e18, 0, 8, 6, 5, 20);
@@ -443,7 +493,7 @@ contract RevenueDistributorTest is MarketFactoryBase {
 
     function test_access_and_split_limits() public {
         vm.expectRevert(MoreAuth.NotAuthorized.selector);
-        dist.collect(1);
+        dist.collect(1, bob, 15, 10);
         vm.expectRevert(MoreAuth.NotAuthorized.selector);
         dist.setSplit(1, 2, 3);
         _asTimelock();
