@@ -51,19 +51,25 @@ export const registryAbi = parseAbi([...registrySigs.read, "function stabilityPo
 
 /** StabilityPool of a market, reached through the `stability-pool` resolver (`stabilityPoolOf(address pool)`). */
 export const stabilityPoolSigs = {
+  allow: [
+    "function claimUnusedCampaign()",
+  ],
   read: [
     "function withdrawDelay() view returns (uint256)",
     "function withdrawRequests(address) view returns (uint256 amount, uint256 readyAt)",
+    "function campaign() view returns (address sponsor, uint256 budget, uint64 start, uint64 end, uint256 released)",
+    "function unusedCampaign(address sponsor) view returns (uint256)",
   ],
 } as const;
-export const stabilityPoolAbi = parseAbi([...stabilityPoolSigs.read]);
+export const stabilityPoolAbi = parseAbi([...stabilityPoolSigs.allow, ...stabilityPoolSigs.read]);
 
 /** MarketFactory (fixed root `more-market-factory`): opens markets for the platform coin and closes and settles them. */
 export const marketFactorySigs = {
   allow: [
     "function createMarket(address stock, uint8 tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut) returns (address pool)",
-    "function createConfiguredMarket(address stock, uint8 tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut, uint8 buyGap, uint8 sellGap, uint8 fee) returns (address pool)",
-    "function changeFee(address pool, uint8 fee)",
+    "function createWithFees(address stock, uint8 tier, uint256 leverageStock, uint256 dollarStock, uint256 minXOut, uint8 buyGap, uint8 sellGap, uint8 fee, uint8 staker) returns (address pool)",
+    "function fundCampaign(address pool, uint256 amount, uint64 duration)",
+    "function changeFees(address pool, uint8 fee, uint8 staker)",
     "function applyFee(address pool)",
     "function requestClose(address pool)",
     "function flag(address pool)",
@@ -89,6 +95,7 @@ export const marketFactorySigs = {
     "function owed(address account) view returns (uint256 amount)",
     "function openingInfo(address stock) view returns (uint256 price, uint256 capacity, uint64 ceiling)",
     "function feeNotice(address) view returns (uint8 next, uint64 at)",
+    "function pendingStaker(address) view returns (uint8)",
   ],
   resolvers: {
     marketCoin: "function coin() view returns (address)",
@@ -235,6 +242,7 @@ export const errorsAbi = parseAbi([
   "error IndivisibleLots(uint256 presaleTokens, uint256 lotCount)",
   "error InsufficientStock()",
   "error InvalidAllocation()",
+  "error InvalidCampaign()",
   "error InvalidData()",
   "error InvalidInitialization()",
   "error InvalidTerms()",
