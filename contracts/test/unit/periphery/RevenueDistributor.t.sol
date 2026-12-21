@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
-import {Tier, Band} from "../../../src/core/MoreTypes.sol";
+import {Tier, Band, FeeSchedule} from "../../../src/core/MoreTypes.sol";
 import {MarketFactory} from "../../../src/periphery/MarketFactory.sol";
 import {MarketFactoryBase} from "./MarketFactoryBase.sol";
 import {MockV2EthRouter} from "../coin/mocks/MockV2EthRouter.sol";
@@ -76,6 +76,185 @@ contract RevenueDistributorTest is MarketFactoryBase {
         p = factory.createConfiguredMarket(asset, Tier.X1_5, 100e18, 25e18, 0, 8, 6, fee);
         _use(p);
         _approveHolder(bob);
+    }
+
+    function test_variableRatesAndPlatformRevenue() public {
+        vm.prank(alice);
+        p = factory.createWithFees(asset, Tier.X1_5, 100e18, 25e18, 0, 8, 6, 5, 20);
+        _use(p);
+        _approveHolder(bob);
+        _stake(alice, sUSD.balanceOf(alice));
+        vm.expectRevert();
+        registry.setPlatformFee(p, 15);
+        _asTimelock();
+        registry.setPlatformFee(p, 15);
+        uint256 before = stock.balanceOf(address(sp));
+        _trade();
+        assertEq(stock.balanceOf(address(sp)) - before, 0.02 ether);
+        assertEq(dist.claimable(alice, asset), 0.005 ether);
+        assertEq(dist.pendingBuyback(asset), 0.006 ether);
+        _balanced();
+        _asTimelock();
+        registry.setPlatformFee(p, 5);
+        (uint16 staker, uint16 other) = registry.tradeFee(p, false);
+        assertEq(staker, 20);
+        assertEq(other, 10);
+    }
+
+    function test_standardFeeBounds() public {
+        FeeSchedule memory f = treasury.fees();
+        f.mintStakerBps = 9;
+        _asTimelock();
+        vm.expectRevert();
+        treasury.setFees(f);
+        f.mintStakerBps = 30;
+        f.redeemTreasuryBps = 11;
+        _asTimelock();
+        vm.expectRevert();
+        treasury.setFees(f);
+    }
+
+    function testFuzz_combinedLimits(uint8 s, uint8 c, uint8 platform) public {
+        _custom(5);
+        uint8 b = uint8(bound(platform, 4, 16));
+        _asTimelock();
+        if (b < 5 || b > 15) vm.expectRevert();
+        registry.setPlatformFee(p, b);
+        if (b < 5 || b > 15) return;
+        s = uint8(bound(s, 9, 31));
+        c = uint8(bound(c, 0, 16));
+        bool valid = s >= 10 && s <= 30 && c <= 15 && s + c + b >= 20 && s + c + b <= 40;
+        vm.prank(alice);
+        if (!valid) vm.expectRevert(MarketFactory.InvalidTerms.selector);
+        factory.changeFees(p, c, s);
+        if (!valid) return;
+        (, uint64 at) = factory.feeNotice(p);
+        if (at != 0) {
+            vm.warp(at);
+            factory.applyFee(p);
+        }
+        (uint16 actual, uint16 rest) = registry.tradeFee(p, true);
+        assertEq(actual, s);
+        assertEq(rest, c + b);
+    }
+
+    function test_stakerCutDelayedAndPendingRevalidated() public {
+        _custom(5);
+        vm.prank(alice);
+        factory.changeFees(p, 2, 10);
+        assertEq(factory.pendingStaker(p), 10);
+        vm.expectRevert();
+        factory.applyFee(p);
+        _asTimelock();
+        registry.setPlatformFee(p, 5);
+        vm.warp(block.timestamp + 7 days);
+        vm.expectRevert();
+        factory.applyFee(p);
+        vm.prank(alice);
+        factory.changeFees(p, 3, 17);
+        assertEq(factory.pendingStaker(p), 0);
+        (uint16 s,) = registry.tradeFee(p, true);
+        assertEq(s, 17);
+    }
+
+    function test_factoryCampaignPreservesBondsAndSponsor() public {
+        uint256 before = stakeCoin.balanceOf(address(factory));
+        vm.prank(bob);
+        vm.expectRevert();
+        factory.fundCampaign(p, 100 ether, 1 days);
+        vm.prank(alice);
+        factory.fundCampaign(p, 100 ether, 1 days);
+        assertEq(stakeCoin.balanceOf(address(factory)), before);
+        assertEq(stakeCoin.balanceOf(address(sp)), 100 ether);
+        assertEq(stakeCoin.allowance(address(factory), address(sp)), 0);
+        vm.warp(block.timestamp + 1 days);
+        assertEq(sp.unusedCampaign(alice), 100 ether);
+    }
+
+    function _campaign() internal {
+        vm.startPrank(alice);
+        stakeCoin.approve(address(sp), 300_000 ether);
+        sp.startCampaign(300_000 ether, 30 days);
+        vm.stopPrank();
+    }
+
+    function test_lensIncludesCampaignAlongsideVaultOnlyWhileActive() public {
+        _campaign();
+        assertEq(lens.marketView(p).extraRewardRate, 0);
+        _stake(alice, 1000 ether);
+        uint256 rate = uint256(300_000 ether) * 1e18 / 30 days;
+        assertEq(lens.marketView(p).extraRewardRate, rate);
+        vm.startPrank(alice);
+        stakeCoin.approve(address(sp), 100 ether);
+        sp.addExtraReward(100 ether);
+        vm.stopPrank();
+        assertGt(lens.marketView(p).extraRewardRate, rate);
+        vm.warp(block.timestamp + 30 days);
+        _price(100e18);
+        assertEq(lens.marketView(p).extraRewardRate, 0);
+        (,, uint256 earned) = sp.pendingOf(alice);
+        assertEq(earned, 300_100 ether);
+    }
+
+    function test_campaignNoRetroactiveRewardsAndConservation() public {
+        _campaign();
+        vm.warp(block.timestamp + 10 days);
+        assertEq(sp.unusedCampaign(alice), 100_000 ether);
+        _price(100e18);
+        _stake(alice, 1000 ether);
+        vm.warp(block.timestamp + 10 days);
+        _price(100e18);
+        vm.prank(alice);
+        sUSD.transfer(bob, 1000 ether);
+        _stake(bob, 1000 ether);
+        vm.warp(block.timestamp + 10 days);
+        _price(100e18);
+        (,, uint256 a) = sp.pendingOf(alice);
+        (,, uint256 b) = sp.pendingOf(bob);
+        assertEq(a, 150_000 ether);
+        assertEq(b, 50_000 ether);
+        vm.prank(bob);
+        vm.expectRevert();
+        sp.claimUnusedCampaign();
+        vm.prank(alice);
+        sp.claimUnusedCampaign();
+        vm.prank(alice);
+        (,, uint256 gotA) = sp.claim(alice);
+        vm.prank(bob);
+        (,, uint256 gotB) = sp.claim(bob);
+        assertEq(gotA + gotB, 200_000 ether);
+        assertEq(stakeCoin.balanceOf(address(sp)), 0);
+        assertEq(sp.unusedCampaign(alice), 0);
+        _campaign();
+    }
+
+    function test_campaignBoundsOwnershipAndOverlap() public {
+        vm.startPrank(bob);
+        stakeCoin.approve(address(sp), type(uint256).max);
+        vm.expectRevert();
+        sp.startCampaign(1 ether, 1 days);
+        vm.stopPrank();
+        vm.startPrank(alice);
+        stakeCoin.approve(address(sp), type(uint256).max);
+        vm.expectRevert();
+        sp.startCampaign(1 ether - 1, 1 days);
+        vm.expectRevert();
+        sp.startCampaign(1 ether, 1 days - 1);
+        vm.expectRevert();
+        sp.startCampaign(1 ether, 90 days + 1);
+        sp.startCampaign(1 ether, 1 days);
+        vm.expectRevert();
+        sp.startCampaign(1 ether, 1 days);
+        factory.requestClose(p);
+        vm.stopPrank();
+        vm.warp(block.timestamp + 1 days);
+        vm.prank(alice);
+        vm.expectRevert();
+        sp.startCampaign(1 ether, 1 days);
+        vm.prank(bob);
+        factory.takeOver(p);
+        assertEq(sp.unusedCampaign(alice), 1 ether);
+        assertEq(sp.unusedCampaign(bob), 0);
     }
 
     function test_customSellTriggerMovesBackToTarget() public {
