@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {TradingFees} from "../libraries/TradingFees.sol";
+
 import {MoreAuth} from "./MoreAuth.sol";
 import {FeeSchedule, FundingCurve, BPS} from "./MoreTypes.sol";
 import {ITreasury} from "../interfaces/ITreasury.sol";
@@ -9,10 +11,10 @@ import {ITreasury} from "../interfaces/ITreasury.sol";
 /// @notice Fee schedule for every market, its fixed maxima, and MORE's fee recipient (SPEC-CORE §8).
 ///         Holds no funds: fees are sent straight to `feeRecipient`.
 contract Treasury is MoreAuth, ITreasury {
-    uint16 public constant MAX_MINT_STAKER_BPS = 100;
-    uint16 public constant MAX_MINT_TREASURY_BPS = 50;
-    uint16 public constant MAX_REDEEM_STAKER_BPS = 100;
-    uint16 public constant MAX_REDEEM_TREASURY_BPS = 50;
+    uint16 public constant MAX_MINT_STAKER_BPS = 30;
+    uint16 public constant MAX_MINT_TREASURY_BPS = 15;
+    uint16 public constant MAX_REDEEM_STAKER_BPS = 30;
+    uint16 public constant MAX_REDEEM_TREASURY_BPS = 15;
     /// @notice Hard maximum of the sUSD mint fee (1%), fixed in code; the timelock sets the fee within it.
     uint16 public constant MAX_DOLLAR_MINT_FEE_BPS = 100;
     uint16 public constant MAX_DOLLAR_REDEEM_FEE_BPS = 50;
@@ -110,6 +112,10 @@ contract Treasury is MoreAuth, ITreasury {
         if (f.mintTreasuryBps > MAX_MINT_TREASURY_BPS) revert FeeTooHigh("mintTreasuryBps");
         if (f.redeemStakerBps > MAX_REDEEM_STAKER_BPS) revert FeeTooHigh("redeemStakerBps");
         if (f.redeemTreasuryBps > MAX_REDEEM_TREASURY_BPS) revert FeeTooHigh("redeemTreasuryBps");
+        if (
+            !TradingFees.valid(f.mintStakerBps, 0, f.mintTreasuryBps)
+                || !TradingFees.valid(f.redeemStakerBps, 0, f.redeemTreasuryBps)
+        ) revert BadSplit();
         if (f.dollarMintFeeBps > MAX_DOLLAR_MINT_FEE_BPS) revert FeeTooHigh("dollarMintFeeBps");
         if (f.dollarRedeemFeeBps > MAX_DOLLAR_REDEEM_FEE_BPS) revert FeeTooHigh("dollarRedeemFeeBps");
         if (f.fundingTreasuryBps > MAX_FUNDING_TREASURY_BPS) revert FeeTooHigh("fundingTreasuryBps");

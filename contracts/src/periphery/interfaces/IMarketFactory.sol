@@ -107,6 +107,20 @@ interface IMarketFactory {
         uint8 sellGap,
         uint8 fee
     ) external returns (address pool);
+    function createWithFees(
+        address stock,
+        Tier tier,
+        uint256 leverageStock,
+        uint256 dollarStock,
+        uint256 minXOut,
+        uint8 buyGap,
+        uint8 sellGap,
+        uint8 fee,
+        uint8 staker
+    ) external returns (address pool);
+    function fundCampaign(address pool, uint256 amount, uint64 duration) external;
+    function changeFees(address pool, uint8 fee, uint8 staker) external;
+    function pendingStaker(address pool) external view returns (uint8);
     function openingInfo(address stock) external view returns (uint256 price, uint256 capacity, uint64 ceiling);
     function feeNotice(address pool) external view returns (uint8 next, uint64 at);
     function changeFee(address pool, uint8 fee) external;

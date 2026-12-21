@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
+import {TradingFees} from "../libraries/TradingFees.sol";
+
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.sol";
 
@@ -136,6 +139,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         uint8 buyGap;
         uint8 sellGap;
         uint8 fee;
+        uint8 staker;
     }
 
     struct Notice {
@@ -143,10 +147,11 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         uint64 at;
     }
     mapping(address => Notice) public feeNotice;
+    mapping(address => uint8) public pendingStaker;
     error InvalidTerms();
     error OpeningTooSmall();
     event TermsChosen(address indexed pool, uint8 buyGap, uint8 sellGap, uint8 fee);
-    event FeeNotice(address indexed pool, uint8 fee, uint64 effectiveAt);
+    event FeeNotice(address indexed pool, uint8 fee, uint8 staker, uint64 effectiveAt);
 
     function openingInfo(address stock) external view returns (uint256 price, uint256 capacity, uint64 ceiling) {
         IRiskConfig rc = IRiskConfig(riskConfig);
@@ -165,24 +170,80 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         uint8 sellGap,
         uint8 fee
     ) external nonReentrant returns (address pool) {
-        if (buyGap < 5 || buyGap > 15 || sellGap < 5 || sellGap > 10 || fee > 15) revert InvalidTerms();
-        pool = _open(stock, tier, leverageStock, dollarStock, minXOut, Options(buyGap, sellGap, fee));
+        return _configured(stock, tier, leverageStock, dollarStock, minXOut, buyGap, sellGap, fee, 15);
+    }
+
+    function createWithFees(
+        address stock,
+        Tier tier,
+        uint256 leverageStock,
+        uint256 dollarStock,
+        uint256 minXOut,
+        uint8 buyGap,
+        uint8 sellGap,
+        uint8 fee,
+        uint8 staker
+    ) external nonReentrant returns (address pool) {
+        return _configured(stock, tier, leverageStock, dollarStock, minXOut, buyGap, sellGap, fee, staker);
+    }
+
+    function _configured(
+        address stock,
+        Tier tier,
+        uint256 leverageStock,
+        uint256 dollarStock,
+        uint256 minXOut,
+        uint8 buyGap,
+        uint8 sellGap,
+        uint8 fee,
+        uint8 staker
+    ) private returns (address pool) {
+        if (buyGap < 5 || buyGap > 15 || sellGap < 5 || sellGap > 10 || !TradingFees.valid(staker, fee, 10)) revert InvalidTerms();
+        pool = _open(stock, tier, leverageStock, dollarStock, minXOut, Options(buyGap, sellGap, fee, staker));
         emit TermsChosen(pool, buyGap, sellGap, fee);
     }
 
+    /// @dev Forward only fresh funds from the creator. Never spend a bond or an owed refund.
+    function fundCampaign(address pool, uint256 amount, uint64 duration) external nonReentrant {
+        Market storage m = _market(pool);
+        if (m.creator != msg.sender || m.state != State.Live) revert InvalidTerms();
+        address sp = ILeveragePool(pool).stabilityPool();
+        uint256 before = coin.balanceOf(address(this));
+        _pullStake(msg.sender, amount);
+        coin.safeApprove(sp, amount);
+        IStabilityPool(sp).startCampaign(amount, duration);
+        coin.safeApprove(sp, 0);
+        if (coin.balanceOf(address(this)) != before) revert TransferAmountMismatch();
+    }
+
     function changeFee(address pool, uint8 fee) external nonReentrant {
+        (uint16 staker,) = IMarketRegistry(registry).tradeFee(pool, true);
+        _change(pool, fee, uint8(staker));
+    }
+
+    function changeFees(address pool, uint8 fee, uint8 staker) external nonReentrant {
+        _change(pool, fee, staker);
+    }
+
+    function _change(address pool, uint8 fee, uint8 staker) private {
         Market storage m = _market(pool);
         if (m.creator != msg.sender) revert NotMarketCreator();
-        (bool configured, uint8 current) = IMarketRegistry(registry).creatorFee(pool);
-        if (!configured || m.state != State.Live || fee > 15) revert InvalidTerms();
-        if (fee <= current) {
+        IMarketRegistry reg = IMarketRegistry(registry);
+        (bool configured, uint8 current) = reg.creatorFee(pool);
+        if (!configured || m.state != State.Live || !TradingFees.valid(staker, fee, reg.platformFee(pool))) {
+            revert InvalidTerms();
+        }
+        (uint16 previous,) = reg.tradeFee(pool, true);
+        if (fee <= current && staker >= previous && fee + staker <= current + previous) {
             delete feeNotice[pool];
-            IMarketRegistry(registry).updateCreatorFee(pool, fee);
-            emit FeeNotice(pool, fee, 0);
+            delete pendingStaker[pool];
+            reg.updateMarketFees(pool, fee, staker);
+            emit FeeNotice(pool, fee, staker, 0);
         } else {
             uint64 at = uint64(block.timestamp + 7 days);
             feeNotice[pool] = Notice(fee, at);
-            emit FeeNotice(pool, fee, at);
+            pendingStaker[pool] = staker;
+            emit FeeNotice(pool, fee, staker, at);
         }
     }
 
@@ -191,9 +252,11 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         if (_market(pool).state != State.Live || pending.at == 0 || block.timestamp < pending.at) {
             revert InvalidTerms();
         }
+        uint8 staker = pendingStaker[pool];
         delete feeNotice[pool];
-        IMarketRegistry(registry).updateCreatorFee(pool, pending.next);
-        emit FeeNotice(pool, pending.next, 0);
+        delete pendingStaker[pool];
+        IMarketRegistry(registry).updateMarketFees(pool, pending.next, staker);
+        emit FeeNotice(pool, pending.next, staker, 0);
     }
 
     /// @inheritdoc IMarketFactory
@@ -202,7 +265,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         nonReentrant
         returns (address pool)
     {
-        return _open(stock, tier, leverageStock, dollarStock, minXOut, Options(0, 0, 0));
+        return _open(stock, tier, leverageStock, dollarStock, minXOut, Options(0, 0, 0, 0));
     }
 
     function _open(
@@ -494,6 +557,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         uint64 at = uint64(block.timestamp + notice);
         if (m.state == State.Live) {
             delete feeNotice[pool];
+            delete pendingStaker[pool];
             m.state = State.Closing;
             m.closingAt = uint64(block.timestamp);
             m.settleAfter = at;
@@ -555,7 +619,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
             extraRewardToken: coin
         });
         if (opt.buyGap == 0) return IMarketRegistry(registry).createMarket(params).pool;
-        return IMarketRegistry(registry).createConfigured(params, opt.buyGap, opt.sellGap, opt.fee).pool;
+        return IMarketRegistry(registry).createConfigured(params, opt.buyGap, opt.sellGap, opt.fee, opt.staker).pool;
     }
 
     function _saltAt(uint256 n) internal view returns (bytes32) {

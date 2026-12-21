@@ -34,11 +34,15 @@ interface IMarketRegistry {
     function createMarket(MarketParams calldata p) external returns (MarketAddresses memory m);
 
     /// @notice Factory-only creation with gaps in hundredths of leverage and creator fee in bps.
-    function createConfigured(MarketParams calldata p, uint8 buyGap, uint8 sellGap, uint8 fee)
-        external returns (MarketAddresses memory);
+    function createConfigured(MarketParams calldata p, uint8 buyGap, uint8 sellGap, uint8 fee, uint8 staker)
+        external
+        returns (MarketAddresses memory);
+    event MarketFeesSet(address indexed pool, uint8 staker, uint8 creator, uint8 platform);
+    function platformFee(address pool) external view returns (uint8);
+    function setPlatformFee(address pool, uint8 platform) external;
     function tradeFee(address pool, bool mint) external view returns (uint16 staker, uint16 other);
     function creatorFee(address pool) external view returns (bool configured, uint8 fee);
-    function updateCreatorFee(address pool, uint8 fee) external;
+    function updateMarketFees(address pool, uint8 fee, uint8 staker) external;
 
     /// @notice Addresses `createMarket(p)` with `p.salt == salt` would use for `creator`.
     function predictMarket(address creator, bytes32 salt) external view returns (MarketAddresses memory);

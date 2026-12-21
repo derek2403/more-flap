@@ -3,6 +3,16 @@ pragma solidity 0.8.26;
 
 /// @notice Per-market StabilityPool (SPEC-CORE §4).
 interface IStabilityPool {
+    event CampaignStarted(address indexed sponsor, uint256 budget, uint64 start, uint64 end);
+    event UnusedClaimed(address indexed sponsor, uint256 amount);
+    error InvalidCampaign();
+    function startCampaign(uint256 amount, uint64 duration) external;
+    function campaign()
+        external
+        view
+        returns (address sponsor, uint256 budget, uint64 start, uint64 end, uint256 released);
+    function unusedCampaign(address sponsor) external view returns (uint256);
+    function claimUnusedCampaign() external;
     event Deposited(address indexed payer, address indexed account, uint256 amount, uint256 newDeposit);
     event Withdrawn(address indexed account, address indexed to, uint256 amount, uint256 newDeposit);
     event Claimed(address indexed account, address indexed to, uint256 stock, uint256 reward, uint256 extra);

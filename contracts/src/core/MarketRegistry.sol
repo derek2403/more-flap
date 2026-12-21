@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {TradingFees} from "../libraries/TradingFees.sol";
+
 import {LibClone} from "solady/utils/LibClone.sol";
 import {MoreAuth} from "./MoreAuth.sol";
 import {ITreasury} from "../interfaces/ITreasury.sol";
@@ -73,29 +75,50 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
     // Market creation
     // =====================================================================
 
-    // Plus one distinguishes zero creator commission from a legacy market.
-    mapping(address => uint8) private _feePlusOne;
+    struct Rates {
+        uint8 staker;
+        uint8 creator;
+        uint8 platform;
+    }
+    mapping(address => Rates) private _rates;
 
     function creatorFee(address pool) public view returns (bool configured, uint8 fee) {
-        uint8 stored = _feePlusOne[pool];
-        if (stored != 0) return (true, stored - 1);
+        Rates memory r = _rates[pool];
+        return (r.platform != 0, r.creator);
+    }
+
+    function platformFee(address pool) external view returns (uint8) {
+        return _rates[pool].platform;
     }
 
     function tradeFee(address pool, bool mint) external view returns (uint16 staker, uint16 other) {
-        (bool configured, uint8 fee) = creatorFee(pool);
-        if (configured) return (15, 10 + fee);
+        Rates memory r = _rates[pool];
+        if (r.platform != 0) return (r.staker, r.platform + r.creator);
         if (mint) return ITreasury(treasury).mintFee();
         return ITreasury(treasury).redeemFee();
     }
 
-    function updateCreatorFee(address pool, uint8 fee) external {
-        if (_feePlusOne[pool] == 0 || fee > 15) revert BadParam();
-        if (_markets[marketIndexPlusOne[pool] - 1].creator != msg.sender) revert NotCreator();
-        _feePlusOne[pool] = fee + 1;
+    function _setRates(address pool, uint8 staker, uint8 creator, uint8 platform) private {
+        if (!TradingFees.valid(staker, creator, platform)) revert BadParam();
+        _rates[pool] = Rates(staker, creator, platform);
+        emit MarketFeesSet(pool, staker, creator, platform);
     }
 
-    function createConfigured(MarketParams calldata p, uint8 buyGap, uint8 sellGap, uint8 fee)
-        external returns (MarketAddresses memory m)
+    function setPlatformFee(address pool, uint8 platform) external onlyTimelock {
+        Rates memory r = _rates[pool];
+        if (r.platform == 0 || marketClosing[pool]) revert BadParam();
+        _setRates(pool, r.staker, r.creator, platform);
+    }
+
+    function updateMarketFees(address pool, uint8 fee, uint8 staker) external {
+        if (_rates[pool].platform == 0 || marketClosing[pool]) revert BadParam();
+        if (_markets[marketIndexPlusOne[pool] - 1].creator != msg.sender) revert NotCreator();
+        _setRates(pool, staker, fee, _rates[pool].platform);
+    }
+
+    function createConfigured(MarketParams calldata p, uint8 buyGap, uint8 sellGap, uint8 fee, uint8 staker)
+        external
+        returns (MarketAddresses memory m)
     {
         if (msg.sender != closer) revert NotCloser();
         if (buyGap < 5 || buyGap > 15 || sellGap < 5 || sellGap > 10 || fee > 15) revert BadParam();
@@ -103,7 +126,7 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
         band.buy = band.target - uint64(buyGap) * 1e16;
         band.sell = band.target + uint64(sellGap) * 1e16;
         m = _createMarket(p, band);
-        _feePlusOne[m.pool] = fee + 1;
+        _setRates(m.pool, staker, fee, 10);
     }
 
     /// @inheritdoc IMarketRegistry

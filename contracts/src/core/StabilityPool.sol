@@ -5,6 +5,8 @@ import {ReentrancyGuardTransient} from "solady/utils/ReentrancyGuardTransient.so
 import {SafeTransferLib} from "solady/utils/SafeTransferLib.sol";
 import {FixedPointMathLib} from "solady/utils/FixedPointMathLib.sol";
 
+import {IMarketFactory} from "../periphery/interfaces/IMarketFactory.sol";
+import {IMarketRegistry} from "../interfaces/IMarketRegistry.sol";
 import {WAD} from "./MoreTypes.sol";
 import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 import {ILeveragePool} from "../interfaces/ILeveragePool.sol";
@@ -71,6 +73,16 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
     mapping(uint8 asset => mapping(uint128 scale => uint256)) internal _sums;
     uint256[3] internal _errors;
     Stream[3] internal _streams;
+
+    struct Campaign {
+        address sponsor;
+        uint256 budget;
+        uint64 start;
+        uint64 end;
+        uint256 released;
+    }
+    Campaign public campaign;
+    mapping(address => uint256) private _unused;
     mapping(address => Deposit) internal _deposits;
     /// @notice Pending delayed withdrawal per account (used only when spWithdrawDelay > 0).
     mapping(address => Request) public withdrawRequests;
@@ -256,6 +268,7 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
         if (t > 0) {
             for (uint8 a; a < 3; ++a) {
                 uint256 r = _releasable(_streams[a]);
+                if (a == EXTRA) r += _campaignDue();
                 if (r > 0) add[a] = (r * P + _errors[a]) / t;
             }
         }
@@ -410,9 +423,59 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
     // Internals: streams and product-sum maths (SPEC-CORE §4.4)
     // =====================================================================
 
+    /// @dev A dedicated schedule keeps vault top-ups independent of the sponsor's end date.
+    function startCampaign(uint256 amount, uint64 duration) external nonReentrant {
+        if (
+            amount < WAD || amount > type(uint128).max || duration < 1 days || duration > 90 days
+                || block.timestamp < campaign.end || extraToken == address(0)
+        ) revert InvalidCampaign();
+        ILeveragePool market = ILeveragePool(pool);
+        IMarketRegistry reg = IMarketRegistry(market.registry());
+        IMarketFactory factory = IMarketFactory(reg.marketAt(market.marketIndex()).creator);
+        IMarketFactory.Market memory info = factory.marketInfo(pool);
+        if (
+            info.state != IMarketFactory.State.Live || (info.creator != msg.sender && address(factory) != msg.sender)
+                || factory.coin() != extraToken
+        ) {
+            revert InvalidCampaign();
+        }
+        _release();
+        _pull(extraToken, amount);
+        uint64 start = uint64(block.timestamp);
+        campaign = Campaign(info.creator, amount, start, start + duration, 0);
+        emit CampaignStarted(info.creator, amount, start, start + duration);
+    }
+
+    function _campaignDue() private view returns (uint256) {
+        Campaign storage c = campaign;
+        if (c.released == c.budget) return 0;
+        uint256 vested =
+            block.timestamp >= c.end ? c.budget : c.budget * (block.timestamp - c.start) / (c.end - c.start);
+        return vested - c.released;
+    }
+
+    function unusedCampaign(address sponsor) public view returns (uint256) {
+        return _unused[sponsor] + (totalDeposits == 0 && sponsor == campaign.sponsor ? _campaignDue() : 0);
+    }
+
+    function claimUnusedCampaign() external nonReentrant {
+        _release();
+        uint256 amount = _unused[msg.sender];
+        if (amount == 0) revert ZeroAmount();
+        delete _unused[msg.sender];
+        SafeTransferLib.safeTransfer(extraToken, msg.sender, amount);
+        emit UnusedClaimed(msg.sender, amount);
+    }
+
     /// @dev Releases every stream up to now. Runs before any settle, deposit change or offset.
     function _release() internal {
         uint256 t = totalDeposits;
+        uint256 due = _campaignDue();
+        if (due != 0) {
+            campaign.released += due;
+            if (t == 0) _unused[campaign.sponsor] += due;
+            else _distribute(EXTRA, due);
+        }
         for (uint8 a; a < 3; ++a) {
             Stream storage st = _streams[a];
             if (st.lastUpdate < block.timestamp) {

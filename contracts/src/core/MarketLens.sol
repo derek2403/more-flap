@@ -322,6 +322,10 @@ contract MarketLens {
         m.dollarRewardRate = _streamRate(sp, STREAM_REWARD);
         m.stockRewardRate = _streamRate(sp, STREAM_STOCK);
         m.extraRewardRate = _streamRate(sp, STREAM_EXTRA);
+        (, uint256 budget, uint64 start, uint64 end,) = IStabilityPool(address(sp)).campaign();
+        if (block.timestamp < end && m.totalStaked > 0) {
+            m.extraRewardRate += budget * WAD / (end - start);
+        }
     }
 
     /// @notice `account`'s xSTOCK, sUSD, stake and pending StabilityPool gains in a market.

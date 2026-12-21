@@ -82,10 +82,10 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
         emit PlatformCreatorSet(account, enabled);
     }
 
-    /// @dev Configured markets collect the explicit commission once, in addition to the 10 bps platform fee.
+    /// @dev Configured markets collect the explicit commission once, in addition to the current platform fee.
     function _shares(uint256 fee, IMarketFactory.Market memory m) private returns (uint256 commission, uint256 buy, uint256 risk, uint256 pay) {
         (bool configured, uint8 rate) = registry.creatorFee(msg.sender);
-        uint256 creatorPart = configured ? fee * rate / (10 + rate) : fee * creatorBps / 10_000;
+        uint256 creatorPart = configured ? fee * rate / (registry.platformFee(msg.sender) + rate) : fee * creatorBps / 10_000;
         uint256 base = configured ? fee - creatorPart : fee;
         if (m.state == IMarketFactory.State.Live && !platformCreator[m.creator] && m.creator != treasury.feeRecipient()) {
             commission = creatorPart;
