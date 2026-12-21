@@ -1,0 +1,7 @@
+{
+  "name":"more-keeper",
+  "private":true,
+  "type":"module",
+  "scripts":{"start":"node run.mjs","test":"node --test"},
+  "dependencies":{"viem":"2.56.3"}
+}
