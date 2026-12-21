@@ -1222,10 +1222,10 @@ fees (the MORE multisig). Fees are sent straight to `feeRecipient`; the Treasury
 
 ```solidity
 struct FeeSchedule {
-    uint16 mintStakerBps;       // default 30;   max 100
-    uint16 mintTreasuryBps;     // default 10;   max 50
-    uint16 redeemStakerBps;     // default 30;   max 100
-    uint16 redeemTreasuryBps;   // default 10;   max 50
+    uint16 mintStakerBps;       // default 30;   range 10–30
+    uint16 mintTreasuryBps;     // default 10;   range 5–15
+    uint16 redeemStakerBps;     // default 30;   range 10–30
+    uint16 redeemTreasuryBps;   // default 10;   range 5–15
     uint16 dollarMintFeeBps;    // default 10;   max 100  (kept by the pool, to xSTOCK NAV; bounds stale-price mints)
     uint16 dollarRedeemFeeBps;  // default 10;   max 50   (kept by the pool; bounds mint-redeem round trips)
     uint16 fundingTreasuryBps;  // default 1000; max 2000 (share of funding to MORE)

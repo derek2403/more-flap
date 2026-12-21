@@ -321,7 +321,9 @@ The staker incentive is paid in underlying stock. With no deposits its share goe
 All limits apply together. At 20 bp for stakers, 5 bp commission and 10 bp platform, a
 $10,000 trade pays $35 equivalent, divided into $20, $5 and $10 respectively before rounding.
 A proposed 30 + 5 + 10 is rejected. To target a particular total, subtract platform and
-commission from that total to get the required staker rate. Standard markets keep their
+commission from that total to get the required staker rate. In the Mini App the total fee
+buttons adjust the staker rate in steps of 1 bp while keeping the other two shares fixed.
+Standard markets keep their
 Treasury schedule (30 + 10 by default) with the same staker, platform and combined bounds
 on both directions. Their creator share remains inside the platform fee.
 
@@ -346,7 +348,8 @@ active rates and previously earned commissions.
 After opening a market, its live creator can fund one additional campaign at a time from
 their own wallet. Approve the market's StabilityPool for the exact budget, then call
 `startCampaign(amount, duration)` with at least 1 MORE and 1–90 days in seconds.
-The pool must receive the full amount. The budget is separate from the creation bond and
+The Mini App uses its existing MarketFactory approval instead. Its `fundCampaign(pool, amount, duration)`
+forwards the exact amount atomically and records the creator as sponsor. The pool must receive the full amount. The budget is separate from the creation bond and
 CoinVault reserve. A 300,000 MORE campaign over 30 days schedules 10,000 MORE per day.
 There is no guaranteed APR. Staking involves exposure to stock offsets and withdrawal delays.
 
