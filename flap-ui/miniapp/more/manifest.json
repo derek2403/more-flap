@@ -273,6 +273,15 @@
         "function membership(address) view returns (uint192 amount, uint64 eligibleAt)",
         "function discountPercent(address account) view returns (uint8)",
         "function rebateRate(address account, address pool, bool mint) view returns (uint256)"
+      ],
+      "resolvedContracts": [
+        {
+          "id": "revenue-treasury",
+          "resolver": "function treasury() view returns (address)",
+          "read": [
+            "function revenueDistributor() view returns (address)"
+          ]
+        }
       ]
     }
   ]

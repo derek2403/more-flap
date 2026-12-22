@@ -102,7 +102,7 @@ export const marketFactorySigs = {
 } as const;
 export const marketFactoryAbi = parseAbi([...marketFactorySigs.allow, ...marketFactorySigs.read]);
 
-/** RevenueDistributor: creator commissions by wallet and underlying stock. */
+/** RevenueDistributor: creator commissions by wallet and underlying stock, and MORE membership stakes. */
 export const revenueSigs = {
   allow: [
     "function claim(address stock) returns (uint256 amount)",
@@ -115,8 +115,19 @@ export const revenueSigs = {
     "function discountPercent(address account) view returns (uint8)",
     "function rebateRate(address account, address pool, bool mint) view returns (uint256)",
   ],
+  resolvers: {
+    revenueTreasury: "function treasury() view returns (address)",
+  },
 } as const;
-export const revenueAbi = parseAbi([...revenueSigs.allow, ...revenueSigs.read]);
+export const revenueAbi = parseAbi([...revenueSigs.allow, ...revenueSigs.read, "function treasury() view returns (address)"]);
+
+/** Treasury of the revenue distributor, reached through the `revenue-treasury` resolver (`treasury()`). */
+export const treasurySigs = {
+  read: [
+    "function revenueDistributor() view returns (address)",
+  ],
+} as const;
+export const treasuryAbi = parseAbi([...treasurySigs.read]);
 
 /** SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share. */
 export const settlementVaultSigs = {
@@ -207,6 +218,7 @@ export const errorsAbi = parseAbi([
   "error AlreadySettled()",
   "error BadAsset()",
   "error BadBps()",
+  "error BadBudget()",
   "error BadInit()",
   "error BadLabel()",
   "error BadLotPrice()",
@@ -223,9 +235,11 @@ export const errorsAbi = parseAbi([
   "error BadStockSymbol()",
   "error BadString()",
   "error BadSupply()",
+  "error BadSwap()",
   "error BadSymbol()",
   "error BadTax()",
   "error BadTimelock()",
+  "error BadTransfer()",
   "error BadValue(uint256 sent, uint256 expected)",
   "error BadWalletLimit()",
   "error BadWeights()",
@@ -247,7 +261,9 @@ export const errorsAbi = parseAbi([
   "error InsufficientStock()",
   "error InvalidAllocation()",
   "error InvalidCampaign()",
+  "error InvalidConfig()",
   "error InvalidData()",
+  "error InvalidDraw()",
   "error InvalidInitialization()",
   "error InvalidTerms()",
   "error LaunchActive(address launcher)",

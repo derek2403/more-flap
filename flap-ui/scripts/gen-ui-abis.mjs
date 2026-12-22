@@ -44,6 +44,9 @@ const COIN_VAULT = [art("CoinVault")];
 // v2 (Mini App): opening and closing markets, and the settled markets' claims.
 const MARKET_FACTORY = [art("MarketFactory")];
 const SETTLEMENT_VAULT = [art("SettlementVault")];
+// v2 (Mini App): commissions, rebates and MORE membership, and the Treasury that switches them on.
+const REVENUE = [art("RevenueDistributor")];
+const TREASURY = [art("Treasury")];
 
 /** Items of `type` from several artifacts, first definition of each canonical signature kept. */
 function merged(sources, type) {
@@ -109,9 +112,15 @@ const MINIAPP = [
     read: ["coin", "launchStake", "closeNotice", "brokenNotice", "inactiveValueUsd", "inactivePeriod", "staleFeedPeriod",
       "underbackedPeriod", "marketInfo", "lastCreated", "closeStatus", "owed", "openingInfo", "feeNotice", "pendingStaker"],
     resolved: [{ id: "market-coin", resolver: "coin" }] },
-  { id: "more-revenue", name: "revenue", src: [art("RevenueDistributor")],
-    doc: "RevenueDistributor: creator commissions by wallet and underlying stock.",
-    allow: ["claim", "stakeMore", "unstakeMore"], read: ["claimable", "membership", "discountPercent", "rebateRate"] },
+  { id: "more-revenue", name: "revenue", src: REVENUE,
+    doc: "RevenueDistributor: creator commissions by wallet and underlying stock, and MORE membership stakes.",
+    allow: ["claim", "stakeMore", "unstakeMore"], read: ["claimable", "membership", "discountPercent", "rebateRate"],
+    resolved: [
+      // Rebates and new membership stakes work only while the Treasury names this distributor (stakeMore checks it).
+      { id: "revenue-treasury", resolver: "treasury", name: "treasury", src: TREASURY,
+        doc: "Treasury of the revenue distributor, reached through the `revenue-treasury` resolver (`treasury()`).",
+        read: ["revenueDistributor"] },
+    ] },
   { id: "more-settlement-vault", name: "settlementVault", src: SETTLEMENT_VAULT,
     doc: "SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share.",
     allow: ["claim"], read: ["settlementOf", "quoteClaim"] },
@@ -137,7 +146,7 @@ const MINIAPP = [
 ];
 /** Every contract the Mini App reaches; their errors are decoded from revert data. */
 const MINIAPP_ERROR_SOURCES = [...GATEWAY, ...POOL, ...STABILITY, ...REGISTRY, ...COIN_FACTORY, ...COIN_LAUNCHER, ...COIN_VAULT,
-  ...MARKET_FACTORY, ...SETTLEMENT_VAULT];
+  ...MARKET_FACTORY, ...SETTLEMENT_VAULT, ...REVENUE];
 
 /** Resolves the signature lists of one Mini App entry (root or resolved contract). */
 function miniappEntry(entry, parentSrc) {
