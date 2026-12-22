@@ -1,10 +1,10 @@
 // Reads the configuration from the environment. Never echoes INDEXER_RPC or INDEXER_KEY.
 import { getAddress } from 'viem'
 
-const int = (env, name, fallback, min = 1) => {
+const int = (env, name, fallback, min = 1, max = Number.MAX_SAFE_INTEGER) => {
   const raw = env[name]
   const v = raw === undefined || raw === '' ? fallback : Number(raw)
-  if (!Number.isSafeInteger(v) || v < min) throw new Error(`Set ${name} to an integer >= ${min}`)
+  if (!Number.isSafeInteger(v) || v < min || v > max) throw new Error(`Set ${name} to an integer from ${min} to ${max}`)
   return v
 }
 
@@ -39,7 +39,8 @@ export function readConfig(env, argv = []) {
     simulateAs: env.INDEXER_REPORTER ? getAddress(env.INDEXER_REPORTER) : undefined,
     reportSeconds: int(env, 'INDEXER_REPORT_SECONDS', 3600, 0),
     refreshSeconds: int(env, 'INDEXER_REFRESH_SECONDS', 6 * 3600),
-    reportBatch: int(env, 'INDEXER_REPORT_BATCH', 25),
+    // CreatorDirectory.MAX_BATCH is 100: a larger batch reverts BadReport and no report would ever land.
+    reportBatch: int(env, 'INDEXER_REPORT_BATCH', 25, 1, 100),
     maxGas: BigInt(int(env, 'INDEXER_MAX_GAS', 8_000_000)),
     maxGasPrice: BigInt(env.INDEXER_MAX_GAS_WEI || 0),
     live,

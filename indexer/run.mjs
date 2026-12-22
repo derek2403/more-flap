@@ -13,7 +13,11 @@ const config = readConfig(process.env, process.argv)
 const chain = [bsc, bscTestnet].find(c => c.id === config.chainId)
 const transport = http(config.rpc, { timeout: 20_000, retryCount: 1, batch: true })
 const client = createPublicClient({ chain, transport })
-const account = config.live ? privateKeyToAccount(process.env.INDEXER_KEY) : null
+let account = null
+if (config.live) {
+  // The library's message for an out-of-range key contains the key itself: replace it with fixed text.
+  try { account = privateKeyToAccount(process.env.INDEXER_KEY) } catch { throw new Error('INDEXER_KEY is not a valid private key') }
+}
 const wallet = account ? createWalletClient({ account, chain, transport }) : null
 for (const path of [config.db, config.out]) mkdirSync(dirname(path), { recursive: true })
 const store = openStore(config.db)

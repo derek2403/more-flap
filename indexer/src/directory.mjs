@@ -8,6 +8,8 @@ const POOL_FIELDS = ['firstSampleAt', 'openedAt', 'settledAt', 'originalCreator'
   'maxDrawdownBps', 'return7d', 'return30d', 'return90d', 'return365d', 'returnAll', 'volumeUsd', 'volume30dUsd']
 const CREATOR_FIELDS = ['created', 'operated', 'live', 'survivalEligible', 'survived', 'traders', 'traders30d',
   'maxDrawdownBps', 'return30d', 'return90d', 'return365d', 'returnAll', 'volumeUsd', 'volume30dUsd']
+/// CreatorDirectory.MAX_BATCH: a larger report reverts BadReport (the constant is not in ICreatorDirectory's ABI).
+export const MAX_BATCH = 100
 const U64 = new Set(['asOf', 'firstSampleAt', 'openedAt', 'settledAt'])
 const U128 = new Set(['volumeUsd', 'volume30dUsd'])
 
@@ -81,7 +83,7 @@ export async function reportAll({ client, wallet, directory, account, stats, asO
     }
     const { out, skipped } = selectReports(kind, entries, stored, asOf, config.refreshSeconds)
     log('report', kind, 'due', out.length, 'unchanged', skipped.unchanged, 'newer on chain', skipped.newer)
-    for (const part of batches(out, config.reportBatch)) {
+    for (const part of batches(out, Math.min(config.reportBatch, MAX_BATCH))) {
       const args = [part.map(([k]) => k), part.map(([, s]) => s)]
       const result = await execute({ client, wallet, account, directory, functionName, args, maxGasPrice: config.maxGasPrice, maxGas: config.maxGas })
       log(functionName, part.length, result)
