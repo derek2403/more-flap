@@ -89,6 +89,11 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
         return registry;
     }
 
+    /// @inheritdoc ProtocolReserve
+    function _reserveSink() internal view override returns (address) {
+        return treasury.feeRecipient();
+    }
+
     struct Membership {
         uint192 amount;
         uint64 eligibleAt;

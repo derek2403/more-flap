@@ -184,29 +184,30 @@ contract RevenueFixesTest is RevenueBase {
         _trade();
         uint256 r = dist.reserve(asset);
         assertEq(r, 0.001 ether);
+        bytes32 mark = _markedPause(p);
         vm.expectRevert(MoreAuth.NotAuthorized.selector);
-        dist.drawReserve(asset, p, r, "incident");
+        dist.drawReserve(asset, p, r, "incident", mark);
         _asTimelock();
         vm.expectRevert(ProtocolReserve.InvalidDraw.selector);
-        dist.drawReserve(asset, carol, r, "incident");
+        dist.drawReserve(asset, carol, r, "incident", mark);
         address fake = address(new FakePool(asset));
         _asTimelock();
         vm.expectRevert(ProtocolReserve.InvalidDraw.selector);
-        dist.drawReserve(asset, fake, r, "incident");
+        dist.drawReserve(asset, fake, r, "incident", mark);
         _asTimelock();
         vm.expectRevert(ProtocolReserve.InvalidDraw.selector);
-        dist.drawReserve(address(stakeCoin), p, r, "incident");
+        dist.drawReserve(address(stakeCoin), p, r, "incident", mark);
         _asTimelock();
         vm.expectRevert(ProtocolReserve.InvalidDraw.selector);
-        dist.drawReserve(asset, p, r + 1, "incident");
+        dist.drawReserve(asset, p, r + 1, "incident", mark);
         _asTimelock();
         vm.expectRevert(ProtocolReserve.InvalidDraw.selector);
-        dist.drawReserve(asset, p, r, bytes32(0));
+        dist.drawReserve(asset, p, r, bytes32(0), mark);
         uint256 collateral = pool.collateral();
         _asTimelock();
         vm.expectEmit(address(dist));
         emit ProtocolReserve.ReserveDrawn(asset, p, r, "incident");
-        dist.drawReserve(asset, p, r, "incident");
+        dist.drawReserve(asset, p, r, "incident", mark);
         assertEq(pool.collateral(), collateral + r, "the stock backs the pool's holders");
         assertEq(dist.reserve(asset), 0);
         _balanced();
@@ -221,7 +222,7 @@ contract RevenueFixesTest is RevenueBase {
         factory.settle(p);
         _asTimelock();
         vm.expectRevert(ProtocolReserve.InvalidDraw.selector);
-        dist.drawReserve(asset, p, 1, "incident");
+        dist.drawReserve(asset, p, 1, "incident", bytes32(0));
     }
 
     // ------------------------------------------------------------------

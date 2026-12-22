@@ -80,6 +80,15 @@ abstract contract RevenueBase is MarketFactoryBase {
         _approveHolder(bob);
     }
 
+    /// @dev Pauses `pool`'s mints (pauser), marks the pause and waits the timelock's delay: a draw may then run.
+    function _markedPause(address pool_) internal returns (bytes32 mark) {
+        vm.prank(multisig);
+        registry.setMarketMintPaused(pool_, true);
+        mark = dist.markPaused(pool_);
+        vm.warp(block.timestamp + timelock.getMinDelay());
+        _fresh();
+    }
+
     /// @dev The distributor's stock balance is exactly what it owes, and no allowance is left behind.
     function _balanced() internal view {
         assertEq(

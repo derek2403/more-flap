@@ -120,5 +120,6 @@ contract RevenueInvariantTest is RevenueBase {
         console2.log("trade attempts", h.attempts(), "reopened", h.reopened());
         console2.log("creator-credited trades", h.creatorTrades(), "platform-creator trades", h.platformTrades());
         console2.log("rotations", h.rotations(), "donated", h.donated());
+        console2.log("reserve draws", h.draws());
     }
 }

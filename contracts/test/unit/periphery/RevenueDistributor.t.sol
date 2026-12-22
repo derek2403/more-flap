@@ -514,14 +514,19 @@ contract RevenueDistributorTest is MarketFactoryBase {
 
     function test_reserve_cannot_spend_other_balances() public {
         _trade();
+        vm.prank(multisig);
+        registry.setMarketMintPaused(p, true);
+        bytes32 mark = dist.markPaused(p);
+        vm.warp(block.timestamp + 1 days);
+        _fresh();
         vm.expectRevert(MoreAuth.NotAuthorized.selector);
-        dist.drawReserve(asset, p, 1, "incident");
+        dist.drawReserve(asset, p, 1, "incident", mark);
         _asTimelock();
         vm.expectRevert(ProtocolReserve.InvalidDraw.selector);
-        dist.drawReserve(asset, p, PART, "incident");
+        dist.drawReserve(asset, p, PART, "incident", mark);
         uint256 collateral = pool.collateral();
         _asTimelock();
-        dist.drawReserve(asset, p, 0.001 ether, "incident");
+        dist.drawReserve(asset, p, 0.001 ether, "incident", mark);
         assertEq(pool.collateral(), collateral + 0.001 ether);
         _balanced();
     }

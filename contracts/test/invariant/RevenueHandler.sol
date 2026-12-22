@@ -57,6 +57,7 @@ contract RevenueHandler is Test {
     uint256 public attempts;
     uint256 public reopened;
     uint256 public rotations;
+    uint256 public draws;
     // ---- CoinVault ghost totals ----
     uint256 public donated;
     uint256 public taxed;
@@ -316,15 +317,48 @@ contract RevenueHandler is Test {
         if (stock.balanceOf(to) != before + due) _fail("founder paid the wrong amount");
     }
 
+    /// @dev The honest path: pause the pool's mints, mark the pause, wait the timelock delay, draw, then lift the
+    ///      pause and clear any mark left behind.
     function drawReserve(uint256 poolSeed, uint256 amount) external {
         uint256 r = dist.reserve(address(stock));
         if (r == 0) return;
         address p = pools[poolSeed % 2];
         amount = bound(amount, 1, r);
+        bool wasPaused = registry.marketMintPaused(p);
+        vm.prank(pauser);
+        registry.setMarketMintPaused(p, true);
+        bytes32 mark = dist.markPaused(p);
+        vm.warp(block.timestamp + 1 days);
+        (, int256 answer,,,) = feed.latestRoundData();
+        feed.pushPrice(answer);
         uint256 before = LeveragePool(p).collateral();
         vm.prank(timelock);
-        try dist.drawReserve(address(stock), p, amount, "incident") {
+        try dist.drawReserve(address(stock), p, amount, "incident", mark) {
             if (LeveragePool(p).collateral() != before + amount) _fail("draw did not reach the pool");
+            (bytes32 left,) = dist.pauseMark(p);
+            if (left != 0) _fail("draw did not consume the mark");
+            draws++;
+        } catch {}
+        if (!wasPaused) {
+            vm.prank(pauser);
+            registry.setMarketMintPaused(p, false);
+            (bytes32 left,) = dist.pauseMark(p);
+            if (left != 0) dist.clearMark(p);
+        }
+    }
+
+    /// @dev A draw against a stale or missing mark while mints are open must never run.
+    function drawWhileOpen(uint256 poolSeed, uint256 amount, bytes32 mark) external {
+        uint256 r = dist.reserve(address(stock));
+        if (r == 0) return;
+        address p = pools[poolSeed % 2];
+        if (registry.globalMintPaused() || registry.marketMintPaused(p) || registry.stockMintPaused(address(stock))) {
+            return;
+        }
+        amount = bound(amount, 1, r);
+        vm.prank(timelock);
+        try dist.drawReserve(address(stock), p, amount, "incident", mark) {
+            _fail("draw ran while mints were open");
         } catch {}
     }
 
