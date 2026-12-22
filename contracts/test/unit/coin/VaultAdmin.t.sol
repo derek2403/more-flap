@@ -411,7 +411,7 @@ contract VaultAdminTest is VaultBase {
         assertEq(s.methods[5].outputs.length, 7);
         assertEq(s.methods[6].outputs.length, 9);
         assertEq(cv.vaultSpecVersion(), "pl-v1");
-        assertEq(cv.version(), "1.0.0");
+        assertEq(cv.version(), "1.1.0");
     }
 
     // ------------------------------------------------------------------
