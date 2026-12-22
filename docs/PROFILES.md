@@ -153,6 +153,13 @@ Creator records:
 - Tenure: from creation or takeover until the next takeover or settlement. A creator's figures use only the time
   inside its tenures. Creator window return: average of its markets' returns over the overlap of window and tenure,
   weighted by each market's time-averaged value during that overlap. Creator drawdown: the worst among them.
+- Creator window return availability (7, 30, 90, 365 days): available only if at least one of the creator's
+  tenures was already running at the start of the window (it began at or before the start and had not ended) and
+  that market's value at the start is known, exactly like the market rule above. Otherwise it is unavailable
+  (`NO_RETURN`), so a creator whose markets are 4 days old has no 7-, 30-, 90- or 365-day return. When it is
+  available, a market whose tenure began inside the window counts from that start. "All" has no such condition:
+  it is the return since the creator's first sample in each market. This rule was fixed before any deployment,
+  so `STATS_VERSION` stays 1.
 - Original creator and current operator are kept separately and never merged.
 - Survival: eligible = markets the account opened that are at least 30 days old or already settled. Survived =
   eligible markets that are still live (under any operator), or that were settled after at least 90 days without
@@ -168,6 +175,9 @@ Creator records:
   undefined, so report `NO_RETURN`.
 - `MarketLens` also returns zero while no price can be read. Such a block is not a value sample. Skip it, and do
   not record a zero.
+- A value read that fails (a provider error, not a missing price) is a gap, never an estimate. The indexer reads it
+  again on later passes, a bounded number of times, and a filled gap gives the same figures as a read that
+  succeeded the first time. A gap that is never filled can make a return unavailable.
 - A return above `type(int32).max` bp cannot be stored. The reporter caps it at `type(int32).max`, and user
   interfaces show it as "more than" that figure.
 - The creator record has no 7-day return field. Pool records carry 7-, 30-, 90-, 365-day and lifetime returns.
