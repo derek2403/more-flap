@@ -21,6 +21,7 @@ dollar side holds MORE's sUSD, staked in the market's StabilityPool.
 | [PROFILES.md](PROFILES.md) | `CreatorDirectory`: profiles, the verified badge, reported statistics (definitions version 1), trust statement | V2 periphery |
 | [ORACLES.md](ORACLES.md) | `MedianFeed`, `ResilientFeed`, `PythFeedAdapter` (not wired into any market) and the checklist before wiring them | V2 price feeds |
 | [BACKTEST.md](BACKTEST.md) | The Mini App's strategy backtest: data source, model, assumptions, tests | V2 Mini App; no contract change |
+| [UPDATE-2026-12-22.md](UPDATE-2026-12-22.md) | Plain summary of the update of 22 December 2026: review fixes, new features, how they were checked | V2 change summary |
 
 When documents disagree, the specs win and the derived document is wrong. A CI test compares the
 shared constants (TEST-PLAN U-X02).

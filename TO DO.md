@@ -1,6 +1,7 @@
 # MORE V2 — TO DO
 
-Hand-off for branch `v2-platform-coin`. It replaces the hand-off written at `32f2195` (committed as `a885011`).
+Hand-off for version 2 on branch `main`. It replaces the hand-off written at `32f2195` (committed as `a885011` on
+`v2-platform-coin`). A plain summary of what this update changed is in `docs/UPDATE-2026-12-22.md`.
 
 ## Status
 

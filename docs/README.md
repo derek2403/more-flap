@@ -6,6 +6,7 @@ Index of the design and research notes for MORE. Start with `SPEC.md`.
 | --- | --- |
 | `SPEC.md` | One-page index of the specification: the documents, decisions and defaults, open questions for Flap. |
 | `SPEC-V2.md` | Version 2 design: one platform coin on Flap, markets opened by staking it (`MarketFactory`, growing opening bond, 16 slots per stock), closing and settlement, fees, campaigns, revenue sharing, founder pay, reserve draws, deploy scripts. |
+| `UPDATE-2026-12-22.md` | Plain summary of the update of 22 December 2026: the review fixes by area, the three new features, what the independent reviews caught, and how to check. |
 | `BRANDING.md` | `MarketBranding`: creator-published market names, images, links and risk level; validation rules, who may write, moderation, what interfaces must always show. |
 | `PROFILES.md` | `CreatorDirectory`: creator profiles, the verified badge, reported statistics and their definitions (version 1), trust statement. |
 | `ORACLES.md` | `MedianFeed`, `ResilientFeed`, `PythFeedAdapter` (not wired into any market): how they behave, and the checklist before wiring them. |

@@ -5,7 +5,7 @@ market takes a whitelisted tokenized stock (a "bStock", for example NVDAB) and s
 **sUSD**, a stock-backed dollar that is staked in the market's StabilityPool, and **xSTOCK**, the leveraged
 side. Actual leverage floats and can cross either rebalance trigger.
 
-## Version 2 (this branch, `v2-platform-coin`)
+## Version 2 (branch `main`, developed on `v2-platform-coin`)
 
 Version 2 replaces the per-market Flap token of version 1 with **one platform coin** on Flap and opens markets
 without a Flap launch:
