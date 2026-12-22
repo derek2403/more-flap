@@ -28,7 +28,7 @@ contract OraclesBSCForkTest is Test {
             vm.skip(true);
             return;
         }
-        pyth = new PythFeedAdapter(PYTH, PYTH_NVDA_USD, 100, "PYTH NVDA/USD");
+        pyth = new PythFeedAdapter(PYTH, PYTH_NVDA_USD, 100, 120, "PYTH NVDA/USD");
     }
 
     function _log(string memory name, address f) internal view {
@@ -49,7 +49,8 @@ contract OraclesBSCForkTest is Test {
     }
 
     /// @dev APRO is the second live NVDAB source on BSC, but it lets only allowlisted contracts read it.
-    ///      An unlisted contract gets "No access", so MedianFeed skips it and refuses with one source.
+    ///      An unlisted contract gets "No access", so MedianFeed cannot use it at any age and refuses with one
+    ///      source.
     ///      When APRO adds MedianFeed to its allowlist, this test fails at the first check: then change it
     ///      to expect two sources.
     function test_fork_atlasPlusApro_needsAllowlist() public {
@@ -60,22 +61,24 @@ contract OraclesBSCForkTest is Test {
         (f[0], f[1]) = (ATLAS_NVDAB_USD, APRO_NVDAB_USD);
         uint256[] memory t = new uint256[](2);
         (t[0], t[1]) = (1 days, 2 hours);
-        MedianFeed m = new MedianFeed("MEDIAN NVDAB/USD", f, t, 2, 200);
+        MedianFeed m = new MedianFeed("MEDIAN NVDAB/USD", f, t, 2, 200, 100);
         vm.expectRevert(abi.encodeWithSelector(MedianFeed.NotEnoughSources.selector, 1, 2));
         m.latestRoundData();
     }
 
-    /// @dev Atlas and Pyth only: Pyth on BSC is stale unless someone pushes updates, so the median refuses.
+    /// @dev Atlas and Pyth only: Pyth on BSC is stale unless someone pushes updates. The adapter refuses a Pyth
+    ///      price older than its own 120 s, so the median has one source at any age and refuses.
     function test_fork_atlasPlusStalePyth_refuses() public {
         address[] memory f = new address[](2);
         (f[0], f[1]) = (ATLAS_NVDAB_USD, address(pyth));
         uint256[] memory t = new uint256[](2);
         (t[0], t[1]) = (1 days, 1 days);
-        MedianFeed m = new MedianFeed("MEDIAN NVDAB/USD", f, t, 2, 200);
-        (bool atlasOk,,) = m.readSource(0);
-        (bool pythOk,,) = m.readSource(1);
-        console2.log("Atlas fresh:", atlasOk);
-        console2.log("Pyth fresh:", pythOk);
+        MedianFeed m = new MedianFeed("MEDIAN NVDAB/USD", f, t, 2, 200, 100);
+        (bool atlasOk, bool atlasLive,,) = m.readSource(0);
+        (bool pythOk,,,) = m.readSource(1);
+        console2.log("Atlas usable:", atlasOk);
+        console2.log("Atlas live:", atlasLive);
+        console2.log("Pyth usable:", pythOk);
         if (!atlasOk || !pythOk) {
             vm.expectRevert();
             m.latestRoundData();
@@ -91,12 +94,18 @@ contract OraclesBSCForkTest is Test {
         (f[0], f[1], f[2]) = (ATLAS_NVDAB_USD, address(pyth), address(third));
         uint256[] memory t = new uint256[](3);
         (t[0], t[1], t[2]) = (1 days, 1 hours, 1 hours);
-        MedianFeed m = new MedianFeed("MEDIAN NVDAB/USD", f, t, 2, 200);
-        (bool atlasOk,,) = m.readSource(0);
-        vm.assume(atlasOk); // Atlas itself is more than a day old: nothing to show
-        (uint256 price,, uint256 used) = m.read();
+        MedianFeed m = new MedianFeed("MEDIAN NVDAB/USD", f, t, 2, 200, 100);
+        (bool atlasOk, bool atlasLive,, uint256 atlasAt) = m.readSource(0);
+        vm.assume(atlasOk && atlasLive); // Atlas itself is more than a day old: nothing to show
+        (uint256 price, uint256 at, uint256 used, bool live) = m.read();
         console2.log("median x1e18:", price);
         console2.log("sources used:", used);
+        assertTrue(live);
+        (bool pythOk,,,) = m.readSource(1);
+        if (!pythOk) {
+            assertEq(used, 2, "stale Pyth is refused by its adapter");
+            assertEq(at, atlasAt, "the older of Atlas and the fresh third source");
+        }
         assertApproxEqRel(price, uint256(atlas), 1e14, "median equals Atlas within 0.01%");
         uint256 g = gasleft();
         m.latestRoundData();
@@ -136,7 +145,7 @@ contract OraclesBSCForkTest is Test {
         (, int256 atlasAnswer,, uint256 atlasAt,) = MockFeed(ATLAS_NVDAB_USD).latestRoundData();
 
         ResilientFeed r = _resilient();
-        (uint256 price, uint256 at, ResilientFeed.Choice c) = r.read();
+        (uint256 price, uint256 at, ResilientFeed.Choice c, bool live) = r.read();
         console2.log("Atlas x1e18:", uint256(atlasAnswer));
         console2.log("APRO x1e18:", uint256(aproAnswer) * 1e10);
         console2.log("APRO age, s:", block.timestamp - aproAt);
@@ -144,7 +153,8 @@ contract OraclesBSCForkTest is Test {
         console2.log("returned age, s:", block.timestamp - at);
         assertEq(uint256(c), uint256(ResilientFeed.Choice.Main));
         assertEq(price, uint256(atlasAnswer), "Atlas's price");
-        assertEq(at, atlasAt, "Atlas's time");
+        // Live tier: Atlas's time. Otherwise (APRO or Atlas past its max age) the older of the two.
+        assertEq(at, live ? atlasAt : (atlasAt < aproAt ? atlasAt : aproAt), "honest time");
         uint256 g = gasleft();
         r.latestRoundData();
         console2.log("gas for one read:", g - gasleft());
@@ -183,11 +193,13 @@ contract OraclesBSCForkTest is Test {
     /// @dev Today, without APRO access: rule 3 checks Atlas against Chainlink and returns Atlas.
     function test_fork_full_today_atlasCheckedByChainlink() public {
         ResilientFeed r = _full();
-        (uint256 price, uint256 at, ResilientFeed.Choice c) = r.read();
+        (uint256 price, uint256 at, ResilientFeed.Choice c, bool live) = r.read();
         (, int256 atlas,, uint256 atlasAt,) = MockFeed(ATLAS_NVDAB_USD).latestRoundData();
+        (,,, uint256 clAt,) = MockFeed(CHAINLINK_NVDA_USD).latestRoundData();
         assertEq(uint256(c), uint256(ResilientFeed.Choice.MainCheckedByFallback), "APRO blocked: rule 3");
         assertEq(price, uint256(atlas));
-        assertEq(at, atlasAt);
+        assertEq(at, live ? atlasAt : (atlasAt < clAt ? atlasAt : clAt), "honest time");
+        console2.log("live tier:", live);
         console2.log("returned x1e18 (Atlas):", price);
     }
 
@@ -195,7 +207,7 @@ contract OraclesBSCForkTest is Test {
     function test_fork_full_withApro_rule1() public {
         _allowApro();
         ResilientFeed r = _full();
-        (,, ResilientFeed.Choice c) = r.read();
+        (,, ResilientFeed.Choice c,) = r.read();
         assertEq(uint256(c), uint256(ResilientFeed.Choice.Main));
     }
 
@@ -204,7 +216,7 @@ contract OraclesBSCForkTest is Test {
         _allowApro();
         vm.mockCallRevert(ATLAS_NVDAB_USD, abi.encodeWithSignature("latestRoundData()"), "down");
         ResilientFeed r = _full();
-        (uint256 price,, ResilientFeed.Choice c) = r.read();
+        (uint256 price,, ResilientFeed.Choice c,) = r.read();
         (, int256 cl,,,) = MockFeed(CHAINLINK_NVDA_USD).latestRoundData();
         assertEq(uint256(c), uint256(ResilientFeed.Choice.Fallback));
         assertEq(price, uint256(cl) * 1e10);

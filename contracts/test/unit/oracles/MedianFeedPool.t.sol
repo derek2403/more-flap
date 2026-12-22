@@ -21,7 +21,7 @@ contract MedianFeedPoolTest is CoreFixture {
         (f[0], f[1], f[2]) = (address(feed), address(b), address(c));
         uint256[] memory t = new uint256[](3);
         (t[0], t[1], t[2]) = (1 days, 1 days, 1 days);
-        median = new MedianFeed("MEDIAN mNVDAB/USD", f, t, 2, 200);
+        median = new MedianFeed("MEDIAN mNVDAB/USD", f, t, 2, 200, 100);
         // The switch goes through the timelock in production.
         vm.prank(address(timelock));
         risk.setFeed(address(stock), address(median), false);
@@ -59,14 +59,20 @@ contract MedianFeedPoolTest is CoreFixture {
         pool.mintDollar(1e18, 0, alice);
     }
 
+    /// @dev All three sources are live (1 day max age), so the answer is as old as the oldest of them.
+    ///      Refreshing one lagging source is not enough while another still lags.
     function test_mint_coreAgeCheckStillApplies() public {
         _fund(alice, 10e18, address(pool));
         vm.warp(block.timestamp + 121);
-        feed.pushPrice(int256(P0)); // only one source is fresh; the second newest is 121 s old
+        feed.pushPrice(int256(P0)); // only one source is fresh; the other two are 121 s old
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(OracleLib.StalePrice.selector, 121, 120));
         pool.mintDollar(1e18, 0, alice);
         b.pushPrice(int256(P0 / 1e10));
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(OracleLib.StalePrice.selector, 121, 120));
+        pool.mintDollar(1e18, 0, alice);
+        c.pushPrice(int256(P0 / 1e10));
         vm.prank(alice);
         pool.mintDollar(1e18, 0, alice);
     }

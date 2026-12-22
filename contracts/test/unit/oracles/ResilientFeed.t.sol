@@ -29,7 +29,7 @@ contract ResilientFeedTest is Test {
     }
 
     function _read(ResilientFeed f) internal view returns (uint256 price, uint256 at, ResilientFeed.Choice c) {
-        return f.read();
+        (price, at, c,) = f.read();
     }
 
     function _down(MockFeed f) internal {
@@ -64,6 +64,13 @@ contract ResilientFeedTest is Test {
         new ResilientFeed("R", address(atlas), address(apro), address(0), t, 0.95e18, 1e18); // upper not above 1
         vm.expectRevert(ResilientFeed.BadConfig.selector);
         new ResilientFeed("R", address(atlas), address(apro), address(0), t, 0.95e18, 1.21e18); // upper too wide
+        vm.expectRevert(ResilientFeed.BadConfig.selector);
+        new ResilientFeed(
+            "R", address(atlas), address(apro), address(0), [uint256(1 days), 1 days + 1, 0], 0.95e18, 1.05e18
+        ); // pivot max age above MAX_PIVOT_AGE
+        new ResilientFeed(
+            "R", address(atlas), address(apro), address(0), [uint256(1 days), 1 days, 0], 0.95e18, 1.05e18
+        );
     }
 
     function test_agrees_boundsAreInclusive() public view {
@@ -101,11 +108,16 @@ contract ResilientFeedTest is Test {
         noFb.latestRoundData();
     }
 
-    function test_noFallback_pivotStale_reverts() public {
+    /// @dev Formerly reverted. A pivot past its max age still checks main, but the answer then carries the
+    ///      pivot's time, so the pool's 120 s rule refuses it for mints.
+    function test_noFallback_pivotStale_reportsThePivotTime() public {
         vm.warp(T0 + 2 hours + 1);
         atlas.pushPrice(134e18);
-        vm.expectRevert(abi.encodeWithSelector(ResilientFeed.NoValidPrice.selector, true, false, false));
-        noFb.latestRoundData();
+        (uint256 p, uint256 at, ResilientFeed.Choice c, bool live) = noFb.read();
+        assertEq(p, 134e18, "main's price");
+        assertEq(at, T0, "the stale pivot's time");
+        assertEq(uint256(c), uint256(ResilientFeed.Choice.Main));
+        assertFalse(live);
     }
 
     function test_noFallback_mainDown_reverts() public {
@@ -163,7 +175,7 @@ contract ResilientFeedTest is Test {
         if (!mainUp) _down(atlas);
         if (!pivotUp) _down(apro);
         if (!fbUp) _down(fb);
-        try withFb.read() returns (uint256 price, uint256, ResilientFeed.Choice c) {
+        try withFb.read() returns (uint256 price, uint256, ResilientFeed.Choice c, bool) {
             if (c == ResilientFeed.Choice.Main) {
                 assertEq(price, uint256(m) * 1e10);
                 assertTrue(withFb.agrees(price, uint256(p) * 1e10));
