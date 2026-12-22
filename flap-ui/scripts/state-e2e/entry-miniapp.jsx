@@ -8,8 +8,8 @@ import messages from "more:i18n";
 import manifest from "more:manifest";
 import { MiniAppContext, MiniAppRoutingContext } from "more:runtime-store";
 import { encodeErrorResult } from "viem";
-import { coinFactoryAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi, revenueAbi, settlementVaultAbi } from "more:abi";
-import { FIXTURES, FLOWS, ME, POOL as FIXTURE_POOL, makeWorld, read, resolve } from "more:fixtures";
+import { brandingAbi, coinFactoryAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi, revenueAbi, settlementVaultAbi } from "more:abi";
+import { FIXTURES, FLOWS, ME, POOL as FIXTURE_POOL, makeWorld, read, readText, resolve, uploadedTextCid, UPLOADED_IMAGE } from "more:fixtures";
 import { later, makeI18n, makeWallet, never, notify, recorder, rejection } from "./host-common.mjs";
 
 const spec = globalThis.__MORE_CASE__;
@@ -20,7 +20,7 @@ fixture.setup?.(world);
 
 const ROOTS = new Map([
   [revenueAbi, "revenue"], [registryAbi, "registry"], [lensAbi, "lens"], [gatewayAbi, "gateway"], [marketFactoryAbi, "marketFactory"], [settlementVaultAbi, "settlementVault"],
-  [coinFactoryAbi, "coinFactory"], [coinVaultFactoryAbi, "vaultFactory"],
+  [coinFactoryAbi, "coinFactory"], [coinVaultFactoryAbi, "vaultFactory"], [brandingAbi, "branding"],
 ]);
 const i18n = makeI18n(messages, spec.locale, manifest.i18n?.[0] ?? "zh");
 const wallet = makeWallet(fixture.wallet, ME, note);
@@ -91,13 +91,34 @@ const sdk = {
     // An approval counts for that token handle only; the call to the market factory records the market it opens.
     if (request.functionName === "approve") world.allowed[request.contract.id] = request.args[1];
     if (request.functionName === "createRange") world.created = fixtureOpenedPool;
+    // A published or cleared branding is what the next read returns.
+    if (request.functionName === "setBranding" || request.functionName === "clearBranding") {
+      const pool = String(request.args[0]).toLowerCase();
+      const version = (world.brandings[pool]?.version ?? 0) + 1;
+      const branding = request.functionName === "setBranding" ? request.args[1]
+        : { name: "", logo: "", banner: "", description: "", strategy: "", links: [], risk: 0 };
+      world.brandings[pool] = { branding, author: ME, updatedAt: world.now, version, current: true, hidden: false };
+    }
     return `0x${"ab".repeat(32)}`;
   },
   async waitForTx(hash) { note("waitForTx", null, [hash]); return later({ status: "success", transactionHash: hash }); },
-  async uploadImage() { return { cid: "bafytestimage", uri: "ipfs://bafytestimage", gatewayUrl: "" }; },
+  // Uploads: recorded, optionally failing with a MediaUploadError code; no real upload is made.
+  async uploadImage(file) {
+    note("uploadImage", null, [file.type, file.size]);
+    if (world.uploadFail) throw Object.assign(new Error("mock: upload failed"), { code: world.uploadFail });
+    return later({ cid: UPLOADED_IMAGE, uri: `ipfs://${UPLOADED_IMAGE}`, gatewayUrl: "" }, 60);
+  },
+  async uploadText(text) {
+    note("uploadText", null, [text]);
+    if (world.textUploadFail) throw Object.assign(new Error("mock: upload failed"), { code: world.textUploadFail });
+    const cid = uploadedTextCid(world.uploads = (world.uploads ?? 0) + 1);
+    world.texts[cid] = text;
+    return later({ cid, uri: `ipfs://${cid}`, gatewayUrl: "" }, 60);
+  },
+  readIpfsText: (cid) => readText(world, cid),
 };
 
-const runtime = { forChain: () => sdk, i18n, notify };
+const runtime = { forChain: () => sdk, i18n, notify, readIpfsText: (cid) => readText(world, cid) };
 
 let snapshot = snap(fixture.path);
 const listeners = new Set();

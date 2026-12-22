@@ -6,7 +6,8 @@
 // World reads are addressed by target: the fixed roots by ABI ("registry", "lens", "gateway", "marketFactory",
 // "settlementVault", "coinFactory", "vaultFactory") and the resolved contracts by resolver handle ("coin-launcher",
 // "coin-vault", "stock", "leverage-token", "dollar-token", "listed-stock", "market-coin", "stability-pool",
-// "revenue-treasury") with the resolver argument. Every read the component makes must be answered here; an unknown
+// "revenue-treasury") with the resolver argument, and the branding root ("branding"). IPFS texts come from `w.texts`
+// (readText); IPFS images are served by the runner (a CID containing "broken" fails). Every read the component makes must be answered here; an unknown
 // read throws, which the component shows as "Could not load" and the check then fails.
 
 const E18 = 10n ** 18n;
@@ -33,6 +34,25 @@ export const MAX_AGE = (1n << 256n) - 1n;
 /** The coin stake a new market needs (MarketFactory.launchStake). */
 export const STAKE = 1_000_000n * E18;
 const OTHER = addr("e7");
+export { OTHER };
+
+// ---- market branding: CIDs (valid for IMarketBranding and for the runtime's IpfsImage/IpfsText) and a sample record ----
+const cidOf = (word) => `bafkrei${word}${"a".repeat(53 - word.length)}`;
+export const LOGO_CID = cidOf("logo");
+export const BANNER_CID = cidOf("banner");
+export const BROKEN_CID = cidOf("broken");
+export const DESC_CID = cidOf("desc");
+export const STRAT_CID = cidOf("strat");
+/** What the mock uploads return: one image CID, and a new text CID per uploadText call (n = 1, 2, ...). */
+export const UPLOADED_IMAGE = cidOf("upimage");
+export const uploadedTextCid = (n) => cidOf(`uptext${String.fromCharCode(97 + n)}`);
+export const BRAND_NAME = "Steady NVDA Range";
+const DESC_TEXT = "Steady NVDA exposure between 1.85x and 2.1x.";
+const STRAT_TEXT = "The range is narrow, so the pool trades only on larger moves.";
+export const SAMPLE_BRAND = { name: BRAND_NAME, logo: LOGO_CID, banner: BANNER_CID, description: DESC_CID, strategy: STRAT_CID,
+  links: ["https://example.org/steady", "https://example.org/strategy"], risk: 3 };
+const EMPTY_RECORD = { branding: { name: "", logo: "", banner: "", description: "", strategy: "", links: [], risk: 0 }, author: NATIVE, updatedAt: 0n,
+  version: 0, current: false, hidden: false };
 
 /** Two markets: NVDA at 2x (the one the market page tests use) and TSLA at 1.5x. */
 const MARKETS = [
@@ -122,7 +142,17 @@ export function makeWorld(nowSeconds) {
     lens: { allowed: {}, hang: new Set(), fail: new Set() },
     hangAll: false,
     failAll: false,
+    // MarketBranding records by pool, IPFS texts by CID, and the CIDs whose text read fails.
+    brandings: {},
+    texts: { [DESC_CID]: DESC_TEXT, [STRAT_CID]: STRAT_TEXT },
+    textFail: new Set(),
   };
+}
+
+/** sdk.readIpfsText / the runtime reader: the stored text, or a failure. */
+export function readText(w, cid) {
+  if (w.textFail.has(cid) || w.texts[cid] === undefined) return Promise.reject(new Error("mock: ipfs text unavailable"));
+  return new Promise((resolve) => { setTimeout(() => resolve(w.texts[cid]), 20); });
 }
 
 const marketAt = (w, pool) => w.markets.find((m) => m.pool.toLowerCase() === String(pool).toLowerCase());
@@ -160,6 +190,13 @@ export function read(w, target, key, fn, args = []) {
   if (target === "revenue-treasury" && fn === "revenueDistributor") {
     if (w.treasuryFail) throw new Error("mock: treasury read failed");
     return w.revenueOff ? OTHER : REVENUE;
+  }
+  if (target === "branding") {
+    if (w.brandFail) throw new Error("mock: branding read failed");
+    const recordOf = (pool) => w.brandings[String(pool).toLowerCase()] ?? EMPTY_RECORD;
+    if (fn === "factory") return w.brandFactory ?? FACTORY;
+    if (fn === "brandingOf") return recordOf(args[0]);
+    if (fn === "brandingsOf") return args[0].map(recordOf);
   }
   if (target === "registry") {
     if (fn === "tradeFee") return w.fees?.[String(args[0]).toLowerCase()] ?? (w.custom ? [15, 13] : [30, 10]);
@@ -339,6 +376,26 @@ const ALL_PAGES = { wait: 1_500 };
 const notice = (w, at) => { w.custom = true; me(w); w.notice = [5, at]; w.pendingStaker = 16; };
 /** A running creator-funded campaign: 300,000 MORE over 30 days, one day in. */
 const campaign = (w, sponsor = ME) => { w.campaign = [sponsor, 300_000n * E18, w.now - DAYS, w.now + 29n * DAYS, 0n]; };
+/** Market i branded by its current creator (current, not hidden); `rec` overrides record fields (hidden, current, author). */
+const branded = (w, i = 0, patch = {}, rec = {}) => {
+  const m = w.markets[i];
+  w.brandings[m.pool.toLowerCase()] = { branding: { ...SAMPLE_BRAND, ...patch }, author: m.info.creator, updatedAt: w.now - 3_600n, version: 1,
+    current: true, hidden: false, ...rec };
+};
+/** The longest branding the contract accepts (48-byte name, four 128-byte links) and a 22,000-character description. */
+const LONG_CID = cidOf("long");
+const longBrand = (w) => {
+  w.texts[LONG_CID] = "A long creator text without much structure. ".repeat(500);
+  branded(w, 0, { name: "W".repeat(48), description: LONG_CID, links: [1, 2, 3, 4].map((n) => `https://example.org/${String(n).repeat(108)}`) });
+};
+const EDITOR = `${MARKET}/branding`;
+const NAME = 'input[data-brand-field="name"]';
+const DESC = 'textarea[data-brand-field="description"]';
+const LINK = 'input[data-brand-field="link"]';
+const FILE = 'input[type="file"]';
+const PNG_FILE = { name: "logo.png", mimeType: "image/png", size: 2_000 };
+/** Time for IPFS images (and their gateway fallbacks) to load or fail. */
+const IMAGE_WAIT = { wait: 900 };
 
 export const FIXTURES = [
   { name: "home-live", path: "/", wallet: "guest",
@@ -615,6 +672,98 @@ export const FIXTURES = [
     expect: { texts: ["member.inactive", "member.inactiveNote", "member.activeOnly"], absentTexts: ["load.error"] } },
   { name: "me-member-unknown", path: "/me", wallet: "connected", setup: (w) => { w.treasuryFail = true; },
     expect: { texts: ["member.unknown", "member.title"], absentTexts: ["load.error", "member.inactiveNote"] } },
+
+  // ---- market branding on cards: shown only when current, not hidden, by the current creator; facts always shown ----
+  { name: "home-branded", path: "/", wallet: "guest", setup: (w) => branded(w), steps: [IMAGE_WAIT],
+    expect: { texts: ["brand.byCreator", "brand.notChecked", "brand.riskCard", "fee.parts", "addr.pool"], enabled: [["brand.trade", 0], ["brand.stake", 0]],
+      selectors: ['[data-brand="card"]', '[data-brand-image="shown"]'], raw: { present: [BRAND_NAME, POOL, "xNVDA · sUSD", "mNVDAB"] } } },
+  { name: "home-unbranded", path: "/", wallet: "guest",
+    expect: { texts: ["fee.parts", "addr.pool"], absentTexts: ["brand.byCreator"], enabled: [["brand.trade", 0], ["brand.stake", 0]],
+      raw: { present: [POOL, POOL2, "xTSLA · sUSD", "xNVDA · sUSD"], absent: [BRAND_NAME] } } },
+  { name: "home-brand-hidden", path: "/", wallet: "guest", setup: (w) => branded(w, 0, {}, { hidden: true }),
+    expect: { absentTexts: ["brand.byCreator"], raw: { present: ["mNVDAB", POOL], absent: [BRAND_NAME] } } },
+  // After a takeover the old record is not current and the card falls back to the generated label.
+  { name: "home-brand-not-current", path: "/", wallet: "guest", setup: (w) => branded(w, 0, {}, { current: false }),
+    expect: { absentTexts: ["brand.byCreator"], raw: { present: ["mNVDAB"], absent: [BRAND_NAME] } } },
+  { name: "home-brand-other-author", path: "/", wallet: "guest", setup: (w) => branded(w, 0, {}, { author: ME }),
+    expect: { absentTexts: ["brand.byCreator"], raw: { absent: [BRAND_NAME] } } },
+  { name: "home-brand-other-factory", path: "/", wallet: "guest", setup: (w) => { branded(w); w.brandFactory = OTHER; },
+    expect: { absentTexts: ["brand.byCreator"], raw: { absent: [BRAND_NAME] } } },
+  { name: "home-brand-read-failed", path: "/", wallet: "guest", setup: (w) => { branded(w); w.brandFail = true; },
+    expect: { texts: ["stat.leverageNow", "chip.open", "fee.parts"], absentTexts: ["brand.byCreator", "load.error"], raw: { absent: [BRAND_NAME] } } },
+  { name: "home-brand-broken-logo", path: "/", wallet: "guest", setup: (w) => branded(w, 0, { logo: BROKEN_CID }), steps: [IMAGE_WAIT],
+    expect: { texts: ["brand.byCreator"], selectors: ['[data-brand-image="failed"]'], raw: { present: [BRAND_NAME] } } },
+
+  // ---- market branding on the market page ----
+  { name: "market-branded", path: MARKET, wallet: "connected", setup: (w) => branded(w), steps: [IMAGE_WAIT],
+    expect: { texts: ["brand.byCreator", "brand.notChecked", "brand.risk", "brand.description", "brand.strategy", "brand.links", "addr.pool",
+      "create.effective", "fee.staker", "fee.platform", "stat.leverageNow", "close.creator"],
+    enabled: ["brand.trade", "brand.stake", "creator.view"], absent: ["brand.add", "brand.edit"],
+    selectors: ['[data-brand="claims"]', '[data-flap-ipfs-text-state="ready"]', '[data-brand-image="shown"]'],
+    raw: { present: [BRAND_NAME, "Steady NVDA exposure between 1.85x and 2.1x.", "https://example.org/steady", "xNVDA · sUSD", POOL] } } },
+  { name: "market-brand-text-failed", path: MARKET, wallet: "connected", setup: (w) => { branded(w); w.textFail.add(DESC_CID); }, steps: [{ wait: 300 }],
+    expect: { texts: ["brand.textFallback", "brand.strategy"], selectors: ['[data-flap-ipfs-text-state="error"]'], absentTexts: ["load.error"] } },
+  { name: "market-brand-broken-images", path: MARKET, wallet: "connected", setup: (w) => branded(w, 0, { logo: BROKEN_CID, banner: BROKEN_CID }),
+    steps: [IMAGE_WAIT], expect: { texts: ["brand.byCreator"], selectors: ['[data-brand-image="failed"]'], raw: { present: [BRAND_NAME] } } },
+  // The longest name and links the contract accepts and a very long text keep the layout inside the screen.
+  { name: "market-brand-long", path: MARKET, wallet: "connected", setup: longBrand, steps: [IMAGE_WAIT],
+    expect: { texts: ["brand.description", "brand.links"], raw: { present: ["WWWWWWWWWWWWWWWWWWWW", "A long creator text"] } } },
+  { name: "market-brand-hidden", path: MARKET, wallet: "connected", setup: (w) => branded(w, 0, {}, { hidden: true }),
+    expect: { texts: ["stat.leverageNow"], absentTexts: ["brand.byCreator"], raw: { absent: [BRAND_NAME] } } },
+  // The new creator after a takeover sees no old branding and may add its own.
+  { name: "market-brand-takeover", path: MARKET, wallet: "connected", setup: (w) => { me(w); branded(w, 0, {}, { author: OTHER, current: false }); },
+    expect: { absentTexts: ["brand.byCreator"], enabled: ["brand.add"], absent: ["brand.edit"], raw: { absent: [BRAND_NAME] } } },
+  { name: "market-brand-owner", path: MARKET, wallet: "connected", setup: (w) => { me(w); branded(w); },
+    expect: { texts: ["brand.byCreator"], enabled: ["brand.edit"], absent: ["brand.add"] } },
+  { name: "market-brand-read-failed", path: MARKET, wallet: "connected", setup: (w) => { branded(w); w.brandFail = true; },
+    expect: { texts: ["stat.leverageNow", "about.dollar"], absentTexts: ["brand.byCreator", "load.error"] } },
+  { name: "market-brand-closing", path: MARKET, wallet: "connected", setup: (w) => { branded(w); closing(w); },
+    expect: { texts: ["brand.byCreator", "state.closing"], absent: ["brand.trade", "brand.stake"] } },
+
+  // ---- the branding editor: who may edit, prefill, notices, invalid input, failed upload, preview ----
+  { name: "brand-editor", path: EDITOR, wallet: "connected", setup: me,
+    expect: { texts: ["brand.title", "brand.intro", "brand.name", "brand.logo", "brand.banner", "brand.description", "brand.strategy", "brand.links",
+      "brand.risk", "brand.riskHint", "brand.imageHint", "brand.linksHint", "brand.emptyNote", "addr.pool"],
+    disabled: ["brand.preview", "brand.uploadLogo", "brand.uploadBanner"], absent: ["brand.clear"], raw: { present: [POOL, "mNVDAB"] } } },
+  { name: "brand-editor-prefilled", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); }, steps: [IMAGE_WAIT],
+    expect: { enabled: ["brand.preview", "brand.clear", "brand.removeLogo", "brand.removeBanner"], absentTexts: ["brand.emptyNote", "brand.oldNote", "brand.hiddenNote"],
+      selectors: ['[data-brand-image="shown"]', `input[data-brand-field="name"][value="${BRAND_NAME}"]`] } },
+  { name: "brand-editor-not-creator", path: EDITOR, wallet: "connected", expect: { texts: ["brand.onlyCreator"], absent: ["brand.preview"] } },
+  { name: "brand-editor-guest", path: EDITOR, wallet: "guest", setup: me, expect: { texts: ["wallet.needed", "brand.onlyCreator"], absent: ["brand.preview"] } },
+  { name: "brand-editor-settled", path: EDITOR, wallet: "connected", setup: (w) => { me(w); settled(w); },
+    expect: { texts: ["brand.settled"], absent: ["brand.preview"] } },
+  { name: "brand-editor-hidden", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w, 0, {}, { hidden: true }); },
+    expect: { texts: ["brand.hiddenNote"], enabled: ["brand.preview"] } },
+  { name: "brand-editor-after-takeover", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w, 0, {}, { author: OTHER, current: false }); },
+    expect: { texts: ["brand.oldNote", "brand.emptyNote"], disabled: ["brand.preview"], absent: ["brand.clear"] } },
+  { name: "brand-editor-text-read-failed", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); w.textFail.add(DESC_CID); },
+    steps: [{ wait: 300 }], expect: { texts: ["brand.textReadFailed"], enabled: ["brand.preview"] } },
+  { name: "brand-editor-read-failed", path: EDITOR, wallet: "connected", setup: (w) => { me(w); w.brandFail = true; },
+    expect: { texts: ["brand.readFailed", "brand.name"], absentTexts: ["load.error"] } },
+  { name: "brand-editor-other-factory", path: EDITOR, wallet: "connected", setup: (w) => { me(w); w.brandFactory = OTHER; },
+    expect: { texts: ["brand.unavailable"], absent: ["brand.preview"] } },
+  { name: "brand-editor-not-found", path: `/market/${addr("99")}/branding`, wallet: "connected", expect: { texts: ["load.notFound"], absent: ["brand.preview"] } },
+  { name: "brand-editor-invalid", path: EDITOR, wallet: "connected", setup: me,
+    steps: [{ fill: [NAME, 0, "Bad\u202Ename"] }, { fill: [LINK, 0, "http://example.org"] }, { fill: [DESC, 0, "x".repeat(2_001)] }],
+    expect: { texts: ["brand.nameChars", "brand.linkBad", "brand.textLong"], disabled: ["brand.preview"] } },
+  { name: "brand-editor-upload-failed", path: EDITOR, wallet: "connected", setup: (w) => { me(w); w.uploadFail = "UPLOAD_RATE_LIMITED"; },
+    steps: [{ file: [FILE, 0, PNG_FILE] }, { click: "brand.uploadLogo" }, { wait: 300 }],
+    expect: { texts: ["brand.upRate"], enabled: ["brand.uploadLogo"], absent: ["brand.removeLogo"] } },
+  { name: "brand-editor-preview", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); },
+    steps: [{ wait: 300 }, { click: "brand.preview" }, IMAGE_WAIT],
+    expect: { texts: ["brand.previewTitle", "brand.previewNote", "brand.factsTitle", "brand.byCreator", "brand.description", "brand.strategy"],
+      enabled: ["brand.publish", "brand.backToEdit"], raw: { present: [BRAND_NAME, "Steady NVDA exposure between 1.85x and 2.1x.", POOL] } } },
+
+  // ---- `/creator/<address>`: the markets a wallet runs now, with their branding ----
+  { name: "creator-page", path: `/creator/${ME}`, wallet: "connected", setup: (w) => branded(w, 1, { name: "My TSLA Range" }), steps: [IMAGE_WAIT],
+    expect: { texts: ["creator.title", "creator.wallet", "creator.about", "creator.you", "brand.byCreator"], absentTexts: ["creator.none"],
+      enabled: [["brand.trade", 0], ["brand.stake", 0]], raw: { present: [ME, "My TSLA Range", "mTSLAB", POOL2], absent: ["mNVDAB"] } } },
+  { name: "creator-page-none", path: `/creator/${addr("99")}`, wallet: "guest",
+    expect: { texts: ["creator.none", "creator.wallet"], absentTexts: ["creator.you", "load.error"] } },
+  // A creator whose only market is on a later registry page.
+  { name: "creator-page-many", path: `/creator/${ME}`, wallet: "guest",
+    setup: (w) => { many(w, 118); w.markets[1].info.creator = OTHER; w.markets[DEEP].info.creator = ME; }, steps: [ALL_PAGES],
+    expect: { absentTexts: ["creator.none", "list.loading"], raw: { present: [extraAddr("7a", DEEP - 1)], absent: [POOL2] } } },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -938,4 +1087,62 @@ export const FLOWS = [
   { name: "member-stake-inactive", path: "/me", wallet: "connected", setup: (w) => { w.revenueOff = true; w.member = 10_000n * E18; },
     steps: [{ fill: ['input[placeholder="10000"]', 0, "10"] }, { wait: 100 }], expect: { disabled: ["member.add"], enabled: ["member.remove"] },
     noCalls: ["simulateContract"] },
+
+  // ---- market branding: publish (texts uploaded on Publish, images on Upload), keep unchanged CIDs, clear ----
+  { name: "brand-publish", path: EDITOR, wallet: "connected", setup: me,
+    steps: [{ fill: [NAME, 0, "My Range"] }, { fill: [DESC, 0, "Hello"] }, { fill: [LINK, 0, "https://example.org/a"] }, { click: "3" },
+      { click: "brand.preview" }, { wait: 200 }, { click: "brand.publish" }, { wait: 800 }],
+    calls: [["uploadText", null, ["Hello"]], ["simulateContract", "setBranding", [POOL, { name: "My Range", logo: "", banner: "", description: uploadedTextCid(1),
+      strategy: "", links: ["https://example.org/a"], risk: 3 }]], ["writeContract", "setBranding"], ["waitForTx"]],
+    noCalls: ["uploadImage"], expect: { texts: ["tx.success"] } },
+  { name: "brand-upload-logo", path: EDITOR, wallet: "connected", setup: me,
+    steps: [{ file: [FILE, 0, PNG_FILE] }, { click: "brand.uploadLogo" }, { wait: 400 }, { click: "brand.preview" }, { wait: 200 }, { click: "brand.publish" },
+      { wait: 800 }],
+    calls: [["uploadImage", null, ["image/png", "2000"]], ["simulateContract", "setBranding", [POOL, { name: "", logo: UPLOADED_IMAGE, banner: "",
+      description: "", strategy: "", links: [], risk: 0 }]]],
+    noCalls: ["uploadText"], expect: { texts: ["tx.success"], selectors: ['[data-brand-image="shown"]'] } },
+  { name: "brand-file-type", path: EDITOR, wallet: "connected", setup: me,
+    steps: [{ file: [FILE, 0, { name: "logo.svg", mimeType: "image/svg+xml", size: 500 }] }, { wait: 100 }],
+    expect: { texts: ["brand.upType"], disabled: ["brand.uploadLogo"] }, noCalls: ["uploadImage"] },
+  { name: "brand-file-too-large", path: EDITOR, wallet: "connected", setup: me,
+    steps: [{ file: [FILE, 1, { name: "banner.png", mimeType: "image/png", size: 3 * 1024 * 1024 + 1 }] }, { wait: 100 }],
+    expect: { texts: ["brand.upTooLarge"], disabled: ["brand.uploadBanner"] }, noCalls: ["uploadImage"] },
+  // 17 Chinese characters are 51 UTF-8 bytes: over the 48-byte limit although only 17 characters long.
+  { name: "brand-name-too-long", path: EDITOR, wallet: "connected", setup: me, steps: [{ fill: [NAME, 0, "杠".repeat(17)] }, { wait: 100 }],
+    expect: { texts: ["brand.nameLong"], disabled: ["brand.preview"] } },
+  { name: "brand-link-credentials", path: EDITOR, wallet: "connected", setup: me, steps: [{ fill: [LINK, 0, "https://user:pw@example.org"] }, { wait: 100 }],
+    expect: { texts: ["brand.linkBad"], disabled: ["brand.preview"] } },
+  { name: "brand-text-upload-failed", path: EDITOR, wallet: "connected", setup: (w) => { me(w); w.textUploadFail = "UPLOAD_PIN_FAILED"; },
+    steps: [{ fill: [DESC, 0, "Hello"] }, { click: "brand.preview" }, { wait: 200 }, { click: "brand.publish" }, { wait: 500 }],
+    expect: { texts: ["brand.textUploadFailed"], enabled: ["brand.publish"] }, noCalls: ["simulateContract", "writeContract"] },
+  { name: "brand-publish-revert", path: EDITOR, wallet: "connected", setup: (w) => { me(w); w.revert = "BadLink"; },
+    steps: [{ fill: [NAME, 0, "X"] }, { click: "brand.preview" }, { wait: 200 }, { click: "brand.publish" }, { wait: 500 }],
+    expect: { texts: ["err.badLink"], raw: { absent: ["BadLink"] } } },
+  // Publishing again without edits sends the same CIDs and uploads nothing.
+  { name: "brand-unchanged", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); },
+    steps: [{ wait: 300 }, { click: "brand.preview" }, { wait: 200 }, { click: "brand.publish" }, { wait: 800 }],
+    calls: [["simulateContract", "setBranding", [POOL, SAMPLE_BRAND]]], noCalls: ["uploadText", "uploadImage"] },
+  { name: "brand-edit-text", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); },
+    steps: [{ wait: 300 }, { fill: [DESC, 0, "New text"] }, { click: "brand.preview" }, { wait: 200 }, { click: "brand.publish" }, { wait: 800 }],
+    calls: [["uploadText", null, ["New text"]], ["simulateContract", "setBranding", [POOL, { ...SAMPLE_BRAND, description: uploadedTextCid(1) }]]] },
+  { name: "brand-clear", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); },
+    steps: [{ wait: 300 }, { click: "brand.clear" }, { wait: 500 }],
+    calls: [["simulateContract", "clearBranding", [POOL]], ["writeContract", "clearBranding"]], expect: { texts: ["tx.success", "brand.emptyNote"] } },
+  { name: "brand-back-to-edit", path: EDITOR, wallet: "connected", setup: me,
+    steps: [{ fill: [NAME, 0, "X"] }, { click: "brand.preview" }, { wait: 100 }, { click: "brand.backToEdit" }, { wait: 100 }],
+    expect: { enabled: ["brand.preview"], absentTexts: ["brand.previewNote"] }, noCalls: ["uploadText", "simulateContract"] },
+
+  // ---- Trade and Stake from cards and the branding box; creator pages ----
+  { name: "card-stake", path: "/", wallet: "connected", steps: [{ wait: 300 }, { click: ["brand.stake", 0] }, { wait: 500 }],
+    calls: [["push", `/market/${POOL2}?do=stake`]], expect: { texts: ["about.stake"] } },
+  { name: "card-trade", path: "/", wallet: "connected", steps: [{ wait: 300 }, { click: ["brand.trade", 0] }, { wait: 500 }],
+    calls: [["push", `/market/${POOL2}`]], expect: { texts: ["about.dollar"] } },
+  { name: "market-brand-stake", path: MARKET, wallet: "connected", setup: (w) => branded(w), steps: [{ click: "brand.stake" }, { wait: 300 }],
+    expect: { texts: ["about.stake"] } },
+  { name: "route-creator", path: MARKET, wallet: "guest", steps: [{ click: "creator.view" }, { wait: 500 }],
+    calls: [["push", `/creator/${OTHER}`]], expect: { texts: ["creator.title", "creator.wallet"] } },
+  { name: "route-brand-editor", path: MARKET, wallet: "connected", setup: me, steps: [{ click: "brand.add" }, { wait: 400 }],
+    calls: [["push", EDITOR]], expect: { texts: ["brand.title"] } },
+  { name: "me-creator-link", path: "/me", wallet: "connected", steps: [{ click: "creator.mine" }, { wait: 500 }],
+    calls: [["push", `/creator/${ME}`]], expect: { texts: ["creator.you"] } },
 ];

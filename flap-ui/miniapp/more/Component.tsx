@@ -1,6 +1,6 @@
 "use client";
 // MORE Mini App (Flap App v2, MORE v2): markets, opening and closing a market, deposit and withdraw, settlement claims,
-// rewards, the MORE coin sale, my positions, guide.
+// rewards, the MORE coin sale, my positions, creator pages, optional creator branding of a market, guide.
 // Contract signatures are in ./VaultABI, generated from the compiled contracts by flap-ui/scripts/gen-ui-abis.mjs.
 // Every market write goes through MoreGateway; opening, closing and settling go through MarketFactory, claims after a
 // settlement through SettlementVault; the sale goes through the coin launcher and drip/cycle through the coin vault.
@@ -9,10 +9,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { decodeErrorResult, formatUnits, isAddress, parseUnits, toFunctionSelector, zeroAddress, type Abi, type Address, type Hex } from "viem";
 import { erc20Abi, getTxErrorKind, useFlapSdk, useMiniAppRouter, type FlapChainSdk, type ResolvedContractHandle } from "@/src/sdk";
-import { Alert, Button, Card, CardContent, CardHeader, CardTitle, CopyButton, Countdown, Input, StatusBadge } from "@/src/ui";
-import { ChevronDown, ChevronUp, RefreshCw, Wallet } from "lucide-react";
 import {
-  coinFactoryAbi, coinLauncherAbi, coinVaultAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi,
+  Alert, Button, Card, CardContent, CardHeader, CardTitle, CopyButton, Countdown, ExternalLink, Input, IpfsImage, IpfsText, StatusBadge,
+} from "@/src/ui";
+import { ChevronDown, ChevronUp, ImageOff, RefreshCw, Upload, Wallet } from "lucide-react";
+import {
+  brandingAbi, coinFactoryAbi, coinLauncherAbi, coinVaultAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi,
   revenueAbi, settlementVaultAbi, stabilityPoolAbi, treasuryAbi,
 } from "./VaultABI";
 
@@ -29,6 +31,7 @@ const COIN_VAULT_FACTORY = "0x00000000000000000000000000000000000a0005" as const
 const MARKET_FACTORY = "0x00000000000000000000000000000000000a0006" as const;
 const REVENUE = "0x00000000000000000000000000000000000a0008" as const;
 const SETTLEMENT_VAULT = "0x00000000000000000000000000000000000a0007" as const;
+const BRANDING = "0x00000000000000000000000000000000000a0009" as const;
 
 const WAD = 10n ** 18n;
 const BPS = 10_000n;
@@ -185,6 +188,9 @@ const ERROR_KEYS: Record<string, string> = {
   PeriodNotElapsed: "err.periodNotElapsed", NotInactive: "err.notInactive", NotBroken: "err.notBroken", NothingToFlag: "err.nothingToFlag",
   NothingToUnflag: "err.nothingToUnflag", NotMarketCreator: "err.notCreator", NotTakeable: "err.notTakeable", NothingOwed: "err.nothingOwed",
   ZeroClaim: "err.zeroClaim", ClaimExceedsSupply: "err.claimExceeds", NotSettled: "err.notSettled", NoticeNotShortened: "err.noticeNotShortened",
+  // MarketBranding (UnknownMarket, NotMarketCreator and MarketSettled share the keys above).
+  BadName: "err.badName", BadCid: "err.badCid", BadLink: "err.badLink", TooManyLinks: "err.tooManyLinks", BadRisk: "err.badRisk",
+  NothingToClear: "err.nothingToClear",
 };
 const ERROR_SELECTORS = new Map<string, string>(
   errorsAbi.map((e) => [toFunctionSelector(`${e.name}(${e.inputs.map((i) => i.type).join(",")})`), e.name]),
@@ -250,6 +256,8 @@ function makeApi(sdk: Sdk) {
     sdk.readContract<R>({ address: COIN_FACTORY, abi: coinFactoryAbi, functionName, args });
   const vaultFactory = <R,>(functionName: string, args: unknown[] = []) =>
     sdk.readContract<R>({ address: COIN_VAULT_FACTORY, abi: coinVaultFactoryAbi, functionName, args });
+  const branding = <R,>(functionName: string, args: unknown[] = []) =>
+    sdk.readContract<R>({ address: BRANDING, abi: brandingAbi, functionName, args });
   const at = <R,>(contract: ResolvedContractHandle, abi: Abi, functionName: string, args: unknown[] = []) =>
     sdk.readContract<R>({ contract, abi, functionName, args });
 
@@ -264,13 +272,14 @@ function makeApi(sdk: Sdk) {
     return hit.catch(() => short(token));
   }
 
-  return { registry, lens, gateway, factory, settlement, coinFactory, vaultFactory, at, symbolOf };
+  return { registry, lens, gateway, factory, settlement, coinFactory, vaultFactory, branding, at, symbolOf };
 }
 type Api = ReturnType<typeof makeApi>;
 
 /** One market for the lists: the lens view, what the factory records, its state and whether deposits pass now. */
 interface MarketRow {
-  mintBps: number; pool: Address; view: MarketView; symbol: string; info: FactoryMarket; state: MState; open: boolean;
+  /** Mint fee in bps: the total, and its [staker, platform and creator] parts (MarketRegistry.tradeFee). */
+  mintBps: number; mintFee: Rates; pool: Address; view: MarketView; symbol: string; info: FactoryMarket; state: MState; open: boolean;
   /** MarketLens.DepositStatus of the first closed deposit kind (0 when a deposit would pass). */
   reason: number;
 }
@@ -290,7 +299,7 @@ async function loadRow(api: Api, pool: Address): Promise<MarketRow> {
   ]);
   const open = state === MState.Live && (probe[0] === DEPOSIT_OPEN || probe[1] === DEPOSIT_OPEN);
   const reason = probe[0] !== DEPOSIT_OPEN ? probe[0] : probe[1];
-  return { mintBps: mintFee[0]+mintFee[1], pool, view, symbol, info, state, open, reason };
+  return { mintBps: mintFee[0]+mintFee[1], mintFee, pool, view, symbol, info, state, open, reason };
 }
 
 async function loadSettings(api: Api): Promise<FactorySettings> {
@@ -655,6 +664,169 @@ function BackLink({ t, push, to = "/", label = "back.markets" }: { t: T; push: (
 }
 
 // ---------------------------------------------------------------------------------------------
+// Market branding, display (IMarketBranding at BRANDING). A market's current factory creator may publish a name, a
+// logo, a banner, a description, a strategy text, up to four links and a declared risk level. All of it is a creator
+// claim: it is shown in its own dashed box labelled "provided by the creator" and never replaces the protocol facts
+// (generated token symbols, underlying stock, full pool address, leverage settings, fees), which are always shown.
+// A record is shown only when the branding contract belongs to MARKET_FACTORY and the record is current (its author is
+// still the market's creator) and not hidden; otherwise the generated label is shown. Texts are IPFS CIDs rendered as
+// escaped plain text (IpfsText), images go through IpfsImage, links through ExternalLink. A failed read shows no
+// branding and never blocks the rest of the screen. The editor is in the "Market branding, editor" section.
+// ---------------------------------------------------------------------------------------------
+interface Branding { name: string; logo: string; banner: string; description: string; strategy: string; links: readonly string[]; risk: number }
+interface BrandRecord { branding: Branding; author: Address; updatedAt: bigint; version: number; current: boolean; hidden: boolean }
+type BrandMap = Map<string, BrandRecord>;
+
+/** The CID form the Flap runtime accepts for IpfsImage and IpfsText (CIDv0 or base32 CIDv1). */
+const IPFS_CID = /^(?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{20,})$/;
+const brandHasContent = (b: Branding) => Boolean(b.name || b.logo || b.banner || b.description || b.strategy || b.links.length || b.risk);
+
+/** The branding to show for a market, or undefined: only a current, not hidden record by the market's current creator. */
+function shownBrand(rec: BrandRecord | undefined, row: MarketRow): Branding | undefined {
+  if (!rec || rec.version === 0 || !rec.current || rec.hidden) return undefined;
+  if (row.info.state === MState.None || !sameAddr(rec.author, row.info.creator)) return undefined;
+  return brandHasContent(rec.branding) ? rec.branding : undefined;
+}
+
+/** Whether BRANDING authorizes against our MarketFactory (read once; a failed read is retried next time). */
+let brandingFactory: Promise<boolean> | undefined;
+function brandingUsable(api: Api): Promise<boolean> {
+  if (!brandingFactory) {
+    const check = api.branding<Address>("factory").then((f) => sameAddr(f, MARKET_FACTORY));
+    brandingFactory = check;
+    check.catch(() => { if (brandingFactory === check) brandingFactory = undefined; });
+  }
+  return brandingFactory;
+}
+
+/** Records of `pools` (brandingsOf, LIST_LIMIT pools per read), keyed by lower-case pool address. */
+async function loadBrandings(api: Api, pools: readonly Address[]): Promise<BrandMap> {
+  const out: BrandMap = new Map();
+  if (!pools.length || !(await brandingUsable(api))) return out;
+  for (let i = 0; i < pools.length; i += LIST_LIMIT) {
+    const chunk = pools.slice(i, i + LIST_LIMIT);
+    const recs = await api.branding<readonly BrandRecord[]>("brandingsOf", [chunk]);
+    chunk.forEach((p, k) => { if (recs[k]) out.set(p.toLowerCase(), recs[k]); });
+  }
+  return out;
+}
+
+/** Branding of the markets on screen; data is undefined while loading or after a failure (cards then show no branding). */
+function useBrandings(api: Api, pools: readonly Address[]) {
+  return useLoad(() => loadBrandings(api, pools), [pools.join(",").toLowerCase()], LIST_REFRESH_MS);
+}
+
+/** One market's record, or undefined when the contract is not ours or the read fails. */
+async function loadBrandRecord(api: Api, pool: Address): Promise<BrandRecord | undefined> {
+  if (!(await brandingUsable(api))) return undefined;
+  return api.branding<BrandRecord>("brandingOf", [pool]);
+}
+
+/** Protocol facts a market card shows next to any branding: the leveraged token's symbol and the creator's fee part. */
+interface CardFacts { xSymbol?: string; creatorBps?: number }
+const xSymbolCache = new Map<string, Promise<string>>();
+function xSymbolOf(api: Api, sdk: Sdk, pool: Address): Promise<string> {
+  const key = pool.toLowerCase();
+  let hit = xSymbolCache.get(key);
+  if (!hit) {
+    hit = sdk.resolveContract("leverage-token", [pool]).then((h) => api.symbolOf(h.address));
+    xSymbolCache.set(key, hit);
+    hit.catch(() => xSymbolCache.delete(key));
+  }
+  return hit;
+}
+async function loadCardFacts(api: Api, sdk: Sdk, rows: readonly MarketRow[]): Promise<Map<string, CardFacts>> {
+  const entries = await Promise.all(rows.map(async (row) => {
+    const [xSymbol, creatorBps] = await Promise.all([
+      xSymbolOf(api, sdk, row.pool).catch(() => undefined),
+      api.registry<readonly [boolean, number]>("creatorFee", [row.pool]).then((c) => (c[0] ? c[1] : 0), () => undefined),
+    ]);
+    return [row.pool.toLowerCase(), { xSymbol, creatorBps }] as const;
+  }));
+  return new Map(entries);
+}
+function useCardFacts(api: Api, sdk: Sdk, rows: readonly MarketRow[]) {
+  return useLoad(() => loadCardFacts(api, sdk, rows), [rows.map((r) => r.pool).join(",")], LIST_REFRESH_MS);
+}
+
+/** A creator image by IPFS CID. A logo that is missing a valid CID or fails to load becomes a neutral tile; a banner disappears. */
+function BrandImage({ cid, alt, className, tile }: { cid: string; alt: string; className: string; tile: boolean }) {
+  const [failed, setFailed] = useState("");
+  if (!IPFS_CID.test(cid) || failed === cid) {
+    return tile ? <div data-brand-image="failed" role="img" aria-label={alt}
+      className={`${className} flex items-center justify-center border border-white/10 bg-white/5 text-white/40`}><ImageOff className="h-4 w-4" /></div> : null;
+  }
+  return <div data-brand-image="shown" className={`${className} overflow-hidden bg-white/5`}>
+    <IpfsImage cid={cid} alt={alt} className="h-full w-full object-cover" onError={() => setFailed(cid)} />
+  </div>;
+}
+
+/** "Provided by the creator" label shown with every piece of branding. */
+function ByCreator({ t }: { t: T }) {
+  return <span className="inline-flex flex-wrap items-center gap-1 text-xs text-white/55">
+    <StatusBadge tone="neutral">{t("brand.byCreator")}</StatusBadge>{t("brand.notChecked")}
+  </span>;
+}
+
+/** The creator's declared risk level, labelled as the creator's own claim (0 = not declared). */
+function brandRiskText(risk: number, t: T) {
+  return risk > 0 ? t("brand.riskLevel", undefined, { n: risk, max: BRAND.risk }) : t("brand.riskNone");
+}
+
+/** A creator text: a local draft (editor preview) or an IPFS text CID, as escaped plain text in a scrolling box. */
+function BrandText({ label, cid, draft, t }: { label: string; cid: string; draft?: string; t: T }) {
+  if (draft === undefined ? !cid : !draft) return null;
+  return <div className="space-y-1">
+    <div className="text-xs text-white/55">{label}</div>
+    <div className="max-h-60 overflow-y-auto rounded-md border border-white/10 bg-black/30 p-3 text-sm leading-6 text-white/80">
+      {draft !== undefined ? <span className="whitespace-pre-wrap break-words">{draft}</span>
+        : <IpfsText cid={cid} fallback={t("brand.textFallback")} />}
+    </div>
+  </div>;
+}
+
+/** The creator's content in its own dashed box. `drafts` replaces the two texts in the editor's preview. */
+function BrandClaims({ b, t, locale, drafts, actions }: {
+  b: Branding; t: T; locale: string; drafts?: { description?: string; strategy?: string }; actions?: ReactNode;
+}) {
+  return <section aria-label={t("brand.byCreator")} data-brand="claims" className="min-w-0 space-y-3 rounded-md border border-dashed border-white/25 bg-white/[0.02] p-4">
+    <ByCreator t={t} />
+    {b.banner ? <BrandImage cid={b.banner} alt={t("brand.bannerAlt")} className="aspect-[3/1] w-full rounded-md" tile={false} /> : null}
+    <div className="flex min-w-0 items-center gap-3">
+      {b.logo ? <BrandImage cid={b.logo} alt={t("brand.logoAlt")} className="h-14 w-14 shrink-0 rounded-md" tile /> : null}
+      {b.name ? <h2 className="min-w-0 break-words text-lg font-semibold">{b.name}</h2> : null}
+    </div>
+    <Line label={t("brand.risk")}>{brandRiskText(b.risk, t)}</Line>
+    <BrandText label={t("brand.description")} cid={b.description} draft={drafts?.description} t={t} />
+    <BrandText label={t("brand.strategy")} cid={b.strategy} draft={drafts?.strategy} t={t} />
+    {b.links.length ? <div className="space-y-1">
+      <div className="text-xs text-white/55">{t("brand.links")}</div>
+      <ul className="space-y-1">
+        {b.links.map((u, i) => <li key={i} className="min-w-0"><ExternalLink url={u} locale={locale} className="max-w-full text-sm">{u}</ExternalLink></li>)}
+      </ul>
+    </div> : null}
+    {actions}
+  </section>;
+}
+
+/** Market or details actions shown with branding: open the trade form, or the stake form. */
+function TradeStake({ onTrade, onStake, t }: { onTrade: () => void; onStake: () => void; t: T }) {
+  return <div className="flex flex-wrap gap-2">
+    <Button size="sm" onClick={onTrade}>{t("brand.trade")}</Button>
+    <Button size="sm" variant="secondary" onClick={onStake}>{t("brand.stake")}</Button>
+  </div>;
+}
+
+/** The full pool address with a copy control (always shown, branded or not). */
+function PoolAddress({ pool, t }: { pool: Address; t: T }) {
+  return <div className="flex min-w-0 items-center gap-1 text-xs text-white/60">
+    <span className="shrink-0">{t("addr.pool")}</span>
+    <span className="min-w-0 break-all font-mono">{pool}</span>
+    <CopyButton value={pool} />
+  </div>;
+}
+
+// ---------------------------------------------------------------------------------------------
 // `/` Home: the coin banner and the markets
 // ---------------------------------------------------------------------------------------------
 function CoinBanner({ api, sdk, t, push }: { api: Api; sdk: Sdk; t: T; push: (path: string) => void }) {
@@ -718,19 +890,41 @@ function Pages({ page, pages, select, t }: { page: number; pages: number; select
   </div>;
 }
 
-function MarketCard({ row, t, locale, onOpen }: { row: MarketRow; t: T; locale: string; onOpen: () => void }) {
+/** Mint fee parts: stakers, platform and the creator (the creator part is undefined until read). */
+function feeParts(row: MarketRow, creatorBps: number | undefined, t: T) {
+  if (creatorBps === undefined) return t("fee.partsShort", undefined, { staker: fmtBpsPct(row.mintFee[0]), other: fmtBpsPct(row.mintFee[1]) });
+  return t("fee.parts", undefined, { staker: fmtBpsPct(row.mintFee[0]), platform: fmtBpsPct(Math.max(row.mintFee[1] - creatorBps, 0)), creator: fmtBpsPct(creatorBps) });
+}
+
+/** A market on the home and creator pages. The branding (if any) sits in its own labelled box; the generated symbols,
+ * the stock, the leverage settings, the fee parts and the full pool address are always shown. Trade and Stake open the
+ * market page on the matching form. */
+function MarketCard({ row, t, locale, push, brand, facts }: {
+  row: MarketRow; t: T; locale: string; push: (path: string) => void; brand?: Branding; facts?: CardFacts;
+}) {
   const v = row.view;
   const settled = row.state === MState.Settled;
-  return <button type="button" onClick={onOpen} className="w-full min-w-0 rounded-md border border-white/10 bg-black/50 p-4 text-left hover:border-[#D0FF00]/60">
+  const open = () => push(`/market/${row.pool}`);
+  return <div className="min-w-0 space-y-3 rounded-md border border-white/10 bg-black/50 p-4 hover:border-[#D0FF00]/60">
+    {brand ? <div data-brand="card" className="flex min-w-0 items-center gap-3 rounded-md border border-dashed border-white/25 p-2">
+      {brand.logo ? <BrandImage cid={brand.logo} alt={t("brand.logoAlt")} className="h-10 w-10 shrink-0 rounded" tile /> : null}
+      <div className="min-w-0 space-y-1">
+        {brand.name ? <div className="break-words font-semibold">{brand.name}</div> : null}
+        <ByCreator t={t} />
+        {brand.risk ? <div className="text-xs text-white/60">{t("brand.riskCard", undefined, { level: brandRiskText(brand.risk, t) })}</div> : null}
+      </div>
+    </div> : null}
+    <button type="button" onClick={open} className="block w-full min-w-0 text-left">
     <div className="flex flex-wrap items-center gap-2">
       <span className="break-all text-base font-semibold">{row.symbol}</span>
-      <StatusBadge>{bandLabel(v)}</StatusBadge><span className="text-xs text-white/60">{short(row.pool)}</span>
+      {facts?.xSymbol ? <span className="text-xs text-white/60">{facts.xSymbol} · sUSD</span> : null}
+      <StatusBadge>{bandLabel(v)}</StatusBadge>
       <StateChip row={row} t={t} />
     </div>
     {row.state === MState.Closing ? <div className="mt-3"><ClosingSummary info={row.info} t={t} locale={locale} /></div> : null}
     {settled ? <p className="mt-3 text-sm text-white/70">{t("state.settledNote")}</p> : <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
       {v.strength > 0 ? <Stat label={t("range.strength")} value={v.strength+"%"} /> : <Stat label={t("range.mid")} value={fmtLev(v.effBand.target)} />}
-      <Stat label={t("market.fee")} value={fmtBpsPct(row.mintBps)} />
+      <Stat label={t("market.fee")} value={fmtBpsPct(row.mintBps)} sub={feeParts(row, facts?.creatorBps, t)} />
       <Stat label={t("stat.staked")} value={fmt(v.totalStaked) + " sUSD"} />
       <Stat label={t("stat.price")} value={fmtUsd(v.price)} sub={priceAgeText(v.priceAge, t)} />
       <Stat label={t("stat.leverageNow")} value={fmtLev(v.leverage)} sub={t("stat.cap", undefined, { cap: fmtLev(v.effBand.sell) })} />
@@ -738,7 +932,10 @@ function MarketCard({ row, t, locale, onOpen }: { row: MarketRow; t: T; locale: 
       <Stat label={t("stat.roomDollar")} value={`${fmt(v.dollarMintRoom, 18, 2)} ${row.symbol}`} />
       <Stat label={t("stat.roomLeverage")} value={`${fmt(v.leverageMintRoom, 18, 2)} ${row.symbol}`} />
     </div>}
-  </button>;
+    </button>
+    <PoolAddress pool={row.pool} t={t} />
+    {row.state === MState.Live ? <TradeStake t={t} onTrade={open} onStake={() => push(`/market/${row.pool}?do=stake`)} /> : null}
+  </div>;
 }
 
 /** Sorts every loaded market (newest first on input). Settled markets always go last; the sort is stable. */
@@ -761,6 +958,9 @@ function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale:
   const pages = Math.ceil(sorted.length / LIST_LIMIT);
   const at = Math.min(page, Math.max(pages - 1, 0));
   const rows = sorted.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT);
+  // Branding and card facts are read for the markets on this page only.
+  const brands = useBrandings(api, rows.map((r) => r.pool));
+  const facts = useCardFacts(api, sdk, rows);
   return <div className="space-y-4">
     <CoinBanner api={api} sdk={sdk} t={t} push={push} />
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -775,7 +975,8 @@ function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale:
     {all.length > 1 ? <div className="flex flex-wrap gap-2">{["market.order","market.lowFee","market.stakers"].map(k =>
       <Button key={k} size="sm" variant={sort === k ? "secondary" : "outline"} onClick={() => { setSort(k); setPage(0); }}>{t(k)}</Button>)}</div> : null}
     <div className="grid gap-3 md:grid-cols-2">
-      {rows.map((row) => <MarketCard key={row.pool} row={row} t={t} locale={locale} onOpen={() => push(`/market/${row.pool}`)} />)}
+      {rows.map((row) => <MarketCard key={row.pool} row={row} t={t} locale={locale} push={push}
+        brand={shownBrand(brands.data?.get(row.pool.toLowerCase()), row)} facts={facts.data?.get(row.pool.toLowerCase())} />)}
     </div>
     <RiskUpgrade t={t} />
   </div>;
@@ -850,17 +1051,22 @@ interface Quote {
   status?: number; levAfter?: bigint;
 }
 
-function MarketPage({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void; pool: Address }) {
+/** `start` is the `do` query value: "stake" opens the stake form (the Stake action of a market card). */
+function MarketPage({ sdk, api, t, locale, push, pool, start }: {
+  sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void; pool: Address; start?: string;
+}) {
   const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
   const tx = useTx(sdk, t);
   const d = useLoad(() => loadMarket(api, sdk, pool, me), [pool, me], REFRESH_MS);
+  // Branding is read on its own, so a failure there never affects the market data.
+  const brandRec = useLoad(() => loadBrandRecord(api, pool), [pool], REFRESH_MS * 4);
   const [proposed, setProposed] = useState<number | null>(null);
   const [nextStake, setNextStake] = useState<number | null>(null);
   const [budgetText, setBudgetText] = useState("");
   const [days, setDays] = useState("30");
   useEffect(() => { setProposed(null); setNextStake(null); setBudgetText(""); setDays("30"); }, [pool, me]);
   const [tabPick, setTabPick] = useState<Tab | null>(null);
-  const [actionPick, setActionPick] = useState<Action | null>(null);
+  const [actionPick, setActionPick] = useState<Action | null>(start === "stake" ? "stake" : null);
   const [amountText, setAmountText] = useState("");
   const [riskAck, setRiskAck] = useState(false);
   const [riskOpen, setRiskOpen] = useState(false);
@@ -932,6 +1138,9 @@ function MarketPage({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t
   const duration = /^[1-9][0-9]?$/.test(days) && Number(days) <= 90 ? BigInt(days) * 86400n : 0n;
   const active = x.campaign[3] > nowSec();
   const owner = row.state === MState.Live && me && sameAddr(me, row.info.creator);
+  const brand = shownBrand(brandRec.data, row);
+  const canBrand = Boolean(me && row.state !== MState.Settled && row.info.state !== MState.None && sameAddr(me, row.info.creator));
+  const pick = (a: Action | null) => { setTabPick("deposit"); setActionPick(a); setAmountText(""); tx.reset(); };
   async function fundCampaign() {
     if (!me || !owner || !duration || budget < WAD || active) return;
     await tx.run(async () => {
@@ -1004,9 +1213,16 @@ function MarketPage({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t
     <Card><CardContent className="space-y-3 pt-5">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="break-all text-xl font-semibold">{sym}</h1>
-        <StatusBadge>{bandLabel(v)}</StatusBadge><span className="text-xs text-white/60">{short(row.pool)}</span>
+        <span className="text-xs text-white/60">{x.xSymbol} · sUSD</span>
+        <StatusBadge>{bandLabel(v)}</StatusBadge>
         <StateChip row={row} t={t} />
       </div>
+      <PoolAddress pool={row.pool} t={t} />
+      {row.info.state !== MState.None ? <Line label={t("close.creator")}>
+        <span className="inline-flex flex-wrap items-center justify-end gap-1">{short(row.info.creator)}<CopyButton value={row.info.creator} />
+          <Button size="sm" variant="ghost" onClick={() => push(`/creator/${row.info.creator}`)}>{t("creator.view")}</Button></span>
+      </Line> : null}
+      {canBrand ? <Button size="sm" variant="outline" onClick={() => push(`/market/${pool}/branding`)}>{t(brand ? "brand.edit" : "brand.add")}</Button> : null}
       {settled ? <p className="text-sm text-white/70">{t("state.settledNote")}</p> : <>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           <Stat label={t("stat.leverageNow")} value={fmtLev(v.leverage)} sub={t("stat.cap", undefined, { cap: fmtLev(v.effBand.sell) })} />
@@ -1061,6 +1277,9 @@ function MarketPage({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t
         {settled ? null : <Stat label={t("me.stock", undefined, { symbol: sym })} value={fmt(x.stockBal)} />}
       </div> : null}
     </CardContent></Card>
+
+    {brand ? <BrandClaims b={brand} t={t} locale={locale}
+      actions={row.state === MState.Live ? <TradeStake t={t} onTrade={() => pick(null)} onStake={() => pick("stake")} /> : undefined} /> : null}
 
     <WalletGate sdk={sdk} t={t} />
 
@@ -1906,6 +2125,7 @@ function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; 
     {me ? <Membership key={"stake"+me} sdk={sdk} api={api} me={me} t={t} locale={locale} /> : null}
     {me && loaded ? <CreatorFees key={me} sdk={sdk} me={me} rows={rows.map((x) => x.row)} done={markets.done} t={t} /> : null}
     {me ? <Card><CardHeader><CardTitle>{t("me.opened")}</CardTitle></CardHeader><CardContent className="space-y-2">
+      <Button size="sm" variant="outline" onClick={() => push(`/creator/${me}`)}>{t("creator.mine")}</Button>
       {loaded ? opened.length ? opened.map((x) => <button type="button" key={x.row.pool} onClick={() => push(`/market/${x.row.pool}`)}
         className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">
         <div className="flex flex-wrap items-center gap-2">
@@ -1933,6 +2153,338 @@ function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; 
         <Button size="sm" variant="secondary" onClick={() => push("/coin")}>{t("coin.open")}</Button>
       </> : <p className="text-sm text-white/55">{t("me.none")}</p> : null}
     </CardContent></Card> : null}
+  </div>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Market branding, editor: `/market/<pool>/branding`. Only the market's current factory creator may publish, and not
+// after settlement (the contract checks both). Images are uploaded with sdk.uploadImage when the creator presses
+// Upload; the two texts are uploaded with sdk.uploadText when the creator presses Publish on the preview. Every field
+// is checked here with the rules of IMarketBranding.validate, plus file type and size limits; setBranding is simulated
+// before the wallet opens, so the contract's own check runs too. Nothing is uploaded on page load.
+// ---------------------------------------------------------------------------------------------
+/** IMarketBranding limits: MAX_NAME_BYTES, the CID length range, MAX_LINKS, the link length range, MAX_RISK. */
+const BRAND = { name: 48, cidMin: 32, cidMax: 100, links: 4, linkMin: 9, linkMax: 128, risk: 5 } as const;
+/** What sdk.uploadImage accepts: PNG, JPEG, GIF or WebP up to 3 MiB. */
+const BRAND_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const BRAND_IMAGE_BYTES = 3 * 1024 * 1024;
+/** UI limits of the two texts in UTF-8 bytes (uploads allow far more; these keep the texts readable on a phone). */
+const BRAND_TEXT_BYTES = { description: 2_000, strategy: 4_000 } as const;
+type BrandTextKey = keyof typeof BRAND_TEXT_BYTES;
+
+function utf8Bytes(text: string): number {
+  let n = 0;
+  for (const ch of text) { const c = ch.codePointAt(0) ?? 0; n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; }
+  return n;
+}
+/** A name character IMarketBranding rejects (controls, DEL, direction and invisible marks), or a lone surrogate. */
+function badNameChar(c: number) {
+  return c < 0x20 || c === 0x7f || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069)
+    || c === 0xfeff || (c >= 0xd800 && c <= 0xdfff);
+}
+const cidOk = (cid: string) => cid === "" || (/^[A-Za-z0-9]+$/.test(cid) && cid.length >= BRAND.cidMin && cid.length <= BRAND.cidMax);
+const LINK_BANNED = "\"'<>\\`";
+/** A link IMarketBranding accepts; stricter in one way: it must parse as an https URL without a user name or password,
+ * because ExternalLink opens nothing else. */
+function linkOk(u: string) {
+  if (u.length < BRAND.linkMin || u.length > BRAND.linkMax || !u.startsWith("https://")) return false;
+  for (const ch of u) { const c = ch.charCodeAt(0); if (c < 0x21 || c > 0x7e || LINK_BANNED.includes(ch)) return false; }
+  try { const url = new URL(u); return url.protocol === "https:" && !url.username && !url.password && url.hostname !== ""; } catch { return false; }
+}
+type BrandIssues = Partial<Record<"name" | "logo" | "banner" | BrandTextKey | "links" | "risk", string>>;
+/** i18n keys of what validate() (or the UI limits) would reject, by field. `texts` are the drafts of the two texts. */
+function brandIssues(b: Branding, texts: Record<BrandTextKey, string>): BrandIssues {
+  const out: BrandIssues = {};
+  if (utf8Bytes(b.name) > BRAND.name) out.name = "brand.nameLong";
+  else if ([...b.name].some((ch) => badNameChar(ch.codePointAt(0) ?? 0))) out.name = "brand.nameChars";
+  if (!cidOk(b.logo)) out.logo = "err.badCid";
+  if (!cidOk(b.banner)) out.banner = "err.badCid";
+  for (const k of ["description", "strategy"] as const) {
+    if (utf8Bytes(texts[k]) > BRAND_TEXT_BYTES[k]) out[k] = "brand.textLong";
+    else if (!cidOk(b[k])) out[k] = "err.badCid";
+  }
+  if (b.links.length > BRAND.links) out.links = "err.tooManyLinks";
+  else if (b.links.some((u) => !linkOk(u))) out.links = "brand.linkBad";
+  if (!Number.isInteger(b.risk) || b.risk < 0 || b.risk > BRAND.risk) out.risk = "err.badRisk";
+  return out;
+}
+/** i18n key of an image file the upload would refuse (type or size), or "". */
+function imageFileIssue(file: File) {
+  if (!BRAND_IMAGE_TYPES.includes(file.type)) return "brand.upType";
+  if (file.size === 0) return "brand.upEmpty";
+  return file.size > BRAND_IMAGE_BYTES ? "brand.upTooLarge" : "";
+}
+/** i18n key for a failed sdk.uploadImage / uploadText (MediaUploadError.code). */
+function uploadErrorKey(e: unknown) {
+  const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code: unknown }).code) : "";
+  if (code === "UPLOAD_TOO_LARGE") return "brand.upTooLarge";
+  if (code === "UPLOAD_UNSUPPORTED_TYPE" || code === "UPLOAD_INVALID_IMAGE") return "brand.upType";
+  if (code === "UPLOAD_RATE_LIMITED") return "brand.upRate";
+  if (code === "UPLOAD_NOT_CONFIGURED") return "brand.upUnavailable";
+  return "brand.upFailed";
+}
+
+/** An image field: the CID in the draft, a chosen file waiting for Upload, its upload state and the error key. */
+interface ImageDraft { cid: string; file?: File; uploading: boolean; error: string }
+/** A text field: the draft, the CID of the published (or last uploaded) text, that text when known, and whether the
+ * creator typed. An untouched text keeps its CID even when it could not be read. */
+interface TextDraft { text: string; cid: string; base?: string; touched: boolean; reading: boolean; readFailed: boolean }
+const NO_IMAGE: ImageDraft = { cid: "", uploading: false, error: "" };
+const NO_TEXT: TextDraft = { text: "", cid: "", touched: false, reading: false, readFailed: false };
+/** The two text fields: key, label and placeholder. */
+const TEXT_FIELDS: readonly (readonly [BrandTextKey, string, string])[] = [
+  ["description", "brand.description", "brand.descriptionPlaceholder"], ["strategy", "brand.strategy", "brand.strategyPlaceholder"],
+];
+
+function ImagePicker({ label, alt, img, wide, busy, upKey, removeKey, onFile, onUpload, onRemove, t }: {
+  label: string; alt: string; img: ImageDraft; wide: boolean; busy: boolean; upKey: string; removeKey: string;
+  onFile: (file?: File) => void; onUpload: () => void; onRemove: () => void; t: T;
+}) {
+  return <div className="min-w-0 space-y-2">
+    <div className="text-xs text-white/60">{label}</div>
+    {img.cid ? <BrandImage cid={img.cid} alt={alt} className={wide ? "aspect-[3/1] w-full rounded-md" : "h-16 w-16 rounded-md"} tile /> : null}
+    <input type="file" aria-label={label} accept={BRAND_IMAGE_TYPES.join(",")} onChange={(e) => onFile(e.target.files?.[0])}
+      className="block w-full min-w-0 text-xs text-white/70 file:mr-3 file:rounded-md file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-white" />
+    <p className="text-xs text-white/45">{t("brand.imageHint")}</p>
+    {img.error ? <p role="alert" className="text-xs text-[#ffb4a8]">{t(img.error)}</p> : null}
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant="secondary" loading={img.uploading} disabled={!img.file || img.uploading || busy} onClick={onUpload}>
+        <Upload className="h-3 w-3" />{t(upKey)}</Button>
+      {img.cid ? <Button size="sm" variant="ghost" disabled={busy} onClick={onRemove}>{t(removeKey)}</Button> : null}
+    </div>
+    {img.uploading ? <p className="text-xs text-white/55" role="status">{t("brand.uploading")}</p> : null}
+  </div>;
+}
+
+function BrandEditor({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void; pool: Address }) {
+  const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
+  const tx = useTx(sdk, t);
+  const d = useLoad(async () => {
+    const known = await api.registry<Address>("poolOf", [pool]);
+    if (!sameAddr(known, pool)) throw new Error("not-found");
+    return loadRow(api, pool);
+  }, [pool], REFRESH_MS * 2);
+  const rec = useLoad(() => loadBrandRecord(api, pool), [pool]);
+  // A branding contract that answers to another market factory is never written to.
+  const usable = useLoad(() => brandingUsable(api), []);
+  const [step, setStep] = useState<"edit" | "preview">("edit");
+  const [name, setName] = useState("");
+  const [logo, setLogo] = useState<ImageDraft>(NO_IMAGE);
+  const [banner, setBanner] = useState<ImageDraft>(NO_IMAGE);
+  const [texts, setTexts] = useState<Record<BrandTextKey, TextDraft>>({ description: NO_TEXT, strategy: NO_TEXT });
+  const [links, setLinks] = useState(["", "", "", ""]);
+  const [risk, setRisk] = useState(0);
+  const [uploading, setUploading] = useState(false);
+  const [uploadErr, setUploadErr] = useState("");
+  const filled = useRef(false);
+  const r = rec.data;
+  const mine = Boolean(r && me && r.version > 0 && r.current && sameAddr(r.author, me));
+
+  // Start from the creator's own current record, once; a record of a previous creator is never copied in.
+  useEffect(() => {
+    if (filled.current || rec.loading || !me) return;
+    filled.current = true;
+    if (!r || !mine) return;
+    const b = r.branding;
+    setName(b.name); setRisk(b.risk);
+    setLogo({ ...NO_IMAGE, cid: b.logo }); setBanner({ ...NO_IMAGE, cid: b.banner });
+    setLinks([0, 1, 2, 3].map((i) => b.links[i] ?? ""));
+    for (const k of ["description", "strategy"] as const) {
+      const cid = b[k];
+      if (!cid) continue;
+      setTexts((prev) => ({ ...prev, [k]: { ...NO_TEXT, cid, reading: true } }));
+      sdk.readIpfsText(cid).then(
+        (text) => setTexts((prev) => prev[k].cid !== cid || prev[k].touched ? prev : { ...prev, [k]: { ...prev[k], text, base: text, reading: false } }),
+        () => setTexts((prev) => prev[k].cid !== cid ? prev : { ...prev, [k]: { ...prev[k], reading: false, readFailed: true } }),
+      );
+    }
+  }, [rec.loading, r, mine, me, sdk]);
+
+  const draftText = (k: BrandTextKey) => texts[k].touched || texts[k].base !== undefined ? texts[k].text : "";
+  const usedLinks = links.map((u) => u.trim()).filter(Boolean);
+  const draft: Branding = { name: name.trim(), logo: logo.cid, banner: banner.cid, description: texts.description.touched && !texts.description.text ? "" : texts.description.cid,
+    strategy: texts.strategy.touched && !texts.strategy.text ? "" : texts.strategy.cid, links: usedLinks, risk };
+  const issues = brandIssues(draft, { description: draftText("description"), strategy: draftText("strategy") });
+  const textPresent = (k: BrandTextKey) => (texts[k].touched ? texts[k].text !== "" : texts[k].cid !== "");
+  const hasContent = Boolean(draft.name || draft.logo || draft.banner || textPresent("description") || textPresent("strategy") || draft.links.length || draft.risk);
+  const imagesBusy = logo.uploading || banner.uploading;
+  const busy = tx.busy || uploading || imagesBusy;
+
+  function chooseFile(set: (f: (p: ImageDraft) => ImageDraft) => void, file?: File) {
+    if (!file) { set((p) => ({ ...p, file: undefined, error: "" })); return; }
+    const problem = imageFileIssue(file);
+    set((p) => ({ ...p, file: problem ? undefined : file, error: problem }));
+  }
+  async function uploadImg(img: ImageDraft, set: (f: (p: ImageDraft) => ImageDraft) => void) {
+    const file = img.file;
+    if (!file || img.uploading) return;
+    set((p) => ({ ...p, uploading: true, error: "" }));
+    try {
+      const res = await sdk.uploadImage(file);
+      set((p) => ({ ...p, cid: res.cid, file: undefined, uploading: false }));
+    } catch (e) {
+      set((p) => ({ ...p, uploading: false, error: uploadErrorKey(e) }));
+    }
+  }
+  /** The CID to publish for a text: kept when untouched or unchanged, "" when emptied, otherwise a new upload. */
+  async function ensureText(k: BrandTextKey): Promise<string> {
+    const x = texts[k];
+    if (!x.touched) return x.cid;
+    if (!x.text) return "";
+    if (x.base !== undefined && x.text === x.base) return x.cid;
+    const res = await sdk.uploadText(x.text);
+    setTexts((prev) => (prev[k].text === x.text ? { ...prev, [k]: { ...prev[k], cid: res.cid, base: x.text } } : prev));
+    return res.cid;
+  }
+  async function publish() {
+    if (!me || busy || Object.keys(issues).length) return;
+    setUploadErr("");
+    setUploading(true);
+    let description: string, strategy: string;
+    try {
+      description = await ensureText("description");
+      strategy = await ensureText("strategy");
+    } catch (e) {
+      setUploadErr(uploadErrorKey(e));
+      return;
+    } finally {
+      setUploading(false);
+    }
+    const branding = { ...draft, description, strategy, links: [...draft.links] };
+    await tx.run(() => tx.send({ address: BRANDING, abi: brandingAbi, functionName: "setBranding", args: [pool, branding] }),
+      () => { setStep("edit"); rec.reload(); });
+  }
+  async function clear() {
+    await tx.run(() => tx.send({ address: BRANDING, abi: brandingAbi, functionName: "clearBranding", args: [pool] }), () => {
+      setName(""); setRisk(0); setLogo(NO_IMAGE); setBanner(NO_IMAGE); setLinks(["", "", "", ""]);
+      setTexts({ description: NO_TEXT, strategy: NO_TEXT }); setStep("edit"); rec.reload();
+    });
+  }
+  const setText = (k: BrandTextKey, text: string) => setTexts((prev) => ({ ...prev, [k]: { ...prev[k], text, touched: true } }));
+  const back = <BackLink t={t} push={push} to={`/market/${pool}`} label="back.market" />;
+
+  if (d.error && !d.data) return <div className="space-y-4">{back}<LoadError error={d.error} onRetry={d.reload} t={t} /></div>;
+  if (!d.data) return <div className="space-y-4">{back}<Skeleton /></div>;
+  const row = d.data;
+  const isCreator = Boolean(me && row.info.state !== MState.None && sameAddr(me, row.info.creator));
+  const settled = row.state === MState.Settled;
+  const sign = canSign(sdk);
+  const textHint = (k: BrandTextKey) => t("brand.bytes", undefined, { n: utf8Bytes(texts[k].text), max: BRAND_TEXT_BYTES[k] });
+
+  return <div className="space-y-4">
+    {back}
+    <h1 className="text-xl font-semibold">{t("brand.title")}</h1>
+    <div className="flex flex-wrap items-center gap-2 text-sm text-white/70">
+      <span className="font-semibold text-white">{row.symbol}</span><StatusBadge>{bandLabel(row.view)}</StatusBadge><StateChip row={row} t={t} />
+    </div>
+    <PoolAddress pool={pool} t={t} />
+    <p className="text-sm text-white/65">{t("brand.intro")}</p>
+    <WalletGate sdk={sdk} t={t} />
+    {!isCreator ? <Alert tone="warning">{t("brand.onlyCreator")}</Alert> : settled ? <Alert tone="warning">{t("brand.settled")}</Alert>
+      : usable.data === false ? <Alert tone="warning">{t("brand.unavailable")}</Alert> : <>
+      {rec.error ? <Alert tone="warning">{t("brand.readFailed")}</Alert> : null}
+      {r?.hidden ? <Alert tone="warning">{t("brand.hiddenNote")}</Alert> : null}
+      {r && r.version > 0 && !sameAddr(r.author, me) ? <Alert tone="info">{t("brand.oldNote")}</Alert> : null}
+
+      {step === "edit" ? <Card><CardContent className="space-y-4 pt-5">
+        <Field label={t("brand.name")} hint={t("brand.bytes", undefined, { n: utf8Bytes(name.trim()), max: BRAND.name })}>
+          <Input data-brand-field="name" value={name} placeholder={t("brand.namePlaceholder")} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        {issues.name ? <p role="alert" className="text-xs text-[#ffb4a8]">{t(issues.name)}</p> : null}
+        <div className="grid gap-4 md:grid-cols-2">
+          <ImagePicker label={t("brand.logo")} alt={t("brand.logoAlt")} img={logo} wide={false} busy={busy} upKey="brand.uploadLogo" removeKey="brand.removeLogo" t={t}
+            onFile={(f) => chooseFile(setLogo, f)} onUpload={() => { void uploadImg(logo, setLogo); }} onRemove={() => setLogo(NO_IMAGE)} />
+          <ImagePicker label={t("brand.banner")} alt={t("brand.bannerAlt")} img={banner} wide busy={busy} upKey="brand.uploadBanner" removeKey="brand.removeBanner" t={t}
+            onFile={(f) => chooseFile(setBanner, f)} onUpload={() => { void uploadImg(banner, setBanner); }} onRemove={() => setBanner(NO_IMAGE)} />
+        </div>
+        {TEXT_FIELDS.map(([k, label, placeholder]) => <div key={k} className="space-y-1">
+          <Field label={t(label)} hint={textHint(k)}>
+            <textarea data-brand-field={k} rows={k === "description" ? 4 : 6} value={texts[k].text} onChange={(e) => setText(k, e.target.value)}
+              placeholder={t(placeholder)}
+              className="block w-full min-w-0 rounded-md border border-white/15 bg-black/40 p-3 text-sm text-white placeholder:text-white/35 focus:border-[#D0FF00]/60 focus:outline-none" />
+          </Field>
+          {texts[k].reading ? <p className="text-xs text-white/55" role="status">{t("brand.textReading")}</p> : null}
+          {texts[k].readFailed && !texts[k].touched ? <p className="text-xs text-white/55">{t("brand.textReadFailed")}</p> : null}
+          {issues[k] ? <p role="alert" className="text-xs text-[#ffb4a8]">{t(issues[k] ?? "")}</p> : null}
+        </div>)}
+        <div className="space-y-2">
+          <div className="text-xs text-white/60">{t("brand.links")}</div>
+          {links.map((u, i) => <div key={i} className="space-y-1">
+            <Input data-brand-field="link" aria-label={t("brand.linkN", undefined, { n: i + 1 })} inputMode="url" placeholder="https://" value={u}
+              onChange={(e) => setLinks((prev) => prev.map((x, k) => (k === i ? e.target.value : x)))} />
+            {u.trim() && !linkOk(u.trim()) ? <p role="alert" className="text-xs text-[#ffb4a8]">{t("brand.linkBad")}</p> : null}
+          </div>)}
+          <p className="text-xs text-white/45">{t("brand.linksHint")}</p>
+        </div>
+        <RatePicker label={t("brand.risk")} options={[0, 1, 2, 3, 4, 5]} value={risk} onPick={setRisk} format={(n) => (n ? String(n) : t("brand.riskNone"))} />
+        <p className="text-xs text-white/45">{t("brand.riskHint")}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button disabled={busy || !hasContent || Object.keys(issues).length > 0} onClick={() => { tx.reset(); setStep("preview"); }}>{t("brand.preview")}</Button>
+          {mine && r && brandHasContent(r.branding) ? <Button variant="outline" loading={tx.busy} disabled={busy || !sign} onClick={() => { void clear(); }}>{t("brand.clear")}</Button> : null}
+        </div>
+        {!hasContent ? <p className="text-xs text-white/55">{t("brand.emptyNote")}</p> : null}
+      </CardContent></Card> : <Card><CardHeader><CardTitle>{t("brand.previewTitle")}</CardTitle></CardHeader><CardContent className="space-y-4">
+        <p className="text-sm text-white/65">{t("brand.previewNote")}</p>
+        <BrandClaims b={draft} t={t} locale={locale} drafts={{
+          description: texts.description.touched || texts.description.base !== undefined ? texts.description.text : undefined,
+          strategy: texts.strategy.touched || texts.strategy.base !== undefined ? texts.strategy.text : undefined,
+        }} />
+        <div className="space-y-1 rounded-md border border-white/10 p-3">
+          <div className="text-xs text-white/55">{t("brand.factsTitle")}</div>
+          <Line label={t("addr.stock")}>{row.symbol}</Line>
+          <Line label={t("create.effective")}>{fmtLev(row.view.effBand.buy)} / {fmtLev(row.view.effBand.target)} / {fmtLev(row.view.effBand.sell)}</Line>
+          <Line label={t("market.fee")}>{fmtBpsPct(row.mintBps)}</Line>
+          <PoolAddress pool={pool} t={t} />
+        </div>
+        {uploading ? <Alert tone="info">{t("brand.uploadingTexts")}</Alert> : null}
+        {uploadErr ? <Alert tone="danger">{t("brand.textUploadFailed", undefined, { reason: t(uploadErr) })}</Alert> : null}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={busy} onClick={() => setStep("edit")}>{t("brand.backToEdit")}</Button>
+          <Button loading={busy} disabled={busy || !sign} onClick={() => { void publish(); }}>{t("brand.publish")}</Button>
+        </div>
+      </CardContent></Card>}
+    </>}
+    <TxNote tx={tx.tx} t={t} />
+  </div>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// `/creator/<address>`: the markets a wallet runs now (it is their current factory creator), read over every registry
+// page, with their branding, Trade and Stake. The wallet address is always shown in full.
+// ---------------------------------------------------------------------------------------------
+function CreatorPage({ sdk, api, t, locale, push, creator }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void; creator: Address }) {
+  const [page, setPage] = useState(0);
+  const markets = useMarketList(api, `creator:${creator.toLowerCase()}`, noItem);
+  const all = (markets.list?.entries ?? []).map((e) => e.row).filter((r) => r.info.state !== MState.None && sameAddr(r.info.creator, creator));
+  const sorted = sortRows(all, "market.order");
+  const pages = Math.ceil(sorted.length / LIST_LIMIT);
+  const at = Math.min(page, Math.max(pages - 1, 0));
+  const rows = sorted.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT);
+  const brands = useBrandings(api, rows.map((r) => r.pool));
+  const facts = useCardFacts(api, sdk, rows);
+  const you = sameAddr(sdk.wallet.address, creator) && sdk.wallet.isConnected;
+  return <div className="space-y-4">
+    <BackLink t={t} push={push} />
+    <div className="flex flex-wrap items-center gap-2">
+      <h1 className="text-xl font-semibold">{t("creator.title")}</h1>
+      {you ? <StatusBadge tone="success">{t("creator.you")}</StatusBadge> : null}
+    </div>
+    <div className="flex min-w-0 items-center gap-1 text-sm">
+      <span className="shrink-0 text-white/55">{t("creator.wallet")}</span>
+      <span className="min-w-0 break-all font-mono">{creator}</span>
+      <CopyButton value={creator} />
+    </div>
+    <p className="text-sm text-white/65">{t("creator.about")}</p>
+    {markets.error && !all.length ? <LoadError error={markets.error} onRetry={markets.reload} t={t} /> : null}
+    {!markets.list && !markets.error ? <Skeleton /> : null}
+    <ListStatus s={markets} t={t} />
+    {markets.done && !all.length && !markets.error ? <p className="text-sm text-white/55">{t("creator.none")}</p> : null}
+    <Pages page={at} pages={pages} select={setPage} t={t} />
+    <div className="grid gap-3 md:grid-cols-2">
+      {rows.map((row) => <MarketCard key={row.pool} row={row} t={t} locale={locale} push={push}
+        brand={shownBrand(brands.data?.get(row.pool.toLowerCase()), row)} facts={facts.data?.get(row.pool.toLowerCase())} />)}
+    </div>
+    <RiskUpgrade t={t} />
   </div>;
 }
 
@@ -1987,11 +2539,16 @@ export default function Component() {
   const push = route.push;
   const seg = route.segments;
   const first = seg[0] ?? "";
+  const start = new URLSearchParams(route.search).get("do") ?? undefined;
 
   let page: ReactNode;
   if (seg.length === 0) page = <Home api={api} sdk={sdk} t={t} locale={locale} push={push} />;
   else if (first === "market" && seg.length === 2 && isAddress(seg[1])) {
-    page = <MarketPage key={seg[1]} sdk={sdk} api={api} t={t} locale={locale} push={push} pool={seg[1] as Address} />;
+    page = <MarketPage key={seg[1]} sdk={sdk} api={api} t={t} locale={locale} push={push} pool={seg[1] as Address} start={start} />;
+  } else if (first === "market" && seg.length === 3 && isAddress(seg[1]) && seg[2] === "branding") {
+    page = <BrandEditor key={seg[1]} sdk={sdk} api={api} t={t} locale={locale} push={push} pool={seg[1] as Address} />;
+  } else if (first === "creator" && seg.length === 2 && isAddress(seg[1])) {
+    page = <CreatorPage key={seg[1]} sdk={sdk} api={api} t={t} locale={locale} push={push} creator={seg[1] as Address} />;
   } else if (first === "create" && seg.length === 1) page = <CreatePage sdk={sdk} api={api} t={t} push={push} />;
   else if (first === "coin" && seg.length === 1) page = <CoinPage sdk={sdk} api={api} t={t} locale={locale} push={push} />;
   else if (first === "me" && seg.length === 1) page = <MyPositions sdk={sdk} api={api} t={t} locale={locale} push={push} />;

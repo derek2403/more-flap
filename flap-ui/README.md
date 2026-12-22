@@ -63,6 +63,18 @@ covers every loaded market and the home pages only split the sorted list. The me
 to show whether rebates are active; its discount tiers mirror `RevenueDistributor.discountPercent`, which has no
 view of its table.
 
+Market branding (`IMarketBranding`, root `more-branding`, placeholder `0x…0a0009`; the generator reads the
+interface artifact, which has the deployed contract's ABI): home cards, the market page and `/creator/<address>` show
+a market's name, logo, banner, description, strategy, links and declared risk level in a dashed box labelled
+"provided by the creator". The record is shown only when `factory()` is this app's MarketFactory, the record is
+`current`, not `hidden`, and its author is the market's current creator; otherwise the generated label is shown. The
+generated symbols, the stock, the full pool address with a copy control, the leverage settings and the fee parts are
+always shown. Texts render through `IpfsText`, images through `IpfsImage`, links through `ExternalLink`. The creator
+edits at `/market/<pool>/branding`: images upload with `sdk.uploadImage` on Upload, texts with `sdk.uploadText` on
+Publish after a preview; fields are checked with the rules of `validate()` plus file type and size limits.
+`brandingsOf` is read for the markets on the visible page only. The state e2e serves IPFS images from a mock
+route (a CID containing `broken` answers 404) and texts from the fixture world; uploads are recorded, never sent.
+
 ## Vault UI
 
 ```sh
@@ -90,7 +102,8 @@ missing price, paused mints, inventory used up, wrong network, …) on PC, iPad 
 runs the flows (trade, approval and review, blocked actions, caps, revert messages) on H5, recording every host
 call. A state may also list `steps` (click a preset, move a slider, wait for later list pages); they run on every
 size before the checks. The Mini App fixtures can add markets beyond the first page (`many`) and make one market's
-read hang or fail (`hangPools`, `failPools`). It applies the template's layout rules (`scripts/vault-e2e-layout.mjs`) and fails on any console error.
+read hang or fail (`hangPools`, `failPools`). A step may also choose a file (`file: [selector, n, { name, mimeType, size }]`), and a
+recorded call may be checked against a struct argument (compared as JSON). It applies the template's layout rules (`scripts/vault-e2e-layout.mjs`) and fails on any console error.
 Nothing is written inside the template. `build-miniapp.sh` and `build-vault.mjs` run it after the template e2e;
 reports and screenshots go to `dist/e2e/more-states/` and `dist/e2e/more-market-states/`.
 

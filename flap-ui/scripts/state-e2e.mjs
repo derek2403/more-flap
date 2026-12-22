@@ -67,7 +67,7 @@ async function bundle(work, source, target) {
       `export * from ${sdk("format.ts")};`,
       `export { isActionAvailableForPhase, readTaxVaultHostContext } from ${sdk("taxInfo.ts")};`,
     ].join("\n"),
-    ui: ["Alert", "Button", "Card", "CopyButton", "Countdown", "Input", "StatusBadge", "TxButton"]
+    ui: ["Alert", "Button", "Card", "CopyButton", "Countdown", "ExternalLink", "Input", "IpfsImage", "IpfsText", "StatusBadge", "TxButton"]
       .map((name) => `export * from ${ui(name)};`).join("\n"),
   };
   const mapped = {
@@ -165,6 +165,16 @@ async function checkExpect(p, expect = {}, messages) {
   return failures;
 }
 
+/** A 1x1 PNG served for every IPFS image request; a CID containing "broken" answers 404 instead (no real network). */
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+async function mockIpfsImages(p) {
+  await p.route(/\/ipfs\//, (route) => (route.request().url().includes("broken")
+    ? route.fulfill({ status: 404, contentType: "text/plain", body: "" })
+    : route.fulfill({ status: 200, contentType: "image/png", body: PNG })));
+}
+/** The browser logs a failed image load as a console error; a broken IPFS image is an expected, tested state. */
+const expectedConsoleError = (msg) => /\/ipfs\//.test(msg.location()?.url ?? "") && /Failed to load resource/.test(msg.text());
+
 async function settle(p) {
   await p.waitForFunction(() => (document.getElementById("root")?.innerText ?? "").trim().length > 20, undefined, { timeout: 8_000 });
   await p.waitForTimeout(500);
@@ -177,9 +187,10 @@ async function runOne(browser, ctx, item) {
   const p = await browser.newPage({ viewport: { width: viewport.width, height: viewport.height } });
   const errors = [];
   p.on("pageerror", (e) => errors.push(`pageerror: ${String(e).split("\n")[0]}`));
-  p.on("console", (msg) => { if (msg.type() === "error") errors.push(`console: ${msg.text().slice(0, 300)}`); });
+  p.on("console", (msg) => { if (msg.type() === "error" && !expectedConsoleError(msg)) errors.push(`console: ${msg.text().slice(0, 300)}`); });
   const failures = [];
   try {
+    await mockIpfsImages(p);
     await p.setContent(page(css, script, { name: fixture.name, locale, bstock }), { waitUntil: "load" });
     await settle(p);
     // Flows always have steps; a state may have some too (open a preset, move a slider, wait for later pages).
@@ -187,14 +198,20 @@ async function runOne(browser, ctx, item) {
       if (step.click) await buttons(p, messages, step.click).one.click({ timeout: 3_000 });
       else if (step.fill) await p.locator(step.fill[0]).nth(step.fill[1]).fill(step.fill[2], { timeout: 3_000 });
       else if (step.check !== undefined) await p.locator('input[type="checkbox"]').nth(step.check).check({ timeout: 3_000 });
+      else if (step.file) {
+        const [selector, n, { name, mimeType, size }] = step.file;
+        await p.locator(selector).nth(n).setInputFiles({ name, mimeType, buffer: Buffer.alloc(size, 1) }, { timeout: 3_000 });
+      }
       else if (step.wait) await p.waitForTimeout(step.wait);
     }
     if (fixture.steps?.length) await p.waitForTimeout(150);
     failures.push(...await checkExpect(p, fixture.expect, messages));
     const calls = await p.evaluate(() => globalThis.__MORE_CALLS__ ?? []);
     for (const [name, fn, args] of fixture.calls ?? []) {
+      // An object argument (a struct) must equal the recorded one exactly (bigints as strings, same key order).
+      const same = (a, b) => (a !== null && typeof a === "object" ? JSON.stringify(a) === JSON.stringify(b) : String(b).toLowerCase() === String(a).toLowerCase());
       const hit = calls.find((c) => c.name === name && (fn === undefined || c.fn === fn)
-        && (args === undefined || args.every((a, i) => a === null || String(c.args[i]).toLowerCase() === String(a).toLowerCase())));
+        && (args === undefined || args.every((a, i) => a === null || same(a, c.args[i]))));
       if (!hit) failures.push(`missing call ${name}(${fn ?? ""}${args ? ` ${JSON.stringify(args)}` : ""}); got ${JSON.stringify(calls).slice(0, 400)}`);
     }
     for (const name of fixture.noCalls ?? []) if (calls.some((c) => c.name === name)) failures.push(`unexpected call ${name}`);
