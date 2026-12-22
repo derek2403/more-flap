@@ -4,15 +4,34 @@ pragma solidity 0.8.26;
 /// @notice Per-market StabilityPool (SPEC-CORE §4).
 interface IStabilityPool {
     event CampaignStarted(address indexed sponsor, uint256 budget, uint64 start, uint64 end);
+    /// @notice A running campaign was replaced; its unvested `remainder` became refundable to `previousSponsor`.
+    event CampaignReplaced(address indexed previousSponsor, uint256 remainder);
     event UnusedClaimed(address indexed sponsor, uint256 amount);
     error InvalidCampaign();
+
+    /// @notice Starts a MORE campaign of `amount` over `duration` seconds, funded by the caller: the market's live
+    ///         creator, or its MarketFactory (which records the creator as sponsor). At least 1 MORE, 1 to 90 days.
+    ///         A running campaign can be replaced only by one that ends no earlier and pays at least its remaining
+    ///         rate (budget left / time left); its unvested remainder is then refundable to its sponsor. Reverts
+    ///         `InvalidCampaign` otherwise, and when the pool was not created by a MarketFactory.
     function startCampaign(uint256 amount, uint64 duration) external;
+
+    /// @notice The current (or last) campaign. `released` is the amount vested so far.
     function campaign()
         external
         view
         returns (address sponsor, uint256 budget, uint64 start, uint64 end, uint256 released);
+
+    /// @notice Campaign MORE refundable to `sponsor`: time with no stakers (total below `DUST_DEPOSITS`) and the
+    ///         unvested remainder of replaced campaigns.
     function unusedCampaign(address sponsor) external view returns (uint256);
+
+    /// @notice Pays the caller's refundable campaign MORE.
     function claimUnusedCampaign() external;
+
+    /// @notice Staked total below which the pool counts as having no stakers: rewards are then queued and campaign
+    ///         time is refundable, rather than credited to rounding dust that no account owns.
+    function DUST_DEPOSITS() external view returns (uint256);
     event Deposited(address indexed payer, address indexed account, uint256 amount, uint256 newDeposit);
     event Withdrawn(address indexed account, address indexed to, uint256 amount, uint256 newDeposit);
     event Claimed(address indexed account, address indexed to, uint256 stock, uint256 reward, uint256 extra);

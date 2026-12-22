@@ -293,8 +293,9 @@ contract RevenueDistributorTest is MarketFactoryBase {
         vm.expectRevert();
         sp.startCampaign(1 ether, 90 days + 1);
         sp.startCampaign(1 ether, 1 days);
+        // A running campaign can only be replaced by one at least as good (C2); half the rate is not.
         vm.expectRevert();
-        sp.startCampaign(1 ether, 1 days);
+        sp.startCampaign(1 ether, 2 days);
         factory.requestClose(p);
         vm.stopPrank();
         vm.warp(block.timestamp + 1 days);

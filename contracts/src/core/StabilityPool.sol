@@ -24,6 +24,16 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
     uint256 public constant MIN_TOTAL = 1e18;
     uint256 public constant MAX_SCALE_SPAN = 4;
     uint256 public constant REWARD_PERIOD = 3 days;
+    /// @inheritdoc IStabilityPool
+    /// @dev Below this total the pool counts as having no stakers (review fix: fees #1). Each compounded deposit
+    ///      is rounded down, so once all real stakers have left `totalDeposits` can keep "phantom" wei that no
+    ///      account owns; rewards credited to it would be lost. Worst case: phantom grows by under 1 wei each
+    ///      time an account settles after P changed (one floor in `_gains`), and by under 1 + t / 1e27 wei per
+    ///      offset (P is at least 1e27 before every offset and the new P is floored once; t is the staked
+    ///      total in wei). Both need one transaction each, so reaching 1e12 wei takes about 1e12 offsets or
+    ///      settles below 1e9 sUSD staked (1e9 offsets even at 1e12 sUSD), far beyond any market's life. A real
+    ///      stake below it is at most 1e-6 sUSD, so treating it as empty costs a staker nothing meaningful.
+    uint256 public constant DUST_DEPOSITS = 1e12;
 
     /// @dev Asset ids for sums, streams and pending gains.
     uint8 internal constant REWARD = 0; // sUSD
@@ -205,10 +215,11 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
     /// @inheritdoc IStabilityPool
     /// @dev Funding is distributed at once, not streamed: the pool accrues it before every deposit change,
     ///      so each interval's funding already reaches only the stakers of that interval (BUILD-NOTES).
+    ///      With no stakers above `DUST_DEPOSITS` it is queued and streamed to the next stakers.
     function notifyReward(uint256 amount) external onlyPool {
         if (amount == 0) return;
         _release();
-        if (totalDeposits == 0) {
+        if (!_staked()) {
             _streams[REWARD].queued += amount;
         } else {
             _distribute(REWARD, amount);
@@ -265,7 +276,7 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
     function pendingOf(address account) external view returns (uint256 stock_, uint256 reward, uint256 extra) {
         uint256[3] memory add;
         uint256 t = totalDeposits;
-        if (t > 0) {
+        if (_staked()) {
             for (uint8 a; a < 3; ++a) {
                 uint256 r = _releasable(_streams[a]);
                 if (a == EXTRA) r += _campaignDue();
@@ -423,27 +434,65 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
     // Internals: streams and product-sum maths (SPEC-CORE §4.4)
     // =====================================================================
 
+    /// @inheritdoc IStabilityPool
     /// @dev A dedicated schedule keeps vault top-ups independent of the sponsor's end date.
+    ///      Review fix (fees #2): a running campaign may be replaced by one that is at least as good for stakers
+    ///      from now on: it ends no earlier and pays at least the old remaining rate (budget left / time left).
+    ///      Stakers therefore receive at least the old schedule at every later instant. The old campaign is
+    ///      released up to now first; its unvested remainder becomes refundable to the old sponsor.
     function startCampaign(uint256 amount, uint64 duration) external nonReentrant {
-        if (
-            amount < WAD || amount > type(uint128).max || duration < 1 days || duration > 90 days
-                || block.timestamp < campaign.end || extraToken == address(0)
-        ) revert InvalidCampaign();
+        if (amount < WAD || amount > type(uint128).max || duration < 1 days || duration > 90 days) {
+            revert InvalidCampaign();
+        }
+        address sponsor = _campaignSponsor();
+        _release();
+        Campaign storage c = campaign;
+        uint64 start = uint64(block.timestamp);
+        uint64 end = start + duration;
+        if (start < c.end) {
+            // After `_release`, `released` is the vested amount; `left` > 0 because the old one has not ended.
+            uint256 left = c.budget - c.released;
+            if (end < c.end || amount * (c.end - start) < left * duration) revert InvalidCampaign();
+            address old = c.sponsor;
+            _unused[old] += left;
+            emit CampaignReplaced(old, left);
+        }
+        campaign = Campaign(sponsor, amount, start, end, 0);
+        _pull(extraToken, amount);
+        emit CampaignStarted(sponsor, amount, start, end);
+    }
+
+    /// @dev The live creator of this market, when the caller is that creator or its factory; otherwise reverts
+    ///      `InvalidCampaign`, also when the registry creator of the pool is not a MarketFactory (review fix C3).
+    function _campaignSponsor() private view returns (address) {
+        address coin = extraToken;
+        if (coin == address(0)) revert InvalidCampaign();
         ILeveragePool market = ILeveragePool(pool);
-        IMarketRegistry reg = IMarketRegistry(market.registry());
-        IMarketFactory factory = IMarketFactory(reg.marketAt(market.marketIndex()).creator);
-        IMarketFactory.Market memory info = factory.marketInfo(pool);
+        address factory = IMarketRegistry(market.registry()).marketAt(market.marketIndex()).creator;
+        // `Market` is ten static words (320 bytes); `coin()` is one.
+        bytes memory raw = _factoryView(factory, abi.encodeCall(IMarketFactory.marketInfo, (pool)), 320);
+        IMarketFactory.Market memory info = abi.decode(raw, (IMarketFactory.Market));
+        raw = _factoryView(factory, abi.encodeCall(IMarketFactory.coin, ()), 32);
+        address factoryCoin = abi.decode(raw, (address));
         if (
-            info.state != IMarketFactory.State.Live || (info.creator != msg.sender && address(factory) != msg.sender)
-                || factory.coin() != extraToken
+            info.state != IMarketFactory.State.Live || (info.creator != msg.sender && factory != msg.sender)
+                || factoryCoin != coin
         ) {
             revert InvalidCampaign();
         }
-        _release();
-        _pull(extraToken, amount);
-        uint64 start = uint64(block.timestamp);
-        campaign = Campaign(info.creator, amount, start, start + duration, 0);
-        emit CampaignStarted(info.creator, amount, start, start + duration);
+        return info.creator;
+    }
+
+    /// @dev Static call to the registry creator, reverting `InvalidCampaign` if it fails or returns under
+    ///      `minLength` bytes (an account without code, or a contract that is not a MarketFactory).
+    function _factoryView(address factory, bytes memory data, uint256 minLength)
+        private
+        view
+        returns (bytes memory ret)
+    {
+        bool ok;
+        (ok, ret) = factory.staticcall(data);
+        if (!ok || ret.length < minLength) revert InvalidCampaign();
     }
 
     function _campaignDue() private view returns (uint256) {
@@ -454,10 +503,18 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
         return vested - c.released;
     }
 
+    /// @inheritdoc IStabilityPool
+    /// @dev Uses the same "no stakers" test as `_release` (`_staked`), so the view always matches the claim.
     function unusedCampaign(address sponsor) public view returns (uint256) {
-        return _unused[sponsor] + (totalDeposits == 0 && sponsor == campaign.sponsor ? _campaignDue() : 0);
+        return _unused[sponsor] + (!_staked() && sponsor == campaign.sponsor ? _campaignDue() : 0);
     }
 
+    /// @dev True when real stakers exist: `totalDeposits` at or above `DUST_DEPOSITS`, not just phantom wei.
+    function _staked() private view returns (bool) {
+        return totalDeposits >= DUST_DEPOSITS;
+    }
+
+    /// @inheritdoc IStabilityPool
     function claimUnusedCampaign() external nonReentrant {
         _release();
         uint256 amount = _unused[msg.sender];
@@ -468,13 +525,15 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
     }
 
     /// @dev Releases every stream up to now. Runs before any settle, deposit change or offset.
+    ///      With no stakers above `DUST_DEPOSITS` (review fix: fees #1), campaign time is refundable to the sponsor
+    ///      and stream amounts are queued, instead of being credited to phantom wei that no account owns.
     function _release() internal {
-        uint256 t = totalDeposits;
+        bool staked = _staked();
         uint256 due = _campaignDue();
         if (due != 0) {
             campaign.released += due;
-            if (t == 0) _unused[campaign.sponsor] += due;
-            else _distribute(EXTRA, due);
+            if (staked) _distribute(EXTRA, due);
+            else _unused[campaign.sponsor] += due;
         }
         for (uint8 a; a < 3; ++a) {
             Stream storage st = _streams[a];
@@ -483,12 +542,12 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
                 st.remaining -= r;
                 st.lastUpdate = uint64(block.timestamp);
                 if (r > 0) {
-                    if (t > 0) _distribute(a, r);
+                    if (staked) _distribute(a, r);
                     else st.queued += r;
                 }
             }
             // Amounts released while nobody was staked are streamed again once deposits exist.
-            if (t > 0 && st.queued > 0) _restart(a, st, 0);
+            if (staked && st.queued > 0) _restart(a, st, 0);
         }
     }
 
