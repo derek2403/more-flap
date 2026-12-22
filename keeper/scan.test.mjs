@@ -14,19 +14,25 @@ test('one scan simulates an eligible pool and both vault operations without a si
     let result
     if (method === 'eth_chainId') result = '0x61'
     else if (method === 'eth_getBlockByNumber') result = { timestamp:'0x'+now.toString(16), number:'0x1' }
-    else {
+    else if (method === 'eth_estimateGas') {
+      calls.push('estimate')
+      result = '0x30d40'
+    } else {
       assert.equal(method,'eth_call')
       const {to,data} = params[0]
       const abi = contracts[Number(BigInt(to))-1]
       const {functionName} = decodeFunctionData({abi,data})
       calls.push(functionName)
       const values = { marketCount:1n, poolAt:addr(4), marketClosing:false, registry:addr(1),
-        reserve:100n,lastDrip:now-3700n,unsplitBnb:10n**16n,unbookedBnb:0n,
+        rewardInfo:{ reserve:100n, rate:1n, start:1n, end:now+86400n, lastDrip:now-3700n, markets:[addr(4)],
+          weightsBps:[10000], releasable:1n },
+        unsplitBnb:10n**16n,unbookedBnb:0n,
         rebalance:[195n,175n],drip:[10n,10n],cycle:undefined }
       if (functionName === 'marketView') {
         const fields = abi.find(f => f.name === 'marketView').outputs[0].components
         const view = Object.fromEntries(fields.map(f => [f.name,f.type==='address'?addr(5):f.type==='bool'?false:0n]))
-        values.marketView = {...view,effBand:{buy:160n,target:175n,sell:190n},leverage:195n,rebalanceable:true,price:1n}
+        values.marketView = {...view,effBand:{buy:160n,target:175n,sell:190n},leverage:195n,rebalanceable:true,price:1n,
+          totalStaked:10n**18n}
       }
       result = encodeFunctionResult({abi,functionName,result:values[functionName]})
     }
@@ -40,6 +46,8 @@ test('one scan simulates an eligible pool and both vault operations without a si
     KEEPER_REGISTRY:addr(1),KEEPER_LENS:addr(2),KEEPER_VAULT:addr(3) })
   process.argv.push('--once')
   await import('./run.mjs')
-  assert.deepEqual(calls.filter(x => ['rebalance','drip','cycle'].includes(x)),['rebalance','drip','cycle'])
+  // Each operation is simulated, then its gas is estimated against the cap, even without a signer.
+  assert.deepEqual(calls.filter(x => ['rebalance','drip','cycle','estimate'].includes(x)),
+    ['rebalance','estimate','drip','estimate','cycle','estimate'])
   assert.ok(!process.exitCode)
 })
