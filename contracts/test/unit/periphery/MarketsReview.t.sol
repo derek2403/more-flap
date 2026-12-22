@@ -7,6 +7,7 @@ import {MarketFactory} from "../../../src/periphery/MarketFactory.sol";
 import {IMarketFactory} from "../../../src/periphery/interfaces/IMarketFactory.sol";
 import {IMarketRegistry} from "../../../src/interfaces/IMarketRegistry.sol";
 import {MarketLens} from "../../../src/core/MarketLens.sol";
+import {MarketRegistry} from "../../../src/core/MarketRegistry.sol";
 
 /// @notice Second review of the markets fixes: a takeover cannot shrink a slot's growing bond, the lens campaign rate
 ///         uses the StabilityPool's dust threshold, and the fee notice status matches what `applyFee` does.
@@ -98,6 +99,38 @@ contract MarketsReviewTest is MarketFactoryBase {
         assertEq(factory.takeOverStake(p), STAKE);
         vm.expectRevert(IMarketFactory.UnknownMarket.selector);
         factory.takeOverStake(address(0xBEEF));
+    }
+
+    // ------------------------------------------------------------------ slots held by other registry creators
+
+    /// Residual (governance-gated, documented): a registry creator other than the factory pays no bond and needs no
+    /// seed, so it can fill all 16 slots of a stock at the cost of gas. The factory then cannot open that stock.
+    /// Every such pool stays removable: the timelock settles it into the real SettlementVault, even unseeded.
+    function test_other_creator_fills_slots_for_free_and_the_timelock_clears_them() public {
+        address[] memory made = new address[](16);
+        for (uint256 i; i < 16; ++i) {
+            made[i] = _create(Tier.X2, true, bytes32(i + 1)).pool;
+            assertEq(registry.closerOf(made[i]), address(0));
+        }
+        assertEq(registry.activeCount(address(stock)), 16);
+        stakeCoin.mint(dave, 10 * STAKE);
+        stock.mint(dave, LEV + DOL);
+        vm.startPrank(dave);
+        stakeCoin.approve(address(factory), type(uint256).max);
+        stock.approve(address(factory), LEV + DOL);
+        vm.expectRevert(MarketRegistry.TooManyPools.selector);
+        factory.createMarket(address(stock), Tier.X2, LEV, DOL, 0);
+        vm.stopPrank();
+
+        // The factory, as the current closer, has no record of them; the timelock removes one directly.
+        vm.expectRevert(IMarketFactory.UnknownMarket.selector);
+        factory.settle(made[0]);
+        vm.prank(address(timelock));
+        registry.settleMarket(made[0], address(sv), 0);
+        assertEq(registry.activeCount(address(stock)), 15);
+        vm.prank(dave);
+        factory.createMarket(address(stock), Tier.X2, LEV, DOL, 0);
+        assertEq(registry.activeCount(address(stock)), 16);
     }
 
     // ------------------------------------------------------------------ lens: campaign rate and dust

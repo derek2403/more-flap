@@ -25,8 +25,8 @@ interface IMarketFactory {
 
     /// @dev State of a creator's fee notice, as `MarketLens.feeNoticeStatus` reports it: `Pending` before its effective
     ///      time, `Ready` to apply, `Expired` once `FEE_NOTICE_WINDOW` has passed after the effective time, `Invalid`
-    ///      when the market is not live or the platform fee has changed so the noticed rates are no longer allowed
-    ///      (the creator files a new notice).
+    ///      (before or after the effective time) when the market is not live or the platform fee has changed so the
+    ///      noticed rates are no longer allowed (the creator files a new notice).
     enum NoticeStatus {
         None,
         Pending,
