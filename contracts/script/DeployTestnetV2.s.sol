@@ -35,8 +35,11 @@ import {IMarketRegistry} from "../src/interfaces/IMarketRegistry.sol";
 ///         It refuses to broadcast unless MORE_ALLOW_BROADCAST=true is set by the owner, and runs on BSC testnet
 ///         (chain 97) only.
 ///
-///         Environment (all optional): MORE_MULTISIG (pauser, timelock proposer and the one address allowed to
-///         create the coin launch; default: the sender), MORE_FEE_RECIPIENT (default: the multisig).
+///         Environment: MORE_FOUNDER_A and MORE_FOUNDER_B (always required); MORE_MULTISIG (pauser, timelock
+///         proposer and the one address allowed to create the coin launch) and MORE_FEE_RECIPIENT. A broadcast
+///         refuses to run unless MORE_MULTISIG and MORE_FEE_RECIPIENT are both set explicitly to non-zero
+///         addresses; it never falls back to the deployer. A dry run without them uses the sender as the multisig
+///         and the multisig as the fee recipient, and logs a warning for each.
 ///
 ///         What this script does not do, because it depends on later steps: Flap enables both coin factories
 ///         (`setLauncherFactoryMultiplier`, `setVaultFactoryMultiplier`); the multisig creates the launch through
@@ -76,12 +79,16 @@ contract DeployTestnetV2 is Script {
 
     function run() external {
         require(block.chainid == TESTNET_CHAIN_ID, "BSC testnet (97) only");
-        if (vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) && !vm.envOr("MORE_ALLOW_BROADCAST", false)) {
+        bool broadcast = vm.isContext(VmSafe.ForgeContext.ScriptBroadcast);
+        if (broadcast && !vm.envOr("MORE_ALLOW_BROADCAST", false)) {
             revert("dry-run only: refusing --broadcast (owner sets MORE_ALLOW_BROADCAST=true to deploy)");
         }
         address deployer = msg.sender;
-        address multisig = vm.envOr("MORE_MULTISIG", deployer);
-        address feeTo = vm.envOr("MORE_FEE_RECIPIENT", multisig);
+        address multisig = _role("MORE_MULTISIG", deployer, broadcast);
+        address feeTo = _role("MORE_FEE_RECIPIENT", multisig, broadcast);
+        if (multisig == deployer || feeTo == deployer) {
+            console2.log("WARNING: the deployer holds the multisig or fee recipient role");
+        }
 
         vm.startBroadcast();
         Core memory c = _core(deployer, multisig, feeTo);
@@ -89,6 +96,20 @@ contract DeployTestnetV2 is Script {
         vm.stopBroadcast();
 
         _print(c, k, deployer, multisig, feeTo);
+    }
+
+    /// @dev An address role read from the environment variable `name`. A broadcast requires it set explicitly to a
+    ///      non-zero address and never falls back; a dry run falls back to `fallback_` and logs a warning.
+    function _role(string memory name, address fallback_, bool broadcast) internal view returns (address a) {
+        string memory raw = vm.envOr(name, string(""));
+        if (bytes(raw).length != 0) {
+            a = vm.parseAddress(raw);
+            if (a == address(0)) revert(string.concat(name, " is the zero address"));
+            return a;
+        }
+        if (broadcast) revert(string.concat(name, " must be set explicitly to broadcast"));
+        console2.log(string.concat("WARNING: ", name, " is not set; this dry run uses"), fallback_);
+        return fallback_;
     }
 
     function _core(address deployer, address multisig, address feeTo) internal returns (Core memory c) {
