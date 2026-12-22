@@ -25,6 +25,8 @@ export function fakeChain({ chainId = 97, blockTime = 3n, blocks = 0 } = {}) {
   const chain = {
     chainId, blockTime, salt: 'a', blocks: [], logs: [], calls: [],
     duplicateLogs: false, maxRange: Infinity, failCalls: false, logRequests: 0,
+    // eth_estimateGas answer: a number, or a function of the decoded directory call.
+    gas: 1_000_000n, estimates: [],
     // pool -> (blockNumber) => PoolState fields; tests replace these.
     state: new Map(),
     reserveScale: 1n,
@@ -143,6 +145,11 @@ export function fakeChain({ chainId = 97, blockTime = 3n, blocks = 0 } = {}) {
         return chain.duplicateLogs ? [...out, ...out] : out
       }
       case 'eth_call': return call(params[0], params[1])
+      case 'eth_estimateGas': {
+        const decoded = params[0].to.toLowerCase() === A.directory ? decodeFunctionData({ abi: directoryAbi, data: params[0].data }) : null
+        chain.estimates.push(decoded?.functionName)
+        return numberToHex(typeof chain.gas === 'function' ? chain.gas(decoded) : chain.gas)
+      }
       default: throw new Error(`unsupported ${method}`)
     }
   }

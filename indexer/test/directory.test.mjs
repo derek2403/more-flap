@@ -48,12 +48,12 @@ test('execution fails closed: simulation only without a wallet, caps on gas, not
     estimateContractGas: async () => 1_000_000n, waitForTransactionReceipt: async () => ({ status: 'success' }),
   }
   const base = { client, account: A.reporter, directory: A.directory, functionName: 'reportPools', args: [[], []], maxGasPrice: 5n, maxGas: 8_000_000n }
-  assert.equal(await execute({ ...base, wallet: null }), 'simulated')
+  assert.equal((await execute({ ...base, wallet: null })).outcome, 'simulated')
   await assert.rejects(execute({ ...base, wallet, functionName: 'setReporter' }), /unexpected operation/)
-  assert.equal(await execute({ ...base, wallet, maxGasPrice: 4n }), 'gas price too high')
-  assert.equal(await execute({ ...base, wallet, maxGas: 1_100_000n }), 'gas limit exceeded') // 1.2 x estimate
+  assert.equal((await execute({ ...base, wallet, maxGasPrice: 4n })).outcome, 'gas price too high')
+  assert.equal((await execute({ ...base, wallet, maxGas: 1_100_000n })).outcome, 'gas limit exceeded') // 1.2 x estimate
   assert.equal(sent, 0)
-  assert.equal(await execute({ ...base, wallet }), '0xhash')
+  assert.deepEqual(await execute({ ...base, wallet }), { outcome: 'sent', hash: '0xhash', gas: 1_200_000n })
   assert.equal(sent, 1)
   client.simulateContract = async () => { throw new Error('BadReport') }
   await assert.rejects(execute({ ...base, wallet }))

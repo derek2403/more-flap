@@ -38,20 +38,22 @@ export function selectReports(kind, entries, stored, asOf, refreshSeconds) {
 export const batches = (list, size) => Array.from({ length: Math.ceil(list.length / size) }, (_, i) => list.slice(i * size, (i + 1) * size))
 
 // Only the two report functions of the configured directory ever reach the signer.
+// Like the keeper: simulate, estimate (x1.2) and apply the gas cap, also in simulation, so a dry run shows a batch
+// that live mode would skip. Outcomes: 'gas limit exceeded', 'simulated', 'gas price too high', 'sent' (with `hash`).
 export async function execute({ client, wallet, account, directory, functionName, args, maxGasPrice, maxGas }) {
   if (!['reportPools', 'reportCreators'].includes(functionName)) throw new Error('unexpected operation')
   const call = { address: directory, abi: directoryAbi, functionName, args }
   const { request } = await client.simulateContract({ ...call, account })
-  if (!wallet) return 'simulated'
+  const gas = await client.estimateContractGas({ ...call, account }) * 12n / 10n
+  if (gas > maxGas) return { outcome: 'gas limit exceeded', gas }
+  if (!wallet) return { outcome: 'simulated', gas }
   if (!isAddressEqual(request.address, directory)) throw new Error('unexpected target')
   const gasPrice = await client.getGasPrice()
-  if (gasPrice > maxGasPrice) return 'gas price too high'
-  const gas = await client.estimateContractGas({ ...call, account }) * 12n / 10n
-  if (gas > maxGas) return 'gas limit exceeded'
+  if (gasPrice > maxGasPrice) return { outcome: 'gas price too high', gas }
   const hash = await wallet.writeContract({ ...request, gasPrice, gas })
   const receipt = await client.waitForTransactionReceipt({ hash, timeout: 120_000 })
   if (receipt.status !== 'success') throw new Error('reverted')
-  return hash
+  return { outcome: 'sent', hash, gas }
 }
 
 // Checks the directory follows the same definitions and resolves who the simulation runs as. A live run must sign
@@ -85,9 +87,11 @@ export async function reportAll({ client, wallet, directory, account, stats, asO
     log('report', kind, 'due', out.length, 'unchanged', skipped.unchanged, 'newer on chain', skipped.newer)
     for (const part of batches(out, Math.min(config.reportBatch, MAX_BATCH))) {
       const args = [part.map(([k]) => k), part.map(([, s]) => s)]
-      const result = await execute({ client, wallet, account, directory, functionName, args, maxGasPrice: config.maxGasPrice, maxGas: config.maxGas })
-      log(functionName, part.length, result)
-      results.push({ functionName, count: part.length, result })
+      const r = await execute({ client, wallet, account, directory, functionName, args, maxGasPrice: config.maxGasPrice, maxGas: config.maxGas })
+      if (r.outcome === 'gas limit exceeded') log('skip', functionName, part.length, r.outcome, String(r.gas), '>', String(config.maxGas))
+      else log(functionName, part.length, r.hash ?? r.outcome, 'gas', String(r.gas))
+      // `result` is the transaction hash once sent, otherwise the outcome.
+      results.push({ functionName, count: part.length, result: r.hash ?? r.outcome })
     }
   }
   return results
