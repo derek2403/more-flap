@@ -58,6 +58,8 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
     uint256 public constant DEFAULT_MAX_BUYBACK = 1 ether;
     /// @notice Gas given to the transfer of MORE's share; a recipient that needs more is parked and retried.
     uint256 public constant FEE_TRANSFER_GAS = 100_000;
+    /// @dev `StabilityPool.DUST_DEPOSITS`: below this staked total a StabilityPool counts as having no stakers.
+    uint256 internal constant DUST_DEPOSITS = 1e12;
 
     /// @dev A listed market with its StabilityPool resolved at listing time.
     struct Market {
@@ -329,10 +331,12 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
         }
     }
 
-    /// @dev Streams `share` to one StabilityPool; false (and nothing moved) if it holds no stake or the call fails.
+    /// @dev Streams `share` to one StabilityPool; false (and nothing moved) if the call fails or it holds no real
+    ///      stake: below `DUST_DEPOSITS` the pool would only queue the coin for future stakers, so the
+    ///      share stays in the reserve instead and is spread over the time left.
     function _pay(address coin, address sp, uint256 share) internal returns (bool ok) {
         try IStabilityPool(sp).totalDeposits() returns (uint256 staked) {
-            if (staked == 0) return false;
+            if (staked < DUST_DEPOSITS) return false;
         } catch {
             return false;
         }
