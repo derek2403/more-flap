@@ -432,7 +432,9 @@ when either is non-zero for the fixed 1.5× or 2× tier.
 
 One basis point (bp) equals 0.01%. The **taker fee** is the combined charge on each standalone
 xSTOCK mint or redemption. There is no additional taker charge or fee to stake existing sUSD.
-The staker incentive is paid in underlying stock. With no deposits its share goes to treasury.
+The staker incentive is paid in underlying stock. With no deposits at all its share goes to
+treasury. With only dust staked (under `DUST_DEPOSITS`) the pool still sends it, and the
+StabilityPool queues it for the next stakers.
 
 | Component | Minimum | Default custom | Maximum | Who chooses |
 | --- | ---: | ---: | ---: | --- |
@@ -514,7 +516,8 @@ every later reward and the campaign refund. The threshold applies to the campaig
 reward stream: sUSD rewards, funding (`notifyReward`), bStock fees and coin rewards. Below it,
 campaign time is refundable to the sponsor and stream amounts are queued; they restart as a new
 3-day stream at the first release after the pool is staked again, so a deposit and withdrawal in
-the same block earn nothing. A stake below 1e12 wei earns nothing. `unusedCampaign(sponsor)` and
+the same block earn nothing. While the pool's total stake is below 1e12 wei nobody earns, so a
+staker alone in a pool with less than that earns nothing. `unusedCampaign(sponsor)` and
 the release use the same test, so the view always matches the claim. `LeveragePool` still charges
 funding while only dust is staked (it checks for exactly zero); that funding is queued for the
 next stakers. CoinVault skips such a pool (section 4.5).
@@ -697,8 +700,10 @@ address, so a recipient the stock refuses never blocks the other. `payFounders(s
 slot that has something due and reverts if either transfer fails or nothing is due. Each payment
 emits `CompensationPaid(stock, slot, recipient, amount)`. A founder address that the stock refuses
 for good keeps its `founderDue` in the distributor: the distributor copies both addresses from
-the CoinVault at construction, they cannot change, and there is no redirect. Creator commissions follow separate eligibility rules. Designate protocol-funded
-wallets with `setPlatformCreator` before opening their markets.
+the CoinVault at construction, they cannot change, and there is no redirect.
+
+Creator commissions follow separate eligibility rules. Designate protocol-funded wallets with
+`setPlatformCreator` before opening their markets.
 
 ## Market revenue sharing
 
