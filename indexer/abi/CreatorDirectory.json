@@ -1,0 +1,1024 @@
+[
+ {
+  "type": "function",
+  "name": "NO_DRAWDOWN",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint32",
+    "internalType": "uint32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "NO_RETURN",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "int32",
+    "internalType": "int32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "STATS_VERSION",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint32",
+    "internalType": "uint32"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "clearProfile",
+  "inputs": [],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "creatorCount",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "creatorStats",
+  "inputs": [
+   {
+    "name": "creator",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "tuple",
+    "internalType": "struct ICreatorDirectory.CreatorStats",
+    "components": [
+     {
+      "name": "asOf",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "created",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "operated",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "live",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "survivalEligible",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "survived",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders30d",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "maxDrawdownBps",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "return30d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return90d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return365d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "returnAll",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "volumeUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     },
+     {
+      "name": "volume30dUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     }
+    ]
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "creatorStatsOf",
+  "inputs": [
+   {
+    "name": "creators",
+    "type": "address[]",
+    "internalType": "address[]"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "tuple[]",
+    "internalType": "struct ICreatorDirectory.CreatorStats[]",
+    "components": [
+     {
+      "name": "asOf",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "created",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "operated",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "live",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "survivalEligible",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "survived",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders30d",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "maxDrawdownBps",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "return30d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return90d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return365d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "returnAll",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "volumeUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     },
+     {
+      "name": "volume30dUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     }
+    ]
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "creatorsPage",
+  "inputs": [
+   {
+    "name": "offset",
+    "type": "uint256",
+    "internalType": "uint256"
+   },
+   {
+    "name": "limit",
+    "type": "uint256",
+    "internalType": "uint256"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "address[]",
+    "internalType": "address[]"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "isReserved",
+  "inputs": [
+   {
+    "name": "username",
+    "type": "string",
+    "internalType": "string"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "bool",
+    "internalType": "bool"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "moderator",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "ownerOfUsername",
+  "inputs": [
+   {
+    "name": "username",
+    "type": "string",
+    "internalType": "string"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "poolStats",
+  "inputs": [
+   {
+    "name": "pool",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "tuple",
+    "internalType": "struct ICreatorDirectory.PoolStats",
+    "components": [
+     {
+      "name": "asOf",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "firstSampleAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "openedAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "settledAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "originalCreator",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "samples",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders30d",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "maxDrawdownBps",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "return7d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return30d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return90d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return365d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "returnAll",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "volumeUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     },
+     {
+      "name": "volume30dUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     }
+    ]
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "poolStatsOf",
+  "inputs": [
+   {
+    "name": "pools",
+    "type": "address[]",
+    "internalType": "address[]"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "tuple[]",
+    "internalType": "struct ICreatorDirectory.PoolStats[]",
+    "components": [
+     {
+      "name": "asOf",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "firstSampleAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "openedAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "settledAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "originalCreator",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "samples",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders30d",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "maxDrawdownBps",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "return7d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return30d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return90d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return365d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "returnAll",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "volumeUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     },
+     {
+      "name": "volume30dUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     }
+    ]
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "profileOf",
+  "inputs": [
+   {
+    "name": "account",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "tuple",
+    "internalType": "struct ICreatorDirectory.Profile",
+    "components": [
+     {
+      "name": "username",
+      "type": "string",
+      "internalType": "string"
+     },
+     {
+      "name": "avatar",
+      "type": "string",
+      "internalType": "string"
+     },
+     {
+      "name": "bio",
+      "type": "string",
+      "internalType": "string"
+     },
+     {
+      "name": "updatedAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "verifiedAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "verified",
+      "type": "bool",
+      "internalType": "bool"
+     },
+     {
+      "name": "hidden",
+      "type": "bool",
+      "internalType": "bool"
+     }
+    ]
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "profilesOf",
+  "inputs": [
+   {
+    "name": "accounts",
+    "type": "address[]",
+    "internalType": "address[]"
+   }
+  ],
+  "outputs": [
+   {
+    "name": "",
+    "type": "tuple[]",
+    "internalType": "struct ICreatorDirectory.Profile[]",
+    "components": [
+     {
+      "name": "username",
+      "type": "string",
+      "internalType": "string"
+     },
+     {
+      "name": "avatar",
+      "type": "string",
+      "internalType": "string"
+     },
+     {
+      "name": "bio",
+      "type": "string",
+      "internalType": "string"
+     },
+     {
+      "name": "updatedAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "verifiedAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "verified",
+      "type": "bool",
+      "internalType": "bool"
+     },
+     {
+      "name": "hidden",
+      "type": "bool",
+      "internalType": "bool"
+     }
+    ]
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "reportCreators",
+  "inputs": [
+   {
+    "name": "creators",
+    "type": "address[]",
+    "internalType": "address[]"
+   },
+   {
+    "name": "stats",
+    "type": "tuple[]",
+    "internalType": "struct ICreatorDirectory.CreatorStats[]",
+    "components": [
+     {
+      "name": "asOf",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "created",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "operated",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "live",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "survivalEligible",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "survived",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders30d",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "maxDrawdownBps",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "return30d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return90d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return365d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "returnAll",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "volumeUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     },
+     {
+      "name": "volume30dUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     }
+    ]
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "reportPools",
+  "inputs": [
+   {
+    "name": "pools",
+    "type": "address[]",
+    "internalType": "address[]"
+   },
+   {
+    "name": "stats",
+    "type": "tuple[]",
+    "internalType": "struct ICreatorDirectory.PoolStats[]",
+    "components": [
+     {
+      "name": "asOf",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "firstSampleAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "openedAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "settledAt",
+      "type": "uint64",
+      "internalType": "uint64"
+     },
+     {
+      "name": "originalCreator",
+      "type": "address",
+      "internalType": "address"
+     },
+     {
+      "name": "samples",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "traders30d",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "maxDrawdownBps",
+      "type": "uint32",
+      "internalType": "uint32"
+     },
+     {
+      "name": "return7d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return30d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return90d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "return365d",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "returnAll",
+      "type": "int32",
+      "internalType": "int32"
+     },
+     {
+      "name": "volumeUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     },
+     {
+      "name": "volume30dUsd",
+      "type": "uint128",
+      "internalType": "uint128"
+     }
+    ]
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "reporter",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "function",
+  "name": "setHidden",
+  "inputs": [
+   {
+    "name": "account",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "hidden",
+    "type": "bool",
+    "internalType": "bool"
+   },
+   {
+    "name": "reason",
+    "type": "bytes32",
+    "internalType": "bytes32"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "setModerator",
+  "inputs": [
+   {
+    "name": "moderator_",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "setProfile",
+  "inputs": [
+   {
+    "name": "username",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "avatar",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "bio",
+    "type": "string",
+    "internalType": "string"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "setReporter",
+  "inputs": [
+   {
+    "name": "reporter_",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "setReserved",
+  "inputs": [
+   {
+    "name": "username",
+    "type": "string",
+    "internalType": "string"
+   },
+   {
+    "name": "reserved",
+    "type": "bool",
+    "internalType": "bool"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "setVerified",
+  "inputs": [
+   {
+    "name": "account",
+    "type": "address",
+    "internalType": "address"
+   },
+   {
+    "name": "verified",
+    "type": "bool",
+    "internalType": "bool"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "setVerifier",
+  "inputs": [
+   {
+    "name": "verifier_",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "outputs": [],
+  "stateMutability": "nonpayable"
+ },
+ {
+  "type": "function",
+  "name": "verifier",
+  "inputs": [],
+  "outputs": [
+   {
+    "name": "",
+    "type": "address",
+    "internalType": "address"
+   }
+  ],
+  "stateMutability": "view"
+ },
+ {
+  "type": "error",
+  "name": "BadCid",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BadReport",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "BadUsername",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "LengthMismatch",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "NoProfile",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "SelfVerification",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "UsernameIsReserved",
+  "inputs": []
+ },
+ {
+  "type": "error",
+  "name": "UsernameTaken",
+  "inputs": []
+ }
+]

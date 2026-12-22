@@ -1,0 +1,8 @@
+{
+  "name":"more-indexer",
+  "private":true,
+  "type":"module",
+  "engines":{"node":">=22.13"},
+  "scripts":{"start":"node run.mjs","test":"node --test","abi":"node abi.mjs","abi:check":"node abi.mjs --check"},
+  "dependencies":{"viem":"2.56.3"}
+}
