@@ -14,6 +14,53 @@ and the Mini App. Every local suite passes (counts under "Verification commands"
 addresses in the UIs are placeholders. No screen presents sample returns, creator figures or badges as real:
 reported figures show "unavailable" until an indexer reports, and no badge shows until a verifier is appointed.
 
+## Deployment status
+
+**Version 2 is not deployed on testnet or anywhere else.** Everything on `main` has run only in local tests.
+
+- BSC testnet (chain 97) holds version 1 only. It was deployed on 2026-12-10 and is recorded in
+  `deployments/97.json`. Version 1 is the old per-market launch design; the Mini App on `main` does not talk to it.
+  Its timelock setup batch was scheduled that day and had not been executed when last checked.
+- `contracts/script/DeployTestnetV2.s.sol` has only been run as a dry run. `DeployRevenue.s.sol` has never been
+  broadcast.
+- The Mini App uses the placeholder addresses `0x…0a0001` to `0x…0a000a`.
+
+**To settle before a testnet deployment of version 2 (owners).**
+
+1. The platform coin's launch settings: name and symbol, supply split, tax, and reward schedule.
+2. `MORE_MULTISIG` and `MORE_FEE_RECIPIENT`. A broadcast refuses to run unless both are set explicitly. In the
+   version 1 testnet deployment the deployer wallet held both roles.
+3. `MORE_FOUNDER_A` and `MORE_FOUNDER_B`. The script always needs both.
+4. Testnet BNB in the deployer wallet for about a dozen contracts. Testnet keys are never used on mainnet.
+5. `MORE_ALLOW_BROADCAST=true`, set by an owner for the run.
+
+**Order (`docs/SPEC-V2.md` section 5).**
+
+1. `DeployTestnetV2.s.sol`: the core, `MoreGateway`, `SettlementVault`, `CreatorDirectory` and the two coin
+   factories.
+2. Flap enables both coin factories. The multisig creates the launch through `Portal.newLauncher`.
+3. The sale fills and anyone calls `launch()`. The coin and its vault now exist.
+4. Deploy `MarketFactory` with the coin's address. **No script does this yet.** Neither deploy script contains it,
+   and `DeployRevenue.s.sol` expects its address in `MORE_MARKET_FACTORY`. Add it to a script, or deploy it by hand,
+   before step 5. Its constructor takes the registry, gateway, coin, settlement vault, risk config, lens, timelock,
+   Guardian and pauser.
+5. `DeployRevenue.s.sol`, with `MORE_TREASURY`, `MORE_MARKET_FACTORY` and `MORE_COIN_VAULT`: `RevenueDistributor`
+   and `MarketBranding`.
+6. Timelock batch, 24 hours' delay: `registry.setCreator(factory, true)`, `registry.setCloser(factory)` and
+   `Treasury.setRevenueDistributor(distributor)`.
+7. Timelock or Guardian: `CoinVault.setMarkets`.
+
+**After deploying.**
+
+- Replace the ten placeholder addresses in `flap-ui/miniapp/more/manifest.json` and `Component.tsx`, then run
+  `bash flap-ui/scripts/build-miniapp.sh`. Give the vault UI build its real addresses too.
+- Record the new addresses under `deployments/`.
+- Point the keeper and the indexer at the new addresses and the start block. Both only simulate until switched to
+  live.
+- Appoint the directory's verifier, moderator and reporter and the branding moderator through the timelock, when
+  wanted.
+- Run each flow once against the deployed contracts. Nothing has been validated live.
+
 ## A. Strategy backtest
 
 **Built.**
@@ -283,7 +330,8 @@ Money and trust first. Each line gives the recommendation made, if any.
 
 - **Oracle wiring.** `MedianFeed`, `ResilientFeed` and `PythFeedAdapter` are not wired into any market or deploy
   script. Decision 7 and the checklist in `docs/ORACLES.md` come first.
-- **Deployment.** Nothing is deployed. The deploy scripts refuse `--broadcast` without `MORE_ALLOW_BROADCAST=true`.
+- **Deployment.** Nothing from version 2 is deployed; see "Deployment status" above for what is on testnet and
+  what a deployment needs. The deploy scripts refuse `--broadcast` without `MORE_ALLOW_BROADCAST=true`.
   Placeholders `0x…0a0001` to `0x…0a000a` remain in `manifest.json` and `Component.tsx`. The CoinVault upgrade must
   link a new `CoinVaultInfo` library.
 - **Live testnet validation.** No flow has run against deployed contracts. The Mini App tests use a mock host;
