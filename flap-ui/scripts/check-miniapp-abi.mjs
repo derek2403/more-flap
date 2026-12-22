@@ -9,6 +9,9 @@
 //    walletContracts root is used by Component.tsx.
 // 3. i18n.json has the same keys in every locale, and every key the component names exists.
 // 4. Warns when MORE contract addresses are still the build placeholders (0x…0a000N).
+// 5. Every custom error in VaultABI.ts errorsAbi has a message in Component.tsx ERROR_KEYS (whose keys exist in i18n.json),
+//    or is listed in UNREACHABLE below with the reason no Mini App write can raise it. A new contract error fails this
+//    check until someone decides which of the two it is.
 //
 // Usage: node flap-ui/scripts/check-miniapp-abi.mjs [app-folder]   (default flap-ui/miniapp/more)
 import fs from "node:fs";
@@ -92,8 +95,52 @@ for (const k of used) if (first && !keySets[first]?.has(k)) errors.push(`i18n ke
 const unused = first ? [...keySets[first]].filter((k) => !used.has(k)) : [];
 if (unused.length) warnings.push(`i18n keys not referenced by a literal in Component.tsx: ${unused.join(", ")}`);
 
+// ---- 5. error messages ----------------------------------------------------------------------
+// Errors only governance, keeper, factory-internal or wiring calls can raise: the Mini App's writes (gateway trades, the
+// market factory's createRange/fundCampaign/changeFees/applyFee/close/takeOver/settle/withdrawOwed, the settlement claim,
+// revenue claim/stakeMore/unstakeMore, branding and profile writes, the coin sale and drip/cycle) never reach them.
+const UNREACHABLE = {
+  // CoinLauncherFactory: the app makes no write to it (deploy-time configuration).
+  AlreadyLaunched: "factory deploy", BadLotPrice: "factory deploy", BadLots: "factory deploy", BadPoolBps: "factory deploy",
+  BadPresaleBps: "factory deploy", BadRewardDuration: "factory deploy", BadSalt: "factory deploy", BadSetting: "factory deploy",
+  BadString: "factory deploy", BadSupply: "factory deploy", BadSymbol: "factory deploy", BadTax: "factory deploy",
+  BadWalletLimit: "factory deploy", BadWindow: "factory deploy", FactoryNotEnabled: "factory deploy", IndivisibleLots: "factory deploy",
+  InvalidData: "factory deploy", LaunchActive: "factory deploy", NotLauncher: "factory deploy",
+  // Initialisation, wiring and role checks of contracts the app only calls as a user.
+  AlreadyBound: "pool wiring", AlreadyInitialized: "initialisation", AlreadySeeded: "factory seeds the pool", BadInit: "initialisation",
+  InvalidInitialization: "initialisation", NotBinder: "pool wiring", NotBound: "pool wiring", NotFactory: "factory-only call",
+  NotGuardian: "guardian-only call", NotHub: "Flap hub call", NotInitializing: "initialisation", NotLeverageMinter: "pool-internal",
+  NotPool: "pool-only call", NotRegistry: "registry-only call", NotAuthorized: "role-only call", BadRecipient: "gateway sets the recipient",
+  Reentrancy: "never in a normal call", ZeroAddress: "the app never passes a zero address", TooManyAuthorities: "governance",
+  UnsupportedChain: "deploy", TokenDockNotConfigured: "Flap token dock (keeper)", UnauthorizedDistributor: "kept in the ABI, never raised",
+  NotRegistryPool: "the app claims only registry pools", BadAsset: "settlement bookkeeping by the factory",
+  // Governance and keeper functions the app does not expose.
+  BadTimelock: "governance", GuardianVetoRemoved: "governance", OutOfBounds: "governance setter", ZeroPrice: "settleWithPrice (governance)",
+  BadBudget: "founder pay", BadMark: "reserve draw", BadSwap: "rebate swap (pool-only)", InvalidDraw: "reserve draw",
+  MarkTooYoung: "reserve draw", MarketsOpen: "reserve release", NotPaused: "reserve mark", StillPaused: "reserve mark",
+  NothingToSweep: "sweepCoin (timelock)", BadBps: "vault setting", RescueBooked: "rescue", RescueCoin: "rescue", RescueOwed: "rescue",
+  WrongToken: "vault initialisation", WrongReserveAmount: "vault initialisation", InvalidAllocation: "vault initialisation and buyback",
+  BuybackCooldown: "buyback (pauser)", BuybackOutputLow: "buyback (pauser)", BuybackTooLarge: "buyback (pauser)",
+  NoExtraToken: "addExtraReward (not exposed)", DexOutputLow: "rebalance (keeper)", InBand: "rebalance (keeper)",
+  LeverageTooLow: "rebalance (keeper)", NoRebalanceRoute: "rebalance (keeper)",
+  // CreatorDirectory: the verifier's and the reporter's calls.
+  SelfVerification: "setVerified (verifier)", BadReport: "report* (reporter)", LengthMismatch: "report* (reporter)",
+};
+const keyBlock = /const ERROR_KEYS[^=]*=\s*\{([\s\S]*?)\n\};/.exec(component)?.[1] ?? "";
+const mapped = new Map([...keyBlock.matchAll(/(\w+):\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]));
+if (!mapped.size) errors.push("Component.tsx ERROR_KEYS not found");
+const errorsAt = abiSource.indexOf("export const errorsAbi");
+const abiErrors = new Set([...abiSource.slice(errorsAt).matchAll(/"error (\w+)\(/g)].map((m) => m[1]));
+for (const name of abiErrors) {
+  if (!mapped.has(name) && !UNREACHABLE[name]) errors.push(`error ${name} has no message in ERROR_KEYS and is not listed as unreachable`);
+  if (mapped.has(name) && UNREACHABLE[name]) errors.push(`error ${name} is both mapped and listed as unreachable`);
+}
+for (const [name, key] of mapped) if (first && !keySets[first]?.has(key)) errors.push(`ERROR_KEYS ${name} names a missing i18n key ${key}`);
+for (const name of Object.keys(UNREACHABLE)) if (UNREACHABLE[name] && !abiErrors.has(name)) warnings.push(`UNREACHABLE lists ${name}, which errorsAbi no longer has`);
+
 for (const w of warnings) console.log(`WARN  ${w}`);
 for (const e of errors) console.log(`ERROR ${e}`);
 console.log(`check-miniapp-abi: ${manifestSigs.size} manifest signatures, ${abiSigs.size} VaultABI signatures, ` +
-  `${constants.length} address constants, ${used.size} i18n keys used; ${errors.length} errors, ${warnings.length} warnings`);
+  `${constants.length} address constants, ${used.size} i18n keys used, ${abiErrors.size} contract errors (${[...abiErrors].filter((n) => mapped.has(n)).length} ` +
+  `with a message); ${errors.length} errors, ${warnings.length} warnings`);
 process.exit(errors.length ? 1 : 0);
