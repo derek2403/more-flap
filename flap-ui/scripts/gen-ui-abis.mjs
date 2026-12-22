@@ -47,6 +47,10 @@ const SETTLEMENT_VAULT = [art("SettlementVault")];
 // v2 (Mini App): commissions, rebates and MORE membership, and the Treasury that switches them on.
 const REVENUE = [art("RevenueDistributor")];
 const TREASURY = [art("Treasury")];
+// v2 (Mini App): the stock settings the strategy backtest mirrors (offset discount, DEX route, chunk, cooldown, price guard).
+const RISK_CONFIG = [art("RiskConfig")];
+// v2 (Mini App): the backtest's declared price-history reference on BNB Chain (56), read only: a bStock's UI multiplier.
+const UI_MULTIPLIER = [art("IUiMultiplier")];
 // v2 (Mini App): creator-provided market names, images, texts and links. The interface artifact is used: the deployed
 // MarketBranding has exactly this ABI.
 const BRANDING = [art("IMarketBranding")];
@@ -111,6 +115,10 @@ const MINIAPP = [
       { id: "stability-pool", resolver: "stabilityPoolOf", name: "stabilityPool", src: STABILITY,
         doc: "StabilityPool of a market, reached through the `stability-pool` resolver (`stabilityPoolOf(address pool)`).",
         allow: ["claimUnusedCampaign"], read: ["withdrawDelay", "withdrawRequests", "campaign", "unusedCampaign"] },
+      // Read only by the strategy backtest on /create (docs/BACKTEST.md); a failed read falls back to labelled defaults.
+      { id: "risk-config", resolver: "riskConfig", name: "riskConfig", src: RISK_CONFIG,
+        doc: "RiskConfig of the registry, reached through the `risk-config` resolver (`riskConfig()`): a stock's settings for the backtest.",
+        read: ["config"] },
     ] },
   { id: "more-market-factory", name: "marketFactory", src: MARKET_FACTORY,
     doc: "MarketFactory (fixed root `more-market-factory`): opens markets for the platform coin and closes and settles them.",
@@ -125,7 +133,7 @@ const MINIAPP = [
       // Rebates and new membership stakes work only while the Treasury names this distributor (stakeMore checks it).
       { id: "revenue-treasury", resolver: "treasury", name: "treasury", src: TREASURY,
         doc: "Treasury of the revenue distributor, reached through the `revenue-treasury` resolver (`treasury()`).",
-        read: ["revenueDistributor"] },
+        read: ["revenueDistributor", "fees"] },
     ] },
   { id: "more-branding", name: "branding", src: BRANDING,
     doc: "MarketBranding (fixed root `more-branding`): optional creator-provided name, images, texts, links and risk level of a market.",
@@ -135,6 +143,9 @@ const MINIAPP = [
     allow: ["setProfile", "clearProfile"],
     read: ["STATS_VERSION", "verifier", "profileOf", "profilesOf", "ownerOfUsername", "isReserved", "creatorStats", "creatorStatsOf",
       "poolStatsOf", "creatorCount", "creatorsPage"] },
+  { id: "reference-nvdab", name: "referenceToken", src: UI_MULTIPLIER,
+    doc: "NVDAB on BNB Chain (fixed root `reference-nvdab`, chain 56, read only): the price-history reference the strategy backtest uses for the testnet mock mNVDAB (docs/BACKTEST.md).",
+    read: ["uiMultiplier"] },
   { id: "more-settlement-vault", name: "settlementVault", src: SETTLEMENT_VAULT,
     doc: "SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share.",
     allow: ["claim"], read: ["settlementOf", "quoteClaim"] },

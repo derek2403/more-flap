@@ -17,7 +17,11 @@
     "en"
   ],
   "walletChains": [
-    97
+    97,
+    56
+  ],
+  "endpoints": [
+    "https://web3.binance.com/bapi/defi/v1/public/wallet-direct/buw/wallet/dex/market/token/kline/ai"
   ],
   "walletContracts": [
     {
@@ -125,6 +129,13 @@
           ],
           "allow": [
             "function claimUnusedCampaign()"
+          ]
+        },
+        {
+          "id": "risk-config",
+          "resolver": "function riskConfig() view returns (address)",
+          "read": [
+            "function config(address stock) view returns ((address feed, uint8 feedDecimals, bool uiScaled, bool listed, uint32 mintMaxAge, uint32 redeemMaxAge, uint16 maxStepBps, uint32 stepWindow, uint32 confirmDelay, uint16 staleSpreadPerHourBps, uint16 maxStaleSpreadBps, uint64 ceilingTarget, uint64 ceilingFrom, uint64 ceilingSetAt, uint16 spDiscountBps, uint32 spWithdrawDelay, uint16 maxSlippageBps, uint32 dexCooldown, address reserveAsset, uint8 dexKind, address dexRouter, address dexMid, uint24 dexFee1, uint24 dexFee2, uint128 maxMarketValueUsd, uint128 maxDexChunkUsd))"
           ]
         }
       ]
@@ -279,7 +290,8 @@
           "id": "revenue-treasury",
           "resolver": "function treasury() view returns (address)",
           "read": [
-            "function revenueDistributor() view returns (address)"
+            "function revenueDistributor() view returns (address)",
+            "function fees() view returns ((uint16 mintStakerBps, uint16 mintTreasuryBps, uint16 redeemStakerBps, uint16 redeemTreasuryBps, uint16 dollarMintFeeBps, uint16 dollarRedeemFeeBps, uint16 fundingTreasuryBps, uint16 launchFeeBps, uint16 taxMoreBps, uint16 taxStakerBps, uint16 taxCushionBps, uint64 fundingAtBuy, uint64 fundingAtTarget, uint64 fundingAtSell))"
           ]
         }
       ]
@@ -318,6 +330,14 @@
         "function poolStatsOf(address[] pools) view returns ((uint64 asOf, uint64 firstSampleAt, uint64 openedAt, uint64 settledAt, address originalCreator, uint32 samples, uint32 traders, uint32 traders30d, uint32 maxDrawdownBps, int32 return7d, int32 return30d, int32 return90d, int32 return365d, int32 returnAll, uint128 volumeUsd, uint128 volume30dUsd)[])",
         "function creatorCount() view returns (uint256)",
         "function creatorsPage(uint256 offset, uint256 limit) view returns (address[])"
+      ]
+    },
+    {
+      "id": "reference-nvdab",
+      "chainId": 56,
+      "address": "0x02fca66c1d1afb4e2a7884261eb00f63598a7436",
+      "read": [
+        "function uiMultiplier() view returns (uint256)"
       ]
     }
   ]

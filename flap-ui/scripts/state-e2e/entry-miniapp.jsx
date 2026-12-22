@@ -8,8 +8,10 @@ import messages from "more:i18n";
 import manifest from "more:manifest";
 import { MiniAppContext, MiniAppRoutingContext } from "more:runtime-store";
 import { encodeErrorResult } from "viem";
-import { brandingAbi, coinFactoryAbi, coinVaultFactoryAbi, directoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi, revenueAbi, settlementVaultAbi } from "more:abi";
-import { FIXTURES, FLOWS, ME, POOL as FIXTURE_POOL, makeWorld, read, readText, resolve, uploadedTextCid, UPLOADED_IMAGE, writeProfile } from "more:fixtures";
+import { brandingAbi, coinFactoryAbi, coinVaultFactoryAbi, directoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, referenceTokenAbi, registryAbi, revenueAbi,
+  settlementVaultAbi } from "more:abi";
+import { FIXTURES, FLOWS, INTERVAL_MS, klineKey, klineRows, ME, POOL as FIXTURE_POOL, makeWorld, read, readText, resolve, uploadedTextCid, UPLOADED_IMAGE,
+  writeProfile } from "more:fixtures";
 import { later, makeI18n, makeWallet, never, notify, recorder, rejection } from "./host-common.mjs";
 
 const spec = globalThis.__MORE_CASE__;
@@ -21,6 +23,7 @@ fixture.setup?.(world);
 const ROOTS = new Map([
   [revenueAbi, "revenue"], [registryAbi, "registry"], [lensAbi, "lens"], [gatewayAbi, "gateway"], [marketFactoryAbi, "marketFactory"], [settlementVaultAbi, "settlementVault"],
   [coinFactoryAbi, "coinFactory"], [coinVaultFactoryAbi, "vaultFactory"], [brandingAbi, "branding"], [directoryAbi, "directory"],
+  [referenceTokenAbi, "referenceToken"],
 ]);
 const i18n = makeI18n(messages, spec.locale, manifest.i18n?.[0] ?? "zh");
 const wallet = makeWallet(fixture.wallet, ME, note);
@@ -119,6 +122,16 @@ const sdk = {
     return later({ cid, uri: `ipfs://${cid}`, gatewayUrl: "" }, 60);
   },
   readIpfsText: (cid) => readText(world, cid),
+  // Binance K-lines for the strategy backtest: recorded, answered from the world's synthetic specs (never a real request).
+  async readBinanceTokenKlines(query) {
+    note("readBinanceTokenKlines", null, [query.chainId, query.contractAddress, query.interval, query.limit, query.startTime, query.endTime]);
+    const key = klineKey(query.chainId, query.contractAddress);
+    if (world.klineHang.has(key)) return never();
+    if (world.klineFail.has(key)) throw new Error("mock: Binance K-line read failed");
+    const spec = world.klines[key];
+    const rows = spec ? klineRows(spec, query.startTime, query.endTime, INTERVAL_MS[query.interval], Number(world.now) * 1000) : [];
+    return later({ decimals: 6, klineInfos: rows });
+  },
 };
 
 const runtime = { forChain: () => sdk, i18n, notify, readIpfsText: (cid) => readText(world, cid) };

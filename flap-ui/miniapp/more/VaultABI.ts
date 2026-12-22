@@ -45,9 +45,10 @@ export const registrySigs = {
   ],
   resolvers: {
     stabilityPool: "function stabilityPoolOf(address marketContract) view returns (address)",
+    riskConfig: "function riskConfig() view returns (address)",
   },
 } as const;
-export const registryAbi = parseAbi([...registrySigs.read, "function stabilityPoolOf(address marketContract) view returns (address)"]);
+export const registryAbi = parseAbi([...registrySigs.read, "function stabilityPoolOf(address marketContract) view returns (address)", "function riskConfig() view returns (address)"]);
 
 /** StabilityPool of a market, reached through the `stability-pool` resolver (`stabilityPoolOf(address pool)`). */
 export const stabilityPoolSigs = {
@@ -62,6 +63,14 @@ export const stabilityPoolSigs = {
   ],
 } as const;
 export const stabilityPoolAbi = parseAbi([...stabilityPoolSigs.allow, ...stabilityPoolSigs.read]);
+
+/** RiskConfig of the registry, reached through the `risk-config` resolver (`riskConfig()`): a stock's settings for the backtest. */
+export const riskConfigSigs = {
+  read: [
+    "function config(address stock) view returns ((address feed, uint8 feedDecimals, bool uiScaled, bool listed, uint32 mintMaxAge, uint32 redeemMaxAge, uint16 maxStepBps, uint32 stepWindow, uint32 confirmDelay, uint16 staleSpreadPerHourBps, uint16 maxStaleSpreadBps, uint64 ceilingTarget, uint64 ceilingFrom, uint64 ceilingSetAt, uint16 spDiscountBps, uint32 spWithdrawDelay, uint16 maxSlippageBps, uint32 dexCooldown, address reserveAsset, uint8 dexKind, address dexRouter, address dexMid, uint24 dexFee1, uint24 dexFee2, uint128 maxMarketValueUsd, uint128 maxDexChunkUsd))",
+  ],
+} as const;
+export const riskConfigAbi = parseAbi([...riskConfigSigs.read]);
 
 /** MarketFactory (fixed root `more-market-factory`): opens markets for the platform coin and closes and settles them. */
 export const marketFactorySigs = {
@@ -125,6 +134,7 @@ export const revenueAbi = parseAbi([...revenueSigs.allow, ...revenueSigs.read, "
 export const treasurySigs = {
   read: [
     "function revenueDistributor() view returns (address)",
+    "function fees() view returns ((uint16 mintStakerBps, uint16 mintTreasuryBps, uint16 redeemStakerBps, uint16 redeemTreasuryBps, uint16 dollarMintFeeBps, uint16 dollarRedeemFeeBps, uint16 fundingTreasuryBps, uint16 launchFeeBps, uint16 taxMoreBps, uint16 taxStakerBps, uint16 taxCushionBps, uint64 fundingAtBuy, uint64 fundingAtTarget, uint64 fundingAtSell))",
   ],
 } as const;
 export const treasuryAbi = parseAbi([...treasurySigs.read]);
@@ -164,6 +174,14 @@ export const directorySigs = {
   ],
 } as const;
 export const directoryAbi = parseAbi([...directorySigs.allow, ...directorySigs.read]);
+
+/** NVDAB on BNB Chain (fixed root `reference-nvdab`, chain 56, read only): the price-history reference the strategy backtest uses for the testnet mock mNVDAB (docs/BACKTEST.md). */
+export const referenceTokenSigs = {
+  read: [
+    "function uiMultiplier() view returns (uint256)",
+  ],
+} as const;
+export const referenceTokenAbi = parseAbi([...referenceTokenSigs.read]);
 
 /** SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share. */
 export const settlementVaultSigs = {

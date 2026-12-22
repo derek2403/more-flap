@@ -8,7 +8,8 @@
 // "coin-vault", "stock", "leverage-token", "dollar-token", "listed-stock", "market-coin", "stability-pool",
 // "revenue-treasury") with the resolver argument, the branding root ("branding") and the creator directory ("directory"). IPFS texts come from `w.texts`
 // (readText); IPFS images are served by the runner (a CID containing "broken" fails). Every read the component makes must be answered here; an unknown
-// read throws, which the component shows as "Could not load" and the check then fails.
+// read throws, which the component shows as "Could not load" and the check then fails. Binance K-lines for the strategy backtest come from
+// `w.klines` (SYNTHETIC test prices, see klineRows), keyed "<chainId>:<lower-case token>", with `w.klineFail` / `w.klineHang` per key.
 
 const E18 = 10n ** 18n;
 const E17 = 10n ** 17n;
@@ -87,6 +88,43 @@ const STOCKS = [
   { stock: addr("b5"), symbol: "mOLDB", listed: false },
 ];
 export const FREE_STOCK = STOCKS[2].stock;
+
+// ---- Strategy backtest: Binance K-lines (SYNTHETIC prices, tests only) ----
+/** The reference token the Mini App declares for the testnet mock mNVDAB (REFERENCE_HISTORY in Component.tsx). */
+export const REFERENCE = "0x02fca66c1d1afb4e2a7884261eb00f63598a7436";
+export const REF_KEY = `56:${REFERENCE}`;
+export const klineKey = (chainId, token) => `${chainId}:${String(token).toLowerCase()}`;
+export const INTERVAL_MS = { "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "12h": 43_200_000 };
+const DAY_MS = 86_400_000;
+/** A smooth synthetic price path: base x (1 + amp x sin(2 pi t / period)), with optional gaps, a late start, a stale end and a crash. */
+export const SWING = { base: 130, amp: 0.25, periodDays: 6 };
+const priceOf = (spec, ms, nowMs) => {
+  const crash = spec.crash && ms >= nowMs - spec.crash.daysAgo * DAY_MS ? spec.crash.factor : 1;
+  return spec.base * (1 + spec.amp * Math.sin((2 * Math.PI * ms) / (spec.periodDays * DAY_MS))) * crash;
+};
+/** K-line rows [openMs, open, high, low, close, "0", closeMs] of `spec` for one read, as Binance returns them. */
+export function klineRows(spec, startTime, endTime, intervalMs, nowMs) {
+  const rows = [];
+  for (let open = Math.ceil(startTime / intervalMs) * intervalMs; open <= endTime && open + intervalMs <= nowMs + intervalMs; open += intervalMs) {
+    const daysAgo = (nowMs - open) / DAY_MS;
+    if (spec.lateDays !== undefined && daysAgo > spec.lateDays) continue;
+    if (spec.staleDays !== undefined && daysAgo < spec.staleDays) continue;
+    if (spec.gap && daysAgo <= spec.gap[0] && daysAgo >= spec.gap[1]) continue;
+    const o = priceOf(spec, open, nowMs), c = priceOf(spec, open + intervalMs, nowMs);
+    const f = (v) => v.toFixed(6);
+    rows.push([open, f(o), f(Math.max(o, c)), f(Math.min(o, c)), f(c), "0", open + intervalMs - 1]);
+  }
+  return rows;
+}
+/** RiskConfig.config fields the backtest reads (testnet deploy values, a V3 route at 0.25%). */
+const RISK_CONFIG = { feed: addr("ec"), feedDecimals: 18, uiScaled: false, listed: true, mintMaxAge: 120, redeemMaxAge: 86_400, maxStepBps: 1_500,
+  stepWindow: 3_600, confirmDelay: 900, staleSpreadPerHourBps: 50, maxStaleSpreadBps: 500, ceilingTarget: 21n * E17, ceilingFrom: 21n * E17,
+  ceilingSetAt: 0n, spDiscountBps: 100, spWithdrawDelay: 0, maxSlippageBps: 100, dexCooldown: 300, reserveAsset: USDT, dexKind: 1,
+  dexRouter: addr("eb"), dexMid: NATIVE, dexFee1: 2_500, dexFee2: 0, maxMarketValueUsd: 1_000_000n * E18, maxDexChunkUsd: 5_000n * E18 };
+/** Treasury.fees (the default schedule). */
+const FEE_SCHEDULE = { mintStakerBps: 30, mintTreasuryBps: 10, redeemStakerBps: 30, redeemTreasuryBps: 10, dollarMintFeeBps: 10,
+  dollarRedeemFeeBps: 10, fundingTreasuryBps: 1_000, launchFeeBps: 100, taxMoreBps: 0, taxStakerBps: 8_000, taxCushionBps: 2_000,
+  fundingAtBuy: 15n * E16, fundingAtTarget: 8n * E16, fundingAtSell: 2n * E16 };
 
 function marketOf(spec) {
   return {
@@ -168,6 +206,10 @@ export function makeWorld(nowSeconds) {
     poolStats: {},
     directory: [],
     reserved: new Set(),
+    // Strategy backtest: K-line specs by "<chainId>:<token>" (the reference token has history by default), and per-key failures.
+    klines: { [REF_KEY]: SWING },
+    klineFail: new Set(),
+    klineHang: new Set(),
   };
 }
 
@@ -219,6 +261,18 @@ export function read(w, target, key, fn, args = []) {
   if (target === "revenue" && fn === "rebateRate") return w.member ? 50n : 0n;
   if (target === "revenue" && fn === "claimable") {
     return String(args[1]).toLowerCase() === String(w.commissionStock ?? w.markets[0]?.stock).toLowerCase() ? (w.commission ?? 0n) : 0n;
+  }
+  if (target === "referenceToken" && fn === "uiMultiplier") {
+    if (w.refMultiplierFail) throw new Error("mock: reference read failed");
+    return w.refMultiplier ?? E18;
+  }
+  if (target === "risk-config" && fn === "config") {
+    if (w.riskFail) throw new Error("mock: risk config read failed");
+    return RISK_CONFIG;
+  }
+  if (target === "revenue-treasury" && fn === "fees") {
+    if (w.feesFail) throw new Error("mock: treasury read failed");
+    return FEE_SCHEDULE;
   }
   if (target === "revenue-treasury" && fn === "revenueDistributor") {
     if (w.treasuryFail) throw new Error("mock: treasury read failed");
@@ -332,6 +386,7 @@ export function resolve(w, id, args) {
   if (id === "market-coin") return COIN;
   if (id === "stability-pool") return addr("e1");
   if (id === "revenue-treasury") return addr("e9");
+  if (id === "risk-config") return addr("ea");
   if (id === "listed-stock") return w.stocks[Number(args[0])].stock;
   const m = marketAt(w, args[0]);
   if (!m) throw new Error(`mock: no market ${args[0]}`);
@@ -495,6 +550,10 @@ const CREATORS = "/creators";
 const PROFILE = "/profile";
 const USERNAME_INPUT = 'input[data-profile-field="username"]';
 const BIO_INPUT = 'textarea[data-profile-field="bio"]';
+
+/** Press Run backtest and wait for the history (three reads) and the simulation. */
+const RUN_BT = [{ click: "bt.run" }, { wait: 900 }];
+const BT_AMOUNT = 'input[placeholder="0.0"]';
 
 export const FIXTURES = [
   { name: "home-live", path: "/", wallet: "guest",
@@ -976,6 +1035,65 @@ export const FIXTURES = [
   { name: "profile-editor-bio-long", path: PROFILE, wallet: "connected",
     steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "my_name"] }, { fill: [BIO_INPUT, 0, "x".repeat(1_001)] }],
     expect: { texts: ["brand.textLong"], disabled: ["profile.save"] } },
+
+  // ---- `/create`: strategy backtest (docs/BACKTEST.md). Every price is SYNTHETIC test data (klineRows); history is read only on Run. ----
+  { name: "create-backtest-prompt", path: "/create", wallet: "connected",
+    expect: { texts: ["bt.title", "bt.intro", "bt.window", "bt.prompt", "create.depositTitle"],
+      enabled: ["bt.run", "bt.win.7d", "bt.win.30d", "bt.win.90d", "bt.win.1y", "bt.weekends"], disabled: ["create.open"],
+      absentTexts: ["bt.sim", "bt.failed", "bt.none", "bt.loading", "load.error"] }, noCalls: ["readBinanceTokenKlines"] },
+  { name: "create-backtest-reference", path: "/create", wallet: "connected", steps: RUN_BT,
+    expect: { texts: ["bt.sim", "bt.reference", "bt.sourceRef", "bt.address", "bt.span", "bt.tokenPrices", "bt.multiplier", "bt.multiplierNote",
+      "bt.settingsChain", "bt.assume", "bt.net",
+      "bt.dd", "bt.rebalances", "bt.cost", "bt.funding", "bt.outside", "bt.blockedBuys", "bt.blockedSells", "bt.pauses", "bt.your", "bt.noRebalance",
+      "bt.hold", "bt.return", "bt.hypo", "bt.hypoBadge", "bt.hypoNote", "bt.hypoBase", "bt.hypoCash", "bt.simBadge", "create.depositTitle"],
+      absentTexts: ["bt.prompt", "bt.failed", "bt.none", "bt.missing", "bt.stale", "bt.late", "bt.moves", "bt.settingsAssumed", "bt.sourceOwn",
+        "bt.wiped", "load.error"],
+      disabled: ["create.open"], enabled: ["bt.run"], raw: { present: [REFERENCE, "NVDAB"] },
+      selectors: ['[data-bt-row="range.conservative"]', '[data-bt-row="range.balanced"][data-bt-yours]', '[data-bt-row="range.aggressive"]',
+        '[data-bt-row="range.advanced"]', '[data-bt-row="bt.noRebalance"]', '[data-bt-row="hold"]', '[data-bt="hypothetical"]', '[data-bt="simulation"]'] },
+    calls: [["readBinanceTokenKlines", null, [97, STOCK, "1h", 300]], ["readBinanceTokenKlines", null, [56, REFERENCE, "1h", 300]]] },
+  { name: "create-backtest-own", path: "/create", wallet: "connected", setup: (w) => { w.klines[klineKey(97, STOCK)] = SWING; }, steps: RUN_BT,
+    expect: { texts: ["bt.sim", "bt.sourceOwn", "bt.net", "bt.hold"], absentTexts: ["bt.reference", "bt.sourceRef", "bt.multiplier"],
+      raw: { present: [STOCK], absent: [REFERENCE] } } },
+  { name: "create-backtest-multiplier", path: "/create", wallet: "connected", setup: (w) => { w.refMultiplier = 105n * E16; }, steps: RUN_BT,
+    expect: { texts: ["bt.multiplier", "bt.reference"], raw: { present: ["1.05"] } } },
+  { name: "create-backtest-multiplier-failed", path: "/create", wallet: "connected", setup: (w) => { w.refMultiplierFail = true; }, steps: RUN_BT,
+    expect: { texts: ["bt.multiplier", "bt.sim", "bt.net"], absentTexts: ["bt.failed", "load.error"] } },
+  { name: "create-backtest-none", path: "/create", wallet: "connected", steps: [{ click: "mTSLAB" }, ...RUN_BT],
+    expect: { texts: ["bt.none", "create.depositTitle"], absentTexts: ["bt.sim", "bt.failed", "load.error"], enabled: ["bt.run"] } },
+  { name: "create-backtest-failed", path: "/create", wallet: "connected",
+    setup: (w) => { w.klineFail.add(REF_KEY); w.klineFail.add(klineKey(97, STOCK)); }, steps: RUN_BT,
+    expect: { texts: ["bt.failed", "create.depositTitle", "create.levStock", "create.stakeTitle"], enabled: ["load.retry", "bt.run"],
+      absentTexts: ["bt.sim", "bt.none", "load.error"] } },
+  { name: "create-backtest-loading", path: "/create", wallet: "connected", setup: (w) => { w.klineHang.add(REF_KEY); },
+    steps: [{ click: "bt.run" }, { wait: 300 }],
+    expect: { texts: ["bt.loading", "create.depositTitle", "create.stakeTitle"], absentTexts: ["bt.sim", "bt.prompt", "load.error"],
+      selectors: ['[role="status"][aria-busy="true"]'] } },
+  { name: "create-backtest-incomplete", path: "/create", wallet: "connected",
+    setup: (w) => { w.klines[REF_KEY] = { ...SWING, lateDays: 25, staleDays: 2, gap: [12, 10], crash: { daysAgo: 6, factor: 0.6 } }; }, steps: RUN_BT,
+    expect: { texts: ["bt.sim", "bt.missing", "bt.late", "bt.stale", "bt.moves", "bt.net"] } },
+  { name: "create-backtest-wiped", path: "/create", wallet: "connected",
+    setup: (w) => { w.klines[REF_KEY] = { ...SWING, amp: 0.05, crash: { daysAgo: 10, factor: 0.2 } }; }, steps: RUN_BT,
+    expect: { texts: ["bt.sim", "bt.wiped", "bt.moves"] } },
+  { name: "create-backtest-assumed", path: "/create", wallet: "connected", setup: (w) => { w.riskFail = true; w.feesFail = true; }, steps: RUN_BT,
+    expect: { texts: ["bt.sim", "bt.settingsAssumed", "bt.assumedStock", "bt.assumedFees", "bt.net"], absentTexts: ["bt.settingsChain", "load.error"] } },
+  { name: "create-backtest-weekends", path: "/create", wallet: "connected", steps: [{ click: "bt.weekends" }, ...RUN_BT],
+    expect: { texts: ["bt.sim", "bt.net", "bt.hold"], absentTexts: ["bt.empty"] } },
+  // With an empty form the dollar side is the most the chosen setting (balanced, 1.5x) allows: the conservative target (1.45x) rejects it.
+  { name: "create-backtest-default-split", path: "/create", wallet: "connected", steps: RUN_BT,
+    expect: { texts: ["bt.invalid", "bt.net"], selectors: ['[data-bt-row="range.conservative"]'] } },
+  { name: "create-backtest-split", path: "/create", wallet: "connected",
+    steps: [{ fill: [BT_AMOUNT, 0, "10"] }, { fill: [BT_AMOUNT, 1, "4"] }, ...RUN_BT], expect: { texts: ["bt.net", "create.start"], absentTexts: ["bt.invalid"] } },
+  { name: "create-backtest-split-too-big", path: "/create", wallet: "connected",
+    steps: [{ fill: [BT_AMOUNT, 0, "10"] }, { fill: [BT_AMOUNT, 1, "5"] }, ...RUN_BT], expect: { texts: ["bt.invalid", "bt.net"] } },
+  { name: "create-backtest-preset", path: "/create", wallet: "connected", steps: [...RUN_BT, { click: "range.aggressive" }],
+    expect: { texts: ["bt.sim", "bt.your"], selectors: ['[data-bt-row="range.aggressive"][data-bt-yours]'] } },
+  { name: "create-backtest-7d", path: "/create", wallet: "connected", steps: [{ click: "bt.win.7d" }, ...RUN_BT],
+    expect: { texts: ["bt.sim", "bt.every.15m"] }, calls: [["readBinanceTokenKlines", null, [56, REFERENCE, "15m", 300]]] },
+  { name: "create-backtest-1y", path: "/create", wallet: "connected", steps: [{ click: "bt.win.1y" }, ...RUN_BT],
+    expect: { texts: ["bt.sim", "bt.every.12h"] }, calls: [["readBinanceTokenKlines", null, [56, REFERENCE, "12h", 300]]] },
+  { name: "create-backtest-guest", path: "/create", wallet: "guest", steps: RUN_BT,
+    expect: { texts: ["bt.sim", "bt.net", "wallet.needed"], disabled: ["create.open"] } },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -1406,4 +1524,20 @@ export const FLOWS = [
   { name: "profile-clear", path: PROFILE, wallet: "connected", setup: (w) => verified(w, ME, "steady_alpha"),
     steps: [INFO_WAIT, { click: "profile.clear" }, { wait: 500 }],
     calls: [["simulateContract", "clearProfile"], ["writeContract", "clearProfile"]], expect: { texts: ["tx.success"], absent: ["profile.clear"] } },
+
+  // ---- Strategy backtest: opening a market works the same with history loaded, loading or failed ----
+  { name: "create-market-after-backtest", path: "/create", wallet: "connected",
+    steps: [...RUN_BT, { fill: [AMOUNT, 0, "10"] }, { fill: [AMOUNT, 1, "4"] }, { wait: 300 }, { click: "create.open" }, { wait: 700 }],
+    calls: [["readBinanceTokenKlines"], ["simulateContract", "createRange", [STOCK, TEN, (4n * E18).toString(), MIN_X, "140", "160", "0", "0", "0", "0"]],
+      ["writeContract", "createRange"], ["push", `/market/${POOL}`]] },
+  { name: "create-market-backtest-loading", path: "/create", wallet: "connected", setup: (w) => { w.klineHang.add(REF_KEY); },
+    steps: [{ click: "bt.run" }, { wait: 200 }, { fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 700 }],
+    calls: [["simulateContract", "createRange", [STOCK, TEN, "0", MIN_X, "140", "160", "0", "0", "0", "0"]], ["writeContract", "createRange"]] },
+  { name: "create-market-backtest-failed", path: "/create", wallet: "connected",
+    setup: (w) => { w.klineFail.add(REF_KEY); w.klineFail.add(klineKey(97, STOCK)); },
+    steps: [...RUN_BT, { fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 700 }],
+    calls: [["simulateContract", "createRange", [STOCK, TEN, "0", MIN_X, "140", "160", "0", "0", "0", "0"]], ["writeContract", "createRange"]] },
+  { name: "create-backtest-retry", path: "/create", wallet: "connected", setup: (w) => { w.klineFail.add(REF_KEY); },
+    steps: [...RUN_BT, { click: "load.retry" }, { wait: 900 }],
+    calls: [["readBinanceTokenKlines", null, [56, REFERENCE]]], expect: { texts: ["bt.failed"], enabled: ["load.retry"] } },
 ];

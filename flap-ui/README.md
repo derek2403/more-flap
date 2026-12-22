@@ -93,6 +93,28 @@ as unavailable when `asOf` is 0, older than 48 hours, of a `STATS_VERSION` other
 survival rate with no eligible market. A failed directory read leaves profiles empty and reported figures unavailable;
 markets and live figures still show.
 
+Strategy backtest on `/create` (`docs/BACKTEST.md`): **Run backtest** reads past prices with
+`sdk.readBinanceTokenKlines` (the K-line URL is declared in `manifest.json` `endpoints`, for Flap's endpoint review) for 7D,
+30D, 90D or 1Y, first for the market's own stock token on the app's chain, then, only for a BSC testnet mock listed in
+`REFERENCE_HISTORY` (`mNVDAB` → NVDAB on chain 56), for that reference token, which the card labels. Flap's checker accepts
+a fixed address only as a `walletContracts` root, so NVDAB is the read-only root `reference-nvdab` on chain 56 (one read,
+`uiMultiplier()`, shown on the card) and `walletChains` is `[97, 56]`; no write is declared on chain 56. It replays the presets
+and advanced strength on the slider band with the form's deposit split and fees, plus the pool without rebalancing, the
+stock alone and a labelled hypothetical opening with $1,000 cash. The stock settings come from `RiskConfig.config` (new
+read-only resolver `risk-config` under `more-registry`, `MarketRegistry.riskConfig()`) and funding from `Treasury.fees()`
+(added to `revenue-treasury`); each falls back to labelled defaults. History is read only on the button, and a failed or
+empty read leaves the rest of `/create` unchanged. The simulator is the `BACKTEST-CORE` region of `Component.tsx` (pure,
+no imports):
+
+```sh
+node --test flap-ui/scripts/backtest/sim.test.mjs      # simulator tests in Node (Node 22.18+ type stripping)
+node flap-ui/scripts/backtest/make-trace.mjs [--check] # contracts/test/fixtures/backtest-trace.json (synthetic prices)
+(cd contracts && forge test --offline --match-path 'test/unit/backtest/*')  # replays the trace against LeveragePool
+```
+
+`build-miniapp.sh` runs the first two. The state e2e answers K-line reads from synthetic specs in the fixture world
+(`w.klines` by `"<chainId>:<token>"`, `w.klineFail`, `w.klineHang`, `w.riskFail`, `w.feesFail`); no request leaves the page.
+
 ## Vault UI
 
 ```sh
