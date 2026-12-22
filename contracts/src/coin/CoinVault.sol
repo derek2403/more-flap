@@ -118,9 +118,10 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
     event MarketBuyback(uint256 bnbSpent, uint256 retiredAmount);
     error InvalidAllocation();
 
-    /// @notice Market revenue has already been split. Never run it through cycle() as tax.
+    /// @notice Adds BNB to the market buyback budget, which only `buybackMarket` spends (coin sent to 0xdead). Open
+    ///         to any sender: the active RevenueDistributor, a retired one converting its pending stock, or a donor.
+    ///         Market revenue has already been split, so this BNB is never booked or split as tax.
     function fundBuyback() external payable nonReentrant {
-        if (msg.sender != ITreasury(treasury).revenueDistributor()) revert UnauthorizedDistributor();
         if (msg.value == 0) revert ZeroAmount();
         marketBuybackBnb += msg.value;
         marketBudget += msg.value;
@@ -210,6 +211,9 @@ contract CoinVault is DirectLaunchVaultBase, IStrategy, Initializable, Reentranc
         d.bnbSpent = _bnbSpent;
         d.coinBought = _coinBought;
         d.totalDistributed = totalDistributed;
+        d.founderA = founderA;
+        d.founderB = founderB;
+        d.vesting = address(vesting);
         return CoinVaultInfo.description(d);
     }
 

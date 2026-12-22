@@ -17,9 +17,11 @@ interface ICoinVault {
     event Funded(address indexed from, uint256 amount, uint256 rate, uint256 end);
     event MarketsSet(address[] pools, uint16[] weightsBps);
     event BuybackFunded(address indexed source, uint256 amount);
+    /// @dev No longer raised: `fundBuyback` is open to any sender. Kept so clients can decode earlier implementations.
     error UnauthorizedDistributor();
-    /// @notice BNB received for buybacks from underlying market fees, excluding token tax.
+    /// @notice BNB received through `fundBuyback` (converted market fees and any donation), excluding token tax.
     function marketBuybackBnb() external view returns (uint256);
+    /// @notice Adds `msg.value` to the market buyback budget. Any sender; reverts on zero.
     function fundBuyback() external payable;
     function marketBudget() external view returns (uint256);
     function retired() external view returns (uint256);

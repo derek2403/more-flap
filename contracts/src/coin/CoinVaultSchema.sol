@@ -10,7 +10,8 @@ library CoinVaultSchema {
     function schema() external pure returns (VaultUISchema memory u) {
         u.vaultType = "MorePlatformCoinVault";
         u.description = "MORE platform coin vault: streams the coin reserve to sUSD stakers, books the coin's BNB "
-            "tax, pays MORE its share and buys the coin back into the reserve. Market-fee buybacks send coins to 0xdead.";
+            "tax, pays MORE its share and buys the coin back into the reserve. Market-fee buybacks send coins to 0xdead. "
+            "10% of the supply is granted to the two founders (5% each), vesting from day 365 to day 1,460.";
         VaultMethodSchema[] memory m = new VaultMethodSchema[](10);
         FieldDescriptor[] memory none = new FieldDescriptor[](0);
         FieldDescriptor[] memory amountIn = new FieldDescriptor[](1);

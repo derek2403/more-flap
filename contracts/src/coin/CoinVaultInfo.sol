@@ -24,6 +24,9 @@ struct VaultDisclosure {
     uint256 bnbSpent;
     uint256 coinBought;
     uint256 totalDistributed;
+    address founderA;
+    address founderB;
+    address vesting;
 }
 
 /// @title CoinVaultInfo
@@ -80,7 +83,29 @@ library CoinVaultInfo {
             _amt(d.maxBuybackWei),
             " BNB per buyback, one every 10 minutes, by MORE or the Flap Guardian). "
         );
-        return string.concat(a, b, _totals(d), " Market fees fund buybacks and burns via 0xdead. Total supply stays unchanged.");
+        return string.concat(
+            a,
+            b,
+            _totals(d),
+            " Market fees, and anyone through fundBuyback, fund buybacks that send the coin to 0xdead. Total supply stays unchanged. ",
+            _founders(d)
+        );
+    }
+
+    /// @dev The founder grants (FounderVesting, created by `initializeDistribution`) and the founder compensation
+    ///      the RevenueDistributor may pay (FounderBudget).
+    function _founders(VaultDisclosure memory d) private pure returns (string memory) {
+        return string.concat(
+            "Founder grants: 10% of the supply, 5% each to founder A (",
+            LibString.toHexString(d.founderA),
+            ") and founder B (",
+            LibString.toHexString(d.founderB),
+            "), locked in ",
+            d.vesting == address(0)
+                ? "a vesting contract created at launch"
+                : string.concat("the vesting contract ", LibString.toHexString(d.vesting)),
+            ": nothing before day 365, a quarter at day 365, then monthly, all of it by day 1,460. The founders may also receive time-limited compensation from MORE's share of market fees, paid in the market's stock: at most 5% each of the eligible platform fee, only within a budget the MORE timelock approves for at most 90 days at a time."
+        );
     }
 
     function _totals(VaultDisclosure memory d) private pure returns (string memory) {

@@ -52,9 +52,11 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
     event PlatformCreatorSet(address indexed account, bool enabled);
     event RouteSet(address indexed stock, address intermediate);
     event Converted(address indexed stock, uint256 sold, uint256 bnb);
+    event CoinSwept(address indexed to, uint256 amount);
     error InvalidConfig();
     error BadTransfer();
     error BadSwap();
+    error NothingToSweep();
 
     constructor(Treasury t, MarketFactory f, CoinVault v) MoreAuth(t.timelock(), t.guardian(), t.pauser()) {
         treasury = t;
@@ -82,6 +84,11 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
         emit PlatformCreatorSet(account, enabled);
     }
 
+    /// @inheritdoc ProtocolReserve
+    function _reserveRegistry() internal view override returns (IMarketRegistry) {
+        return registry;
+    }
+
     struct Membership {
         uint192 amount;
         uint64 eligibleAt;
@@ -104,6 +111,7 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
         emit MembershipChanged(msg.sender, m.amount, m.eligibleAt);
     }
 
+    /// @notice Returns staked MORE to its owner. Works whether or not this distributor is active.
     function unstakeMore(uint192 amount) external nonReentrant {
         Membership storage m = membership[msg.sender];
         if (amount == 0 || amount > m.amount) revert InvalidConfig();
@@ -112,6 +120,22 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
         if (m.amount == 0) delete m.eligibleAt;
         factory.coin().safeTransfer(msg.sender, amount);
         emit MembershipChanged(msg.sender, m.amount, m.eligibleAt);
+    }
+
+    /// @notice Timelock: sends MORE held above everything this contract owes in it (coin sent here by mistake) to
+    ///         the treasury fee recipient. Staked MORE (`totalMembership`) is never touched.
+    /// @return amount MORE sent.
+    function sweepCoin() external onlyTimelock nonReentrant returns (uint256 amount) {
+        address coin = factory.coin();
+        uint256[2] storage due = founderDue[coin];
+        // Only stake is held in the coin in practice; the stock books are subtracted in case it is ever a stock.
+        uint256 owed = totalMembership + outstanding[coin] + pendingBuyback[coin] + reserve[coin] + due[0] + due[1];
+        uint256 held = coin.balanceOf(address(this));
+        if (held <= owed) revert NothingToSweep();
+        amount = held - owed;
+        address to = treasury.feeRecipient();
+        coin.safeTransfer(to, amount);
+        emit CoinSwept(to, amount);
     }
 
     function discountPercent(address account) public view returns (uint8) {
@@ -134,7 +158,8 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
         uint256 rebate;
     }
 
-    /// @dev Rates in hundredths of a basis point. Both fee floors apply after rebates.
+    /// @dev Rates in hundredths of a basis point. Both fee floors apply after rebates: the platform keeps at least
+    ///      5 bp and the trade's total fee stays at least 20 bp.
     function _rebateRate(address account, uint256 platform, uint256 total) private view returns (uint256) {
         uint256 rate = platform * discountPercent(account);
         if (platform <= 5 || total <= 20) return 0;
@@ -150,6 +175,9 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
         return _rebateRate(account, other - creator, staker + other);
     }
 
+    /// @dev Splits the eligible platform fee `fee`. The creator slice is credited while the market is Live or closing
+    ///      at its creator's request, goes to the stock's reserve while it is closing for cause, and stays with MORE
+    ///      (not pulled) for platform creators and the fee recipient. The sum pulled never exceeds `fee`.
     function _shares(uint256 fee, IMarketFactory.Market memory m, address recipient, uint256 staker, uint256 other)
         private
         returns (Shares memory s)
@@ -161,13 +189,18 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
         uint256 base = configured
             ? fee - creatorPart - s.rebate
             : fee - (s.rebate * 10_000 + 9999 - creatorBps) / (10_000 - creatorBps);
-        if (m.state == IMarketFactory.State.Live && !platformCreator[m.creator] && m.creator != treasury.feeRecipient())
-        {
-            s.creator = creatorPart;
-        }
         s.buy = base * (configured ? 4000 : buybackBps) / 10_000;
         s.risk = base * (configured ? 1500 : reserveBps) / 10_000;
         s.pay = _accruePay(m.stock, base);
+        if (!platformCreator[m.creator] && m.creator != treasury.feeRecipient()) {
+            // Live, or closing at the creator's own request: the creator earns until takeover or settlement.
+            // Closing for cause (inactive, broken, emergency): the slice backs that stock's markets instead.
+            if (m.state == IMarketFactory.State.Live || m.reason == IMarketFactory.CloseReason.Creator) {
+                s.creator = creatorPart;
+            } else {
+                s.risk += creatorPart;
+            }
+        }
     }
 
     function collect(uint256 fee, address recipient, uint256 staker, uint256 other)
@@ -207,7 +240,8 @@ contract RevenueDistributor is CreatorRewards, ProtocolReserve, FounderBudget {
         if (msg.sender != address(router)) revert NotAuthorized();
     }
 
-    /// @notice Batch accrued bStock into the existing CoinVault buyback budget, outside user transactions.
+    /// @notice Batch accrued bStock into the existing CoinVault buyback budget, outside user transactions. Also works
+    ///         after this distributor is retired, so its pending stock can always reach the buyback budget.
     function convert(address stock, uint256 amount, uint256 minBnb, uint256 deadline)
         external
         nonReentrant

@@ -65,7 +65,8 @@ contract RevenueDistributorTest is MarketFactoryBase {
     function _balanced() internal view {
         assertEq(
             stock.balanceOf(address(dist)),
-            dist.outstanding(asset) + 2 * dist.dueEach(asset) + dist.pendingBuyback(asset) + dist.reserve(asset)
+            dist.outstanding(asset) + dist.founderDue(asset, 0) + dist.founderDue(asset, 1) + dist.pendingBuyback(asset)
+                + dist.reserve(asset)
         );
         assertEq(stock.allowance(p, address(dist)), 0);
         assertEq(stock.allowance(address(dist), address(router)), 0);
@@ -335,7 +336,7 @@ contract RevenueDistributorTest is MarketFactoryBase {
         assertEq(dist.claimable(alice, asset), 0.005 ether);
         assertEq(dist.pendingBuyback(asset), 0.004 ether);
         assertEq(dist.reserve(asset), 0.0015 ether);
-        assertEq(dist.dueEach(asset), 0.0005 ether);
+        assertEq(dist.founderDue(asset, 0), 0.0005 ether);
         assertEq(stock.balanceOf(feeTo), 0.0035 ether);
         assertEq(stock.balanceOf(address(sp)) - before, 0.015 ether);
         (uint256 expected,,,,) = lens.quoteRedeemLeverage(p, x);
@@ -432,14 +433,16 @@ contract RevenueDistributorTest is MarketFactoryBase {
         factory.requestClose(p);
         vm.prank(bob);
         gateway.redeemLeverage(p, x, 0);
-        assertEq(dist.claimable(alice, asset), PART);
+        // Closing at the creator's own request: the creator is still credited (review fix R2).
+        uint256 earned = dist.claimable(alice, asset);
+        assertGt(earned, PART);
         vm.prank(bob);
         factory.takeOver(p);
         x = _trade();
         vm.prank(bob);
         gateway.redeemLeverage(p, x, 0);
         assertGt(dist.claimable(bob, asset), PART);
-        assertEq(dist.claimable(alice, asset), PART);
+        assertEq(dist.claimable(alice, asset), earned);
         vm.prank(bob);
         factory.requestClose(p);
         vm.warp(_info(p).settleAfter);
@@ -448,7 +451,7 @@ contract RevenueDistributorTest is MarketFactoryBase {
         uint256 before = stock.balanceOf(alice);
         vm.prank(alice);
         dist.claim(asset);
-        assertEq(stock.balanceOf(alice), before + PART);
+        assertEq(stock.balanceOf(alice), before + earned);
         vm.prank(alice);
         vm.expectRevert(CreatorRewards.NothingToClaim.selector);
         dist.claim(asset);
@@ -512,13 +515,14 @@ contract RevenueDistributorTest is MarketFactoryBase {
     function test_reserve_cannot_spend_other_balances() public {
         _trade();
         vm.expectRevert(MoreAuth.NotAuthorized.selector);
-        dist.drawReserve(asset, carol, 1, "incident");
+        dist.drawReserve(asset, p, 1, "incident");
         _asTimelock();
         vm.expectRevert(ProtocolReserve.InvalidDraw.selector);
-        dist.drawReserve(asset, carol, PART, "incident");
+        dist.drawReserve(asset, p, PART, "incident");
+        uint256 collateral = pool.collateral();
         _asTimelock();
-        dist.drawReserve(asset, carol, 0.001 ether, "incident");
-        assertEq(stock.balanceOf(carol), 0.001 ether);
+        dist.drawReserve(asset, p, 0.001 ether, "incident");
+        assertEq(pool.collateral(), collateral + 0.001 ether);
         _balanced();
     }
 
@@ -560,17 +564,17 @@ contract RevenueDistributorTest is MarketFactoryBase {
         _asTimelock();
         dist.setBudget(asset, 0.0006 ether, block.timestamp + 1 days);
         _trade();
-        assertEq(dist.dueEach(asset), 0.0005 ether);
+        assertEq(dist.founderDue(asset, 0), 0.0005 ether);
         assertEq(stock.balanceOf(feeTo), 0.032 ether);
         _trade();
-        assertEq(dist.dueEach(asset), 0.0006 ether);
+        assertEq(dist.founderDue(asset, 1), 0.0006 ether);
         _balanced();
         _asTimelock();
         dist.setBudget(asset, 1 ether, block.timestamp + 1 days);
         vm.warp(block.timestamp + 1 days);
         _fresh();
         _trade();
-        assertEq(dist.dueEach(asset), 0.0006 ether);
+        assertEq(dist.founderDue(asset, 1), 0.0006 ether);
         dist.payFounders(asset);
         assertEq(stock.balanceOf(dist.founders(0)), 0.0006 ether);
         assertEq(stock.balanceOf(dist.founders(1)), 0.0006 ether);
@@ -581,7 +585,7 @@ contract RevenueDistributorTest is MarketFactoryBase {
 
     function test_bad_swap_reverts_and_preserves_claims() public {
         _trade();
-        vm.expectRevert(ICoinVault.UnauthorizedDistributor.selector);
+        vm.expectRevert(ICoinVault.ZeroAmount.selector);
         cv.fundBuyback();
         vm.expectRevert(MoreAuth.NotAuthorized.selector);
         dist.convert(asset, PART, 1, block.timestamp);
