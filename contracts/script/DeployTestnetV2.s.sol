@@ -20,6 +20,7 @@ import {MockFeed} from "../src/mocks/MockFeed.sol";
 import {MockSwapRouter} from "../src/mocks/MockSwapRouter.sol";
 import {MoreGateway} from "../src/periphery/MoreGateway.sol";
 import {SettlementVault} from "../src/periphery/SettlementVault.sol";
+import {CreatorDirectory} from "../src/periphery/CreatorDirectory.sol";
 import {CoinLauncher} from "../src/coin/CoinLauncher.sol";
 import {CoinLauncherFactory} from "../src/coin/CoinLauncherFactory.sol";
 import {CoinVault} from "../src/coin/CoinVault.sol";
@@ -45,7 +46,9 @@ import {IMarketRegistry} from "../src/interfaces/IMarketRegistry.sol";
 ///         (`setLauncherFactoryMultiplier`, `setVaultFactoryMultiplier`); the multisig creates the launch through
 ///         `Portal.newLauncher`; the sale fills and anyone calls `launch()`; then `MarketFactory` is deployed with
 ///         the coin as its stake and reward token (it needs the coin's address, so it comes after the launch). The
-///         timelock batch printed below is scheduled after that.
+///         timelock batch printed below is scheduled after that. `MarketBranding` needs the MarketFactory, so
+///         `DeployRevenue.s.sol` deploys it. `CreatorDirectory` is deployed here with no verifier, moderator or
+///         reporter: the timelock appoints them later.
 contract DeployTestnetV2 is Script {
     address internal constant PORTAL = 0x000042108465206185A077Edc3F3fd2b49060000;
     address internal constant TOKEN_IMPL = 0x7777c57ff7dc441c1715b2e36fa581c48B782222;
@@ -68,6 +71,7 @@ contract DeployTestnetV2 is Script {
         MarketLens lens;
         MoreGateway gateway;
         SettlementVault settlementVault;
+        CreatorDirectory directory;
     }
 
     struct Coin {
@@ -79,7 +83,9 @@ contract DeployTestnetV2 is Script {
 
     function run() external {
         require(block.chainid == TESTNET_CHAIN_ID, "BSC testnet (97) only");
-        bool broadcast = vm.isContext(VmSafe.ForgeContext.ScriptBroadcast);
+        // A resumed broadcast sends transactions too, so it is held to the same rules.
+        bool broadcast =
+            vm.isContext(VmSafe.ForgeContext.ScriptBroadcast) || vm.isContext(VmSafe.ForgeContext.ScriptResume);
         if (broadcast && !vm.envOr("MORE_ALLOW_BROADCAST", false)) {
             revert("dry-run only: refusing --broadcast (owner sets MORE_ALLOW_BROADCAST=true to deploy)");
         }
@@ -145,6 +151,8 @@ contract DeployTestnetV2 is Script {
         c.lens = new MarketLens();
         c.gateway = new MoreGateway(IMarketRegistry(address(c.registry)));
         c.settlementVault = new SettlementVault(address(c.registry));
+        // Profiles and reported statistics. No role is appointed: verifier, moderator and reporter stay zero.
+        c.directory = new CreatorDirectory(address(c.timelock), GUARDIAN, multisig);
     }
 
     /// @dev The vault factory must name the launcher factory it is paired with, so it is deployed first with the
@@ -227,6 +235,7 @@ contract DeployTestnetV2 is Script {
         console2.log("MarketLens           ", address(c.lens));
         console2.log("MoreGateway          ", address(c.gateway));
         console2.log("SettlementVault      ", address(c.settlementVault));
+        console2.log("CreatorDirectory     ", address(c.directory));
         console2.log("MockBStock (mNVDAB)  ", address(c.stock));
         console2.log("MockFeed (NVDAB/USD) ", address(c.feed));
         console2.log("MockSwapRouter       ", address(c.swap));
@@ -246,6 +255,7 @@ contract DeployTestnetV2 is Script {
         console2.log("4. Deploy MarketFactory(registry, gateway, coin, settlementVault, riskConfig, lens, timelock,");
         console2.log("   guardian, pauser) with the coin as the stake; its address is not known before the launch.");
         console2.log("5. Run DeployRevenue.s.sol with the Treasury, MarketFactory and CoinVault proxy addresses.");
+        console2.log("   It also deploys MarketBranding(timelock, guardian, pauser, MarketFactory), no moderator.");
         console2.log("   Include Treasury.setRevenueDistributor(<RevenueDistributor>) in the timelock batch.");
         console2.log("--- timelock batch still to schedule (delay 1 day; proposer: the multisig) ---");
         console2.log("target", address(c.registry));

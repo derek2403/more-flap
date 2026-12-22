@@ -16,8 +16,9 @@ mkdir -p standard-input
 
 # "<path>:<Contract>" for every MORE v2 contract that holds user funds or that Flap's factories call: the coin
 # side, the periphery, the core (implementations cloned by the registry, governance, lens) and every linked library.
-# MarketFactory is deployed after the coin launches (SPEC-V2 section 5 step 4), not by the deploy script; its entry is
-# skipped when the run has no address for it. Pass a later run file once it is deployed.
+# MarketFactory is deployed after the coin launches (SPEC-V2 section 5 step 4), not by the deploy script, and
+# RevenueDistributor and MarketBranding come from DeployRevenue.s.sol after that; their entries are skipped when the run
+# has no address for them. Pass a later run file once they are deployed.
 TARGETS=(
   "src/coin/CoinLauncherFactory.sol:CoinLauncherFactory"
   "src/coin/CoinVaultFactory.sol:CoinVaultFactory"
@@ -29,6 +30,8 @@ TARGETS=(
   "src/periphery/MoreGateway.sol:MoreGateway"
   "src/periphery/SettlementVault.sol:SettlementVault"
   "src/periphery/MarketFactory.sol:MarketFactory"
+  "src/periphery/MarketBranding.sol:MarketBranding"
+  "src/periphery/CreatorDirectory.sol:CreatorDirectory"
   "src/revenue/RevenueDistributor.sol:RevenueDistributor"
   "src/core/MarketRegistry.sol:MarketRegistry"
   "src/core/RiskConfig.sol:RiskConfig"
@@ -64,7 +67,10 @@ if not a:
     a = [l.split(":")[2] for l in d.get("libraries", []) if l.split(":")[1] == name]
 print(a[-1] if a else "")' "$RUN" "$name")
   if [ -z "$addr" ]; then
-    if [ "$name" = "MarketFactory" ]; then echo "skip $name (deployed after the coin launches)"; continue; fi
+    case "$name" in
+      MarketFactory | RevenueDistributor | MarketBranding)
+        echo "skip $name (deployed after the coin launches)"; continue ;;
+    esac
     echo "no address for $name in $RUN"; exit 1
   fi
   # shellcheck disable=SC2086
