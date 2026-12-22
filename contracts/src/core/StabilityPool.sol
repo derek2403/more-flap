@@ -33,6 +33,8 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
     ///      total in wei). Both need one transaction each, so reaching 1e12 wei takes about 1e12 offsets or
     ///      settles below 1e9 sUSD staked (1e9 offsets even at 1e12 sUSD), far beyond any market's life. A real
     ///      stake below it is at most 1e-6 sUSD, so treating it as empty costs a staker nothing meaningful.
+    ///      While real stakers exist the phantom wei still take their pro-rata share of each distribution, which
+    ///      stays in the pool: at most phantom / DUST_DEPOSITS of it (a few parts in 1e12 near the threshold).
     uint256 public constant DUST_DEPOSITS = 1e12;
 
     /// @dev Asset ids for sums, streams and pending gains.
@@ -469,18 +471,28 @@ contract StabilityPool is IStabilityPool, ReentrancyGuardTransient {
         if (coin == address(0)) revert InvalidCampaign();
         ILeveragePool market = ILeveragePool(pool);
         address factory = IMarketRegistry(market.registry()).marketAt(market.marketIndex()).creator;
-        // `Market` is ten static words (320 bytes); `coin()` is one.
+        // `Market` is ten static words (320 bytes); `coin()` is one. Only the words used are read and compared as
+        // raw words (word 0 `creator`, word 1 `state`), so junk return data reverts `InvalidCampaign` instead of
+        // failing inside `abi.decode` with an empty revert (review: a creator returning 320 bytes of junk).
         bytes memory raw = _factoryView(factory, abi.encodeCall(IMarketFactory.marketInfo, (pool)), 320);
-        IMarketFactory.Market memory info = abi.decode(raw, (IMarketFactory.Market));
+        uint256 creatorWord = _word(raw, 0);
+        uint256 stateWord = _word(raw, 1);
         raw = _factoryView(factory, abi.encodeCall(IMarketFactory.coin, ()), 32);
-        address factoryCoin = abi.decode(raw, (address));
+        address sponsor = address(uint160(creatorWord));
         if (
-            info.state != IMarketFactory.State.Live || (info.creator != msg.sender && factory != msg.sender)
-                || factoryCoin != coin
+            stateWord != uint256(IMarketFactory.State.Live) || creatorWord >> 160 != 0
+                || (sponsor != msg.sender && factory != msg.sender) || _word(raw, 0) != uint256(uint160(coin))
         ) {
             revert InvalidCampaign();
         }
-        return info.creator;
+        return sponsor;
+    }
+
+    /// @dev The `i`-th 32-byte word of `raw` (the caller has checked the length).
+    function _word(bytes memory raw, uint256 i) private pure returns (uint256 w) {
+        assembly ("memory-safe") {
+            w := mload(add(raw, shl(5, add(i, 1))))
+        }
     }
 
     /// @dev Static call to the registry creator, reverting `InvalidCampaign` if it fails or returns under
