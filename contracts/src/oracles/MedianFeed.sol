@@ -36,6 +36,10 @@ import {FeedReader} from "./FeedReader.sol";
 ///         Choosing `maxAge` per source: a source's `maxAge` decides when it takes part in the live tier. A slow
 ///         source with a long `maxAge` makes every live answer as old as that source. A short `maxAge` keeps it
 ///         out of the live tier while it lags, at the cost of running on fewer sources until it updates.
+///         A source that refuses old answers itself (for example PythFeedAdapter past its own `maxAge`) is not
+///         usable at any age, so it cannot keep the any-age tier going. Keep at least `minSources` sources that
+///         answer at any age; otherwise the feed reverts while they are quiet, and a pool then shows a zero time,
+///         which the factory treats as a stale feed (anyone may close the market as broken).
 ///         Independence: the median protects against one wrong source only if the sources are independent.
 ///         Two feeds that relay the same upstream (for example two relays of the same Pyth price, or a proxy
 ///         and its own aggregator) count as two sources here but fail together. The deployer must check this.

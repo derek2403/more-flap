@@ -12,8 +12,13 @@ import {IAggregatorV3} from "../interfaces/IAggregatorV3.sol";
 ///            therefore cannot pick its gas limit so that an expensive source drops out and the others decide
 ///            the answer. Using up the gas (instead of a cheap revert) matters because the pool reads a feed
 ///            with a try-style call and treats any failure as "no price" (OracleLib.tryReadFeed): after this
-///            failure the pool keeps only 1/64 of its gas, far too little to go on without the price (for
-///            example to accrue funding without its equity clamp). A cheap revert would hand the gas back.
+///            failure the pool keeps only about 1/64 of its gas per call level (2/64 through PriceGuardLib), far
+///            too little to go on without the price (for example to accrue funding without its equity clamp, or
+///            to let the factory close a healthy market as broken). A cheap revert would hand the gas back.
+///            Cost: a read needs about `SOURCE_GAS` available at each source call, much more than it uses. A call
+///            that may go on without a price (`pokePrice`, `accrue`, and the funding-rate update at the end of
+///            some pool calls) still succeeds when its read fails this way, so a gas limit estimated from the
+///            gas used (as wallets do) can make that read silently do nothing. Such calls need a manual limit.
 ///         2. Bounded copy. At most 160 bytes of a source's answer are copied, so a source that returns a huge
 ///            answer cannot make the caller pay to copy it.
 library FeedReader {

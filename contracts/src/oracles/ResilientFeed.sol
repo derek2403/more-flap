@@ -19,7 +19,9 @@ import {FeedReader} from "./FeedReader.sol";
 ///         Live tier: the rules are applied to live sources only. `updatedAt` is the returned source's own
 ///         time, so the pool's age checks (120 s for mints, 24 h for sUSD redeems) apply to the price that is
 ///         used. The checking source is at most its own max age old; the pivot's max age is capped at
-///         `MAX_PIVOT_AGE`.
+///         `MAX_PIVOT_AGE`. The fallback's is not (up to 7 days), and in rule 3 the fallback checks main: a main
+///         price checked against a fallback that is days old is returned with main's fresh time. Keep
+///         `fallbackMaxAge` short if that matters.
 ///         Any-age tier: when no rule holds among live sources, the rules are applied again to all usable
 ///         sources. `updatedAt` is then the OLDER of the returned source's time and the checking source's
 ///         time, so a check made against a source past its max age is never reported as fresher than that

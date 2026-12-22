@@ -29,6 +29,13 @@ interface IPythLike {
 ///         rules mean a sender can choose only among signed prices from the last `maxAge` seconds, and an old
 ///         signed update can never be shown as fresh. Keep `maxAge` short (for example 60 to 120 s).
 ///         The adapter also rejects a price whose confidence interval is wider than `maxConfBps`.
+///         Use it only as a source of a MedianFeed or ResilientFeed, never as a pool's feed: past `maxAge` it
+///         reverts, a pool reads a reverting feed as "no price" with a zero time, and the factory then treats the
+///         market as stale, so anyone may close it as broken. For the same reason a MedianFeed whose quorum needs
+///         this adapter (for example a push source plus Pyth, 2 of 2) reverts once Pyth is older than `maxAge`:
+///         keep at least `minSources` sources that answer at any age. Because anyone may install a newer signed
+///         update, including one with a wide confidence interval, anyone can also choose whether this source takes
+///         part in an answer.
 contract PythFeedAdapter is IAggregatorV3 {
     uint256 internal constant BPS = 10_000;
     /// @notice Largest allowed `maxAge`.
