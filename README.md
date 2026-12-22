@@ -130,7 +130,7 @@ keeper (mints need a price under 120 s old).
 - Network access to BSC testnet and BSC mainnet RPCs for the fork tests (default: the public nodes).
 
 ```sh
-git clone --recurse-submodules <repository URL> more-flap
+git clone --recurse-submodules https://github.com/derek2403/more-flap.git
 cd more-flap/contracts
 forge build
 ```
