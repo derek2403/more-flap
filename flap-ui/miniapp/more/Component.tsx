@@ -13,7 +13,7 @@ import { Alert, Button, Card, CardContent, CardHeader, CardTitle, CopyButton, Co
 import { ChevronDown, ChevronUp, RefreshCw, Wallet } from "lucide-react";
 import {
   coinFactoryAbi, coinLauncherAbi, coinVaultAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi,
-  revenueAbi, settlementVaultAbi, stabilityPoolAbi,
+  revenueAbi, settlementVaultAbi, stabilityPoolAbi, treasuryAbi,
 } from "./VaultABI";
 
 // ---------------------------------------------------------------------------------------------
@@ -34,11 +34,12 @@ const WAD = 10n ** 18n;
 const BPS = 10_000n;
 const DAY = 86_400n;
 const SLIPPAGE_BPS = 50n; // 0.5%
-const LIST_LIMIT = 50; // most markets (and stocks) read for the lists
+const LIST_LIMIT = 50; // markets read per step and shown per page; also the most stocks read for /create
+const LIST_MAX = 400; // the newest markets read for the lists; older ones are left out with a notice
 const REFRESH_MS = 15_000;
+const LIST_REFRESH_MS = REFRESH_MS * 4; // a full pass over every market page
 /** Smallest amount used to ask the lens whether deposits are open (a gate check, not a price). */
 const PROBE = 10n ** 15n;
-/** Opening target leverage of each setting (Tier 0 = 1.5x, Tier 1 = 2x): the dollar side may be at most (target - 1) x the leverage side. */
 
 /** CoinLauncher states (CoinTypes.LauncherState). */
 enum Sale { Open = 0, Launched = 1, Failed = 2, Cancelled = 3 }
@@ -178,7 +179,8 @@ const ERROR_KEYS: Record<string, string> = {
   FloorNotMet: "err.floorNotMet", WrongState: "err.wrongState", NoDeposits: "err.noDeposits", ZeroLots: "err.zeroAmount",
   InsufficientStock: "err.insufficientStock", BadPrice: "err.stalePrice",
   OpeningTooSmall: "create.minimum", InvalidTerms: "create.invalid",
-  MarketSettled: "err.marketSettled", SeedTooSmall: "err.seedTooSmall", BadOpeningRatio: "err.badOpeningRatio", TooManyPools: "create.capacity",
+  MarketSettled: "err.marketSettled", SeedTooSmall: "err.seedTooSmall", BadOpeningRatio: "err.badOpeningRatio", TooManyPools: "err.tooManyPools",
+  InvalidCampaign: "err.invalidCampaign", InvalidConfig: "err.invalidConfig", BadParam: "err.badParam",
   BadStockSymbol: "err.badStockSymbol", StockNotListed: "err.stockNotListed", NoticeNotElapsed: "err.noticeNotElapsed",
   PeriodNotElapsed: "err.periodNotElapsed", NotInactive: "err.notInactive", NotBroken: "err.notBroken", NothingToFlag: "err.nothingToFlag",
   NothingToUnflag: "err.nothingToUnflag", NotMarketCreator: "err.notCreator", NotTakeable: "err.notTakeable", NothingOwed: "err.nothingOwed",
@@ -289,19 +291,6 @@ async function loadRow(api: Api, pool: Address): Promise<MarketRow> {
   const open = state === MState.Live && (probe[0] === DEPOSIT_OPEN || probe[1] === DEPOSIT_OPEN);
   const reason = probe[0] !== DEPOSIT_OPEN ? probe[0] : probe[1];
   return { mintBps: mintFee[0]+mintFee[1], pool, view, symbol, info, state, open, reason };
-}
-
-async function listMarkets(api: Api, page: number) {
-  const count = Number(await api.registry<bigint>("marketCount"));
-  const start = page * LIST_LIMIT;
-  const indices = Array.from({ length: Math.min(count-start, LIST_LIMIT) }, (_, i) => BigInt(start+i));
-  const pools = await Promise.all(indices.map((i) => api.registry<Address>("poolAt", [i])));
-  const settled = await Promise.allSettled(pools.map((p) => loadRow(api, p)));
-  const rows = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
-  const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
-  if (!rows.length && failed) throw failed.reason;
-  // Settled markets go last; the registry order is kept inside each group.
-  return { rows: [...rows.filter((r) => r.state !== MState.Settled), ...rows.filter((r) => r.state === MState.Settled)], pages: Math.ceil(count/LIST_LIMIT) };
 }
 
 async function loadSettings(api: Api): Promise<FactorySettings> {
@@ -450,6 +439,105 @@ function useAllowance(sdk: Sdk, api: Api, id: HandleId | undefined, pool: Addres
     const h = await tokenHandle(sdk, id, pool);
     return api.at<bigint>(h, erc20Abi, "allowance", [me, spender]);
   }, [id, pool, me, spender, nonce]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Market list: every registry page, newest market first, read LIST_LIMIT markets at a time so the first ones show
+// while the rest load. At most LIST_MAX of the newest markets are read; older ones are left out with a notice.
+// Home (sorting and pages), My Positions, the markets I opened and the commission list all use it, so they cover
+// every registry page. A market that cannot be read is skipped (its last good data is kept) and flagged.
+// ---------------------------------------------------------------------------------------------
+interface ListEntry<R> { index: number; row: MarketRow; item: R }
+interface MarketList<R> {
+  /** Loaded markets, newest first (highest registry index first). */
+  entries: ListEntry<R>[];
+  /** Markets in the registry, how many of the newest are read (at most LIST_MAX), and how many of those so far. */
+  count: number; target: number; read: number;
+  /** At least one market of the last pass could not be read. */
+  failed: boolean;
+  /** A pass over every market has finished once for this key (later refresh passes do not show "loading more"). */
+  complete: boolean;
+}
+interface MarketListState<R> { list?: MarketList<R>; error: unknown; done: boolean; reload: () => void }
+
+/** Reads the registry progressively for `key` (undefined: read nothing). `loadItem` adds per-market data to each row. */
+function useMarketList<R>(api: Api, key: string | undefined, loadItem: (row: MarketRow) => Promise<R>): MarketListState<R> {
+  const [list, setList] = useState<MarketList<R>>();
+  const [error, setError] = useState<unknown>();
+  const [nonce, setNonce] = useState(0);
+  const itemRef = useRef(loadItem);
+  itemRef.current = loadItem;
+  const keyRef = useRef(key);
+  const running = useRef(false);
+  useEffect(() => {
+    if (keyRef.current !== key) { keyRef.current = key; setList(undefined); setError(undefined); }
+    if (key === undefined) return undefined;
+    let live = true;
+    running.current = true;
+    void (async () => {
+      try {
+        const count = Number(await api.registry<bigint>("marketCount"));
+        const target = Math.min(count, LIST_MAX);
+        const got: ListEntry<R>[] = [];
+        let failed = false;
+        let firstError: unknown;
+        // Fresh entries replace the previous pass's; a market not (yet) re-read keeps its previous entry.
+        const publish = (read: number) => setList((prev) => {
+          const fresh = new Set(got.map((e) => e.index));
+          const kept = (prev?.entries ?? []).filter((e) => !fresh.has(e.index) && e.index >= count - target);
+          const complete = Boolean(prev?.complete) || read >= target;
+          return { entries: [...got, ...kept].sort((a, b) => b.index - a.index), count, target, read, failed, complete };
+        });
+        if (!live) return;
+        if (target === 0) publish(0);
+        for (let read = 0; read < target; read += LIST_LIMIT) {
+          const indices = Array.from({ length: Math.min(LIST_LIMIT, target - read) }, (_, k) => count - 1 - read - k);
+          const results = await Promise.allSettled(indices.map(async (index) => {
+            const row = await loadRow(api, await api.registry<Address>("poolAt", [BigInt(index)]));
+            return { index, row, item: await itemRef.current(row) };
+          }));
+          if (!live) return;
+          for (const r of results) {
+            if (r.status === "fulfilled") got.push(r.value);
+            else { failed = true; firstError ??= r.reason; }
+          }
+          publish(read + indices.length);
+        }
+        setError(!got.length && failed ? firstError : undefined);
+      } catch (e) {
+        if (live) setError(e);
+      } finally {
+        if (live) running.current = false;
+      }
+    })();
+    return () => { live = false; running.current = false; };
+  }, [api, key, nonce]);
+  useEffect(() => {
+    if (key === undefined) return undefined;
+    // A new pass starts only when the previous one has finished.
+    const id = setInterval(() => { if (!running.current) setNonce((n) => n + 1); }, LIST_REFRESH_MS);
+    return () => clearInterval(id);
+  }, [key]);
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  return { list, error, done: Boolean(list?.complete), reload };
+}
+const noItem = async () => undefined;
+
+/** "Loading more", the LIST_MAX notice and the partial-failure notice of a market list. */
+function ListStatus({ s, t }: { s: MarketListState<unknown>; t: T }) {
+  const l = s.list;
+  if (!l) return null;
+  const partial = l.entries.length > 0 && (l.failed || Boolean(s.error));
+  return <>
+    {!s.done ? <p className="text-xs text-white/55" role="status" aria-busy="true">{t("list.loading", undefined, { n: l.read, total: l.target })}</p> : null}
+    {l.count > l.target ? <p className="text-xs text-white/55">{t("list.capped", undefined, { n: l.target, total: l.count })}</p> : null}
+    {partial ? <Alert tone="warning">
+      <div className="flex flex-wrap items-center gap-3">
+        <span>{t("list.failed")}</span>
+        <Button size="sm" variant="secondary" onClick={s.reload}><RefreshCw className="h-3 w-3" />{t("load.retry")}</Button>
+      </div>
+    </Alert> : null}
+  </>;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -653,28 +741,39 @@ function MarketCard({ row, t, locale, onOpen }: { row: MarketRow; t: T; locale: 
   </button>;
 }
 
-function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale: string; push: (path: string) => void }) {
-  const [page,setPage] = useState(0);
-  const [sort,setSort] = useState("market.order");
-  const list = useLoad(() => listMarkets(api,page), [page], REFRESH_MS);
-  const rows = [...(list.data?.rows ?? [])];
-  if (sort !== "market.order") rows.sort((a,b) => {
+/** Sorts every loaded market (newest first on input). Settled markets always go last; the sort is stable. */
+function sortRows(rows: MarketRow[], sort: string): MarketRow[] {
+  return [...rows].sort((a, b) => {
+    if (sort === "market.order") return Number(a.state === MState.Settled) - Number(b.state === MState.Settled);
     if (a.state !== b.state) return a.state - b.state;
     if (sort === "market.lowFee") return a.mintBps - b.mintBps;
     return a.view.totalStaked === b.view.totalStaked ? 0 : a.view.totalStaked > b.view.totalStaked ? -1 : 1;
   });
+}
+
+function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale: string; push: (path: string) => void }) {
+  const [page,setPage] = useState(0);
+  const [sort,setSort] = useState("market.order");
+  const markets = useMarketList(api, "home", noItem);
+  const all = (markets.list?.entries ?? []).map((e) => e.row);
+  // Sorting covers every loaded market; the pages only split the sorted list for display.
+  const sorted = sortRows(all, sort);
+  const pages = Math.ceil(sorted.length / LIST_LIMIT);
+  const at = Math.min(page, Math.max(pages - 1, 0));
+  const rows = sorted.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT);
   return <div className="space-y-4">
     <CoinBanner api={api} sdk={sdk} t={t} push={push} />
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-xl font-semibold">{t("nav.markets")}</h1>
       <Button size="sm" onClick={() => push("/create")}>{t("home.create")}</Button>
     </div>
-    {list.error && !list.data ? <LoadError error={list.error} onRetry={list.reload} t={t} /> : null}
-    {list.loading && !list.data && !list.error ? <Skeleton /> : null}
-    {list.data && list.data.rows.length === 0 ? <p className="text-sm text-white/55">{t("home.empty")}</p> : null}
-    <Pages page={page} pages={list.data?.pages ?? 0} select={setPage} t={t} />
-    {rows.length > 1 ? <div className="flex flex-wrap gap-2">{["market.order","market.lowFee","market.stakers"].map(k =>
-      <Button key={k} size="sm" variant={sort === k ? "secondary" : "outline"} onClick={() => setSort(k)}>{t(k)}</Button>)}</div> : null}
+    {markets.error && !all.length ? <LoadError error={markets.error} onRetry={markets.reload} t={t} /> : null}
+    {!markets.list && !markets.error ? <Skeleton /> : null}
+    {markets.done && !all.length && !markets.error ? <p className="text-sm text-white/55">{t("home.empty")}</p> : null}
+    <ListStatus s={markets} t={t} />
+    <Pages page={at} pages={pages} select={setPage} t={t} />
+    {all.length > 1 ? <div className="flex flex-wrap gap-2">{["market.order","market.lowFee","market.stakers"].map(k =>
+      <Button key={k} size="sm" variant={sort === k ? "secondary" : "outline"} onClick={() => { setSort(k); setPage(0); }}>{t(k)}</Button>)}</div> : null}
     <div className="grid gap-3 md:grid-cols-2">
       {rows.map((row) => <MarketCard key={row.pool} row={row} t={t} locale={locale} onOpen={() => push(`/market/${row.pool}`)} />)}
     </div>
@@ -1407,7 +1506,7 @@ function CoinPage({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; loc
 }
 
 // ---------------------------------------------------------------------------------------------
-// `/create`: open a market by locking the platform coin (MarketFactory.createMarket)
+// `/create`: open a range market by locking the platform coin (MarketFactory.createRange)
 // ---------------------------------------------------------------------------------------------
 interface StockOption { opening?: readonly [bigint, bigint, bigint]; index: number; stock: Address; symbol: string; balance?: bigint }
 type Rates = readonly [number, number];
@@ -1513,7 +1612,9 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
   const sValue = (dol ?? 0n) * price / WAD;
   const xOut = xValue > 1000n ? xValue - 1000n : 0n;
   const minX = minus(xOut, SLIPPAGE_BPS);
-  const limitErr = !price ? t("create.feed") : lev && total !== undefined && !dolErr && !stockErr
+  // No room at all (openingInfo capacity 0): 16 unsettled markets of this stock, or its value limit is used up.
+  const full = price > 0n && capacity === 0n;
+  const limitErr = !price ? t("create.feed") : full ? t("create.full") : lev && total !== undefined && !dolErr && !stockErr
     ? openingValue < 1000n * WAD ? t("create.minimum") : openingValue > capacity ? t("create.capacity") : "" : "";
   const ready = (!custom || combined <= 40) && !limitErr && minX > 0n && Boolean(sel) && lev !== null && lev > 0n && dol !== null && !dolErr && !stockErr && !coinErr;
   const sign = canSign(sdk);
@@ -1641,28 +1742,37 @@ function CreatePage({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (pa
 }
 
 // ---------------------------------------------------------------------------------------------
-// `/me`: positions in every market, markets I opened, settlement claims and presale lots
+// `/me`: positions in every market (all registry pages, see useMarketList), markets I opened, settlement claims,
+// commissions and rebates, MORE membership and presale lots
 // ---------------------------------------------------------------------------------------------
-interface MyRow { row: MarketRow; acct: AccountView; xSymbol: string }
-interface MineData { pages: number; rows: MyRow[]; coin: CoinData; owed: bigint; stakeSymbol: string }
+interface MyItem { acct: AccountView; xSymbol: string }
+interface MyRow extends MyItem { row: MarketRow }
+interface MineExtra { coin: CoinData; owed: bigint; stakeSymbol: string }
 
-async function loadMine(api: Api, sdk: Sdk, me: Address, page: number): Promise<MineData> {
-  const { rows: markets, pages } = await listMarkets(api,page);
-  const rows = await Promise.all(markets.map(async (row): Promise<MyRow> => {
-    const [acct, xh] = await Promise.all([api.lens<AccountView>("accountView", [row.pool, me]), sdk.resolveContract("leverage-token", [row.pool])]);
-    return { row, acct, xSymbol: await api.symbolOf(xh.address) };
-  }));
+/** Anything of the account in this market: tokens, stake or pending rewards. */
+const holds = (a: AccountView) => a.leverageBalance > 0n || a.stake > 0n || a.dollarBalance > 0n
+  || a.pendingReward > 0n || a.pendingStock > 0n || a.pendingExtra > 0n;
+
+/** The account's position in one market; the leveraged token's symbol is read only when the account holds something. */
+async function loadMyItem(api: Api, sdk: Sdk, me: Address, row: MarketRow): Promise<MyItem> {
+  const acct = await api.lens<AccountView>("accountView", [row.pool, me]);
+  if (!holds(acct)) return { acct, xSymbol: "" };
+  const xh = await sdk.resolveContract("leverage-token", [row.pool]);
+  return { acct, xSymbol: await api.symbolOf(xh.address) };
+}
+
+async function loadMineExtra(api: Api, sdk: Sdk, me: Address): Promise<MineExtra> {
   const stakeCoin = await api.factory<Address>("coin");
   const [owed, stakeSymbol, coin] = await Promise.all([
     api.factory<bigint>("owed", [me]), api.symbolOf(stakeCoin), loadCoin(api, sdk, me).catch((): CoinData => ({})),
   ]);
-  return { pages, rows, coin, owed, stakeSymbol };
+  return { coin, owed, stakeSymbol };
 }
 
-// Read all displayed stocks, including settled markets and markets now held by a successor.
-function CreatorFees({ sdk, me, rows, t }: { sdk: Sdk; me: Address; rows: MyRow[]; t: T }) {
+// Reads every stock of the loaded markets, including settled markets and markets now held by a successor.
+function CreatorFees({ sdk, me, rows, done, t }: { sdk: Sdk; me: Address; rows: MarketRow[]; done: boolean; t: T }) {
   const tx = useTx(sdk, t);
-  const assets = new Map(rows.map(({ row }) => [row.view.stock, row.symbol] as const));
+  const assets = new Map(rows.map((row) => [row.view.stock, row.symbol] as const));
   const fees = useLoad(async () => Promise.all([...assets].map(async ([stock, symbol]) => ({
     stock, symbol, amount: await sdk.readContract<bigint>({
       address: REVENUE, abi: revenueAbi, functionName: "claimable", args: [me, stock],
@@ -1673,7 +1783,7 @@ function CreatorFees({ sdk, me, rows, t }: { sdk: Sdk; me: Address; rows: MyRow[
     <CardContent className="space-y-2">
       {fees.error ? <LoadError error={fees.error} onRetry={fees.reload} t={t} /> : null}
       {fees.loading && !fees.data ? <Skeleton /> : null}
-      {fees.data && !payable.length ? <p className="text-sm text-white/55">{t("me.noFees")}</p> : null}
+      {done && fees.data && !payable.length ? <p className="text-sm text-white/55">{t("me.noFees")}</p> : null}
       {payable.map(({ stock, symbol, amount }) => <div key={stock} className="flex items-center justify-between gap-2">
         <span>{formatUnits(amount, 18)} {symbol}</span>
         <Button size="sm" variant="secondary" loading={tx.busy} disabled={tx.busy || !canSign(sdk)}
@@ -1686,17 +1796,36 @@ function CreatorFees({ sdk, me, rows, t }: { sdk: Sdk; me: Address; rows: MyRow[
   </Card>;
 }
 
-function Membership({ sdk, me, t, locale }: { sdk: Sdk; me: Address; t: T; locale: string }) {
+// ---------------------------------------------------------------------------------------------
+// MORE membership (RevenueDistributor): stake MORE for a platform-fee discount paid as stock rebates
+// ---------------------------------------------------------------------------------------------
+/** Discount tiers: [whole MORE staked, percent]. They mirror RevenueDistributor.discountPercent, which has no view of its
+ * table, so they cannot be read from the chain; the card's own percent is always read from the contract. */
+const MEMBER_TIERS: readonly (readonly [number, number])[] = [[10_000, 5], [50_000, 10], [100_000, 15], [500_000, 20], [1_000_000, 30], [5_000_000, 40]];
+const tierAmount = (n: number) => (n >= 1_000_000 ? `${n / 1_000_000}M` : `${n / 1_000}K`);
+
+/** Whether the Treasury names this revenue contract (stakeMore and every rebate need it); undefined when unreadable. */
+async function revenueActive(api: Api, sdk: Sdk): Promise<boolean | undefined> {
+  try {
+    const h = await sdk.resolveContract("revenue-treasury", []);
+    return sameAddr(await api.at<Address>(h, treasuryAbi, "revenueDistributor"), REVENUE);
+  } catch {
+    return undefined;
+  }
+}
+
+function Membership({ sdk, api, me, t, locale }: { sdk: Sdk; api: Api; me: Address; t: T; locale: string }) {
   const tx = useTx(sdk,t);
   const [text, setText] = useState("");
   const data = useLoad(async () => {
     const coin = await sdk.resolveContract("market-coin", []);
-    const [[amount, eligible], percent, wallet] = await Promise.all([
+    const [[amount, eligible], percent, wallet, active] = await Promise.all([
       sdk.readContract<readonly [bigint,bigint]>({ address: REVENUE, abi: revenueAbi, functionName: "membership", args: [me] }),
       sdk.readContract<number>({ address: REVENUE, abi: revenueAbi, functionName: "discountPercent", args: [me] }),
       sdk.readErc20Balance(coin.address),
+      revenueActive(api, sdk),
     ]);
-    return { amount, eligible, percent, wallet, coin };
+    return { amount, eligible, percent, wallet, coin, active };
   }, [me], REFRESH_MS);
   const x = data.data;
   const n = parseAmount(text) ?? 0n;
@@ -1712,16 +1841,19 @@ function Membership({ sdk, me, t, locale }: { sdk: Sdk; me: Address; t: T; local
   const disabled = !canSign(sdk) || tx.busy || !n;
   return <Card><CardHeader><CardTitle>{t("member.title")}</CardTitle></CardHeader>
     <CardContent className="space-y-3">
+      <Line label={t("member.status")}>{x.active === undefined ? t("member.unknown") : x.active ? t("member.active") : t("member.inactive")}</Line>
+      {x.active === false ? <Alert tone="warning">{t("member.inactiveNote")}</Alert> : null}
       <Line label={t("member.staked")}>{fmt(x.amount)} MORE</Line>
       <Line label={t("member.percent")}>{x.percent}%</Line>
       {x.eligible > nowSec() ? <Line label={t("member.at")}>{fmtDate(x.eligible,locale)}</Line> : null}
       <p className="text-xs text-white/60">{t("member.rules")}</p>
-      <p className="text-xs text-white/60">10K · 5% / 50K · 10% / 100K · 15% / 500K · 20% / 1M · 30% / 5M · 40%</p>
+      <p className="text-xs text-white/60">{t("member.activeOnly")}</p>
+      <Line label={t("member.tiers")}>{MEMBER_TIERS.map(([amount, pct]) => `${tierAmount(amount)} · ${pct}%`).join(" / ")}</Line>
       <Field label="MORE" hint={t("field.balance",undefined,{ amount: fmt(x.wallet), symbol: "MORE" })}>
         <Input inputMode="decimal" value={text} placeholder="10000" onChange={(e) => setText(e.target.value)} />
       </Field>
       <div className="flex flex-wrap gap-2">
-        <Button disabled={disabled || n > x.wallet} onClick={() => { void change(true); }}>{t("member.add")}</Button>
+        <Button disabled={disabled || n > x.wallet || x.active === false} onClick={() => { void change(true); }}>{t("member.add")}</Button>
         <Button variant="outline" disabled={disabled || n > x.amount} onClick={() => { void change(false); }}>{t("member.remove")}</Button>
       </div>
       <TxNote tx={tx.tx} t={t} />
@@ -1732,22 +1864,26 @@ function Membership({ sdk, me, t, locale }: { sdk: Sdk; me: Address; t: T; local
 function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void }) {
   const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
   const tx = useTx(sdk, t);
-  const [page,setPage] = useState(0);
-  const mine = useLoad(async () => (me ? loadMine(api, sdk, me, page) : undefined), [me,page], REFRESH_MS * 2);
-  const held = (mine.data?.rows ?? []).filter((x) => x.acct.leverageBalance > 0n || x.acct.stake > 0n || x.acct.dollarBalance > 0n
-    || x.acct.pendingReward > 0n || x.acct.pendingStock > 0n || x.acct.pendingExtra > 0n);
-  const opened = (mine.data?.rows ?? []).filter((x) => me && x.row.state !== MState.Settled && x.row.info.state !== MState.None && sameAddr(x.row.info.creator, me));
-  const coin = mine.data?.coin;
+  const markets = useMarketList(api, me ? `me:${me}` : undefined, (row) => loadMyItem(api, sdk, me ?? zeroAddress, row));
+  const extra = useLoad(async () => (me ? loadMineExtra(api, sdk, me) : undefined), [me], REFRESH_MS * 2);
+  const rows: MyRow[] = (markets.list?.entries ?? []).map((e) => ({ row: e.row, ...e.item }));
+  const held = rows.filter((x) => holds(x.acct));
+  const opened = rows.filter((x) => me && x.row.state !== MState.Settled && x.row.info.state !== MState.None && sameAddr(x.row.info.creator, me));
+  const coin = extra.data?.coin;
   const sym = coin?.symbol ?? t("coin.name");
-  const stakeSym = mine.data?.stakeSymbol ?? sym;
-  const owed = mine.data?.owed ?? 0n;
+  const stakeSym = extra.data?.stakeSymbol ?? sym;
+  const owed = extra.data?.owed ?? 0n;
+  const reload = () => { markets.reload(); extra.reload(); };
+  const loaded = Boolean(markets.list);
+  // "None" is shown only once every market page has been read.
+  const none = markets.done ? <p className="text-sm text-white/55">{t("me.none")}</p> : null;
   return <div className="space-y-4">
     <h1 className="text-xl font-semibold">{t("nav.me")}</h1>
     <WalletGate sdk={sdk} t={t} />
-    {me && mine.error && !mine.data ? <LoadError error={mine.error} onRetry={mine.reload} t={t} /> : null}
-    {me && mine.loading && !mine.data && !mine.error ? <Skeleton /> : null}
-    {mine.data ? <>
-      <Pages page={page} pages={mine.data.pages} select={setPage} t={t} />
+    {me && markets.error && !rows.length ? <LoadError error={markets.error} onRetry={markets.reload} t={t} /> : null}
+    {me && !loaded && !markets.error ? <Skeleton /> : null}
+    {me && loaded ? <>
+      <ListStatus s={markets} t={t} />
       <Card><CardHeader><CardTitle>{t("me.markets")}</CardTitle></CardHeader><CardContent className="space-y-2">
         {held.length ? held.map((x) => <div key={x.row.pool} className="space-y-2">
           <button type="button" onClick={() => push(`/market/${x.row.pool}`)}
@@ -1763,38 +1899,40 @@ function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; 
               {fmt(x.acct.pendingReward)} sUSD · {fmt(x.acct.pendingStock)} {x.row.symbol} · {fmt(x.acct.pendingExtra)} {sym}
             </Line>
           </button>
-          {x.row.state === MState.Settled ? <SettlementPanel sdk={sdk} api={api} t={t} locale={locale} pool={x.row.pool} row={x.row} onDone={mine.reload} /> : null}
-        </div>) : <p className="text-sm text-white/55">{t("me.none")}</p>}
-      </CardContent></Card>
-      {me ? <Membership key={"stake"+me} sdk={sdk} me={me} t={t} locale={locale} /> : null}
-      {me ? <CreatorFees key={me} sdk={sdk} me={me} rows={mine.data.rows} t={t} /> : null}
-      <Card><CardHeader><CardTitle>{t("me.opened")}</CardTitle></CardHeader><CardContent className="space-y-2">
-        {opened.length ? opened.map((x) => <button type="button" key={x.row.pool} onClick={() => push(`/market/${x.row.pool}`)}
-          className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="font-semibold">{x.row.symbol}</span><StatusBadge>{bandLabel(x.row.view)}</StatusBadge> {short(x.row.pool)} <StateChip row={x.row} t={t} />
-          </div>
-          <Line label={t("close.locked")}>{fmt(x.row.info.stake, 18, 2)} {stakeSym}</Line>
-        </button>) : <p className="text-sm text-white/55">{t("me.none")}</p>}
-        {owed > 0n ? <div className="space-y-2 rounded-md border border-white/10 p-3">
-          <Line label={t("me.owed")}>{fmt(owed, 18, 2)} {stakeSym}</Line>
-          <p className="text-xs text-white/55">{t("me.owedAbout")}</p>
-          <Button size="sm" variant="secondary" loading={tx.busy} disabled={tx.busy || !canSign(sdk)}
-            onClick={() => { void tx.run(() => tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "withdrawOwed", args: [] }), mine.reload); }}>
-            {t("me.withdrawOwed")}
-          </Button>
-          <TxNote tx={tx.tx} t={t} />
-        </div> : null}
-      </CardContent></Card>
-      <Card><CardHeader><CardTitle>{t("me.lots")}</CardTitle></CardHeader><CardContent className="space-y-1">
-        {coin?.mine && coin.mine.lots > 0n ? <>
-          <Line label={t("coin.myLots")}>{coin.mine.lots.toString()}</Line>
-          <Line label={t("coin.claimable")}>{fmt(coin.mine.claimable)} {sym}</Line>
-          <Line label={t("coin.refundable")}>{fmt(coin.mine.refundable)} BNB</Line>
-          <Button size="sm" variant="secondary" onClick={() => push("/coin")}>{t("coin.open")}</Button>
-        </> : <p className="text-sm text-white/55">{t("me.none")}</p>}
+          {x.row.state === MState.Settled ? <SettlementPanel sdk={sdk} api={api} t={t} locale={locale} pool={x.row.pool} row={x.row} onDone={reload} /> : null}
+        </div>) : none}
       </CardContent></Card>
     </> : null}
+    {me ? <Membership key={"stake"+me} sdk={sdk} api={api} me={me} t={t} locale={locale} /> : null}
+    {me && loaded ? <CreatorFees key={me} sdk={sdk} me={me} rows={rows.map((x) => x.row)} done={markets.done} t={t} /> : null}
+    {me ? <Card><CardHeader><CardTitle>{t("me.opened")}</CardTitle></CardHeader><CardContent className="space-y-2">
+      {loaded ? opened.length ? opened.map((x) => <button type="button" key={x.row.pool} onClick={() => push(`/market/${x.row.pool}`)}
+        className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-semibold">{x.row.symbol}</span><StatusBadge>{bandLabel(x.row.view)}</StatusBadge> {short(x.row.pool)} <StateChip row={x.row} t={t} />
+        </div>
+        <Line label={t("close.locked")}>{fmt(x.row.info.stake, 18, 2)} {stakeSym}</Line>
+      </button>) : none : <Skeleton />}
+      {owed > 0n ? <div className="space-y-2 rounded-md border border-white/10 p-3">
+        <Line label={t("me.owed")}>{fmt(owed, 18, 2)} {stakeSym}</Line>
+        <p className="text-xs text-white/55">{t("me.owedAbout")}</p>
+        <Button size="sm" variant="secondary" loading={tx.busy} disabled={tx.busy || !canSign(sdk)}
+          onClick={() => { void tx.run(() => tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "withdrawOwed", args: [] }), reload); }}>
+          {t("me.withdrawOwed")}
+        </Button>
+        <TxNote tx={tx.tx} t={t} />
+      </div> : null}
+    </CardContent></Card> : null}
+    {me ? <Card><CardHeader><CardTitle>{t("me.lots")}</CardTitle></CardHeader><CardContent className="space-y-1">
+      {extra.error && !extra.data ? <LoadError error={extra.error} onRetry={extra.reload} t={t} /> : null}
+      {!extra.data && !extra.error ? <Skeleton /> : null}
+      {extra.data ? coin?.mine && coin.mine.lots > 0n ? <>
+        <Line label={t("coin.myLots")}>{coin.mine.lots.toString()}</Line>
+        <Line label={t("coin.claimable")}>{fmt(coin.mine.claimable)} {sym}</Line>
+        <Line label={t("coin.refundable")}>{fmt(coin.mine.refundable)} BNB</Line>
+        <Button size="sm" variant="secondary" onClick={() => push("/coin")}>{t("coin.open")}</Button>
+      </> : <p className="text-sm text-white/55">{t("me.none")}</p> : null}
+    </CardContent></Card> : null}
   </div>;
 }
 

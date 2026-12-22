@@ -182,13 +182,14 @@ async function runOne(browser, ctx, item) {
   try {
     await p.setContent(page(css, script, { name: fixture.name, locale, bstock }), { waitUntil: "load" });
     await settle(p);
-    for (const step of kind === "flow" ? fixture.steps : []) {
+    // Flows always have steps; a state may have some too (open a preset, move a slider, wait for later pages).
+    for (const step of fixture.steps ?? []) {
       if (step.click) await buttons(p, messages, step.click).one.click({ timeout: 3_000 });
       else if (step.fill) await p.locator(step.fill[0]).nth(step.fill[1]).fill(step.fill[2], { timeout: 3_000 });
       else if (step.check !== undefined) await p.locator('input[type="checkbox"]').nth(step.check).check({ timeout: 3_000 });
       else if (step.wait) await p.waitForTimeout(step.wait);
     }
-    if (kind === "flow") await p.waitForTimeout(150);
+    if (fixture.steps?.length) await p.waitForTimeout(150);
     failures.push(...await checkExpect(p, fixture.expect, messages));
     const calls = await p.evaluate(() => globalThis.__MORE_CALLS__ ?? []);
     for (const [name, fn, args] of fixture.calls ?? []) {

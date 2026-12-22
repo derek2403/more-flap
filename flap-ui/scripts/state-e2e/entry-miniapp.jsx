@@ -57,6 +57,11 @@ const sdk = {
     const target = request.contract ? request.contract.id : ROOTS.get(request.abi);
     const key = request.contract ? request.contract.args?.[0] : undefined;
     if (!target) throw new Error(`mock: read of an undeclared contract ${request.address}`);
+    // One market's view can hang or fail on its own, to test the progressive market list.
+    if (target === "lens" && request.functionName === "marketView") {
+      if (world.hangPools?.has(lower(request.args?.[0]))) return never();
+      if (world.failPools?.has(lower(request.args?.[0]))) throw new Error("mock: market read failed");
+    }
     if (target === "lens") {
       // The amount is the second argument of a quote and the third of depositStatus(pool, dollar, amount).
       const amount = String(request.functionName === "depositStatus" ? request.args?.[2] : request.args?.[1]);

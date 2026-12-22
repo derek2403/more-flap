@@ -5,8 +5,8 @@
 //
 // World reads are addressed by target: the fixed roots by ABI ("registry", "lens", "gateway", "marketFactory",
 // "settlementVault", "coinFactory", "vaultFactory") and the resolved contracts by resolver handle ("coin-launcher",
-// "coin-vault", "stock", "leverage-token", "dollar-token", "listed-stock", "market-coin", "stability-pool") with the
-// resolver argument. Every read the component makes must be answered here; an unknown
+// "coin-vault", "stock", "leverage-token", "dollar-token", "listed-stock", "market-coin", "stability-pool",
+// "revenue-treasury") with the resolver argument. Every read the component makes must be answered here; an unknown
 // read throws, which the component shows as "Could not load" and the check then fails.
 
 const E18 = 10n ** 18n;
@@ -21,6 +21,10 @@ export const GATEWAY = "0x00000000000000000000000000000000000a0001";
 /** Placeholder market factory and settlement vault of the manifest (0x...0a0006, 0x...0a0007). */
 export const FACTORY = "0x00000000000000000000000000000000000a0006";
 export const SETTLEMENT = "0x00000000000000000000000000000000000a0007";
+/** Placeholder revenue distributor of the manifest (0x...0a0008); the Treasury names it while rebates are on. */
+export const REVENUE = "0x00000000000000000000000000000000000a0008";
+/** Component.tsx LIST_MAX: the newest markets the lists read. */
+export const LIST_MAX = 400;
 export const COIN = `0x${"c3".repeat(18)}7777`;
 const USDT = addr("a9");
 export const LAUNCHER = addr("a1");
@@ -150,9 +154,15 @@ export function read(w, target, key, fn, args = []) {
   if (target === "revenue" && fn === "membership") return [w.member ?? 0n,0n];
   if (target === "revenue" && fn === "discountPercent") return w.member ? 5 : 0;
   if (target === "revenue" && fn === "rebateRate") return w.member ? 50n : 0n;
-  if (target === "revenue" && fn === "claimable") return args[1] === w.markets[0]?.stock ? (w.commission ?? 0n) : 0n;
+  if (target === "revenue" && fn === "claimable") {
+    return String(args[1]).toLowerCase() === String(w.commissionStock ?? w.markets[0]?.stock).toLowerCase() ? (w.commission ?? 0n) : 0n;
+  }
+  if (target === "revenue-treasury" && fn === "revenueDistributor") {
+    if (w.treasuryFail) throw new Error("mock: treasury read failed");
+    return w.revenueOff ? OTHER : REVENUE;
+  }
   if (target === "registry") {
-    if (fn === "tradeFee") return w.custom ? [15, 13] : [30, 10];
+    if (fn === "tradeFee") return w.fees?.[String(args[0]).toLowerCase()] ?? (w.custom ? [15, 13] : [30, 10]);
     if (fn === "creatorFee") return w.custom ? [true, 3] : [false, 0];
     if (fn === "marketCount") return BigInt(w.markets.length);
     if (fn === "poolAt") return w.markets[Number(args[0])].pool;
@@ -185,9 +195,9 @@ export function read(w, target, key, fn, args = []) {
     if (fn === "coin") return COIN;
     if (fn in w.settings) return w.settings[fn];
     if (fn === "owed") return w.owed;
-    if (fn === "openingInfo") return [180n * E18, 1000000n * E18, 21n * E17];
-    if (fn === "pendingStaker") return 0;
-    if (fn === "feeNotice") return [0, 0n];
+    if (fn === "openingInfo") return [180n * E18, w.capacity ?? 1000000n * E18, w.ceiling ?? 21n * E17];
+    if (fn === "pendingStaker") return w.pendingStaker ?? 0;
+    if (fn === "feeNotice") return w.notice ?? [0, 0n];
     if (fn === "marketInfo") return (marketAt(w, args[0]) ?? { info: { creator: NATIVE, state: 0, reason: 0, stake: 0n, stock: NATIVE, tier: 0, closingAt: 0n,
       settleAfter: 0n, inactiveSince: 0n, underbackedSince: 0n } }).info;
     if (fn === "closeStatus") return marketAt(w, args[0]).cs;
@@ -209,7 +219,7 @@ export function read(w, target, key, fn, args = []) {
     }
   }
   if (target === "stability-pool") {
-    if (fn === "campaign") return [ME, 0n, 0n, 0n, 0n];
+    if (fn === "campaign") return w.campaign ?? [ME, 0n, 0n, 0n, 0n];
     if (fn === "unusedCampaign") return w.refund ?? 0n;
     if (fn === "withdrawDelay") return w.delay.delay;
     if (fn === "withdrawRequests") return [w.delay.amount, w.delay.readyAt];
@@ -234,6 +244,7 @@ export function resolve(w, id, args) {
   if (id === "coin-vault") return VAULT;
   if (id === "market-coin") return COIN;
   if (id === "stability-pool") return addr("e1");
+  if (id === "revenue-treasury") return addr("e9");
   if (id === "listed-stock") return w.stocks[Number(args[0])].stock;
   const m = marketAt(w, args[0]);
   if (!m) throw new Error(`mock: no market ${args[0]}`);
@@ -292,6 +303,42 @@ const settled = (w, book = {}) => {
     dollarStock: 500n * E18, dollarReserve: 0n, leverageStock: 500n * E18, leverageReserve: 0n, dollarClaimed: 0n, leverageClaimed: 0n, ...book };
 };
 const delay = (w, patch) => { w.delay = { delay: 3_600n, amount: 0n, readyAt: 0n, ...patch }; };
+/** The registry address of the n-th extra market (1-based). */
+const extraAddr = (prefix, n) => `0x${prefix.repeat(18)}${n.toString(16).padStart(4, "0")}`;
+/** Registry index of a market of `many` whose page is not the first: the lists read newest first, 50 at a time. */
+const DEEP = 5;
+/**
+ * Appends `n` live TSLA markets (no position of the test wallet) after the two base markets, so the registry has
+ * 2 + n entries. The newest one has its own stock symbol (mNEWB) and the market at index DEEP (mHELDB) is one the
+ * test wallet holds, with a commission to claim, when `held` is set.
+ */
+const many = (w, n, held = false) => {
+  for (let i = 1; i <= n; i++) {
+    const spec = { ...MARKETS[1], pool: extraAddr("7a", i), xToken: extraAddr("7b", i), susd: extraAddr("7c", i) };
+    const m = marketOf(spec);
+    m.acct = { ...m.acct, leverageBalance: 0n, leverageValueUsd: 0n, dollarBalance: 0n, stake: 0n, pendingReward: 0n, pendingStock: 0n, pendingExtra: 0n };
+    w.markets.push(m);
+  }
+  const newest = w.markets[w.markets.length - 1];
+  newest.stock = addr("b6"); newest.view.stock = newest.stock;
+  w.symbols[newest.stock.toLowerCase()] = "mNEWB";
+  if (held) {
+    const deep = w.markets[DEEP];
+    deep.stock = addr("b7"); deep.view.stock = deep.stock;
+    w.symbols[deep.stock.toLowerCase()] = "mHELDB";
+    deep.acct = { ...deep.acct, leverageBalance: 3n * E18, leverageValueUsd: 40n * E18 };
+    w.commissionStock = deep.stock;
+    w.commission = 2n * E18;
+    // The two base markets hold nothing, so the only position is on a later page.
+    for (const m of w.markets.slice(0, 2)) Object.assign(m.acct, { leverageBalance: 0n, dollarBalance: 0n, stake: 0n, pendingReward: 0n, pendingStock: 0n, pendingExtra: 0n });
+  }
+};
+/** All pages of a long list have loaded (the mock answers each read after about 15 ms). */
+const ALL_PAGES = { wait: 1_500 };
+/** A creator with custom fees and an announced change to 0.05% creator / 0.16% staker fees. */
+const notice = (w, at) => { w.custom = true; me(w); w.notice = [5, at]; w.pendingStaker = 16; };
+/** A running creator-funded campaign: 300,000 MORE over 30 days, one day in. */
+const campaign = (w, sponsor = ME) => { w.campaign = [sponsor, 300_000n * E18, w.now - DAYS, w.now + 29n * DAYS, 0n]; };
 
 export const FIXTURES = [
   { name: "home-live", path: "/", wallet: "guest",
@@ -506,6 +553,68 @@ export const FIXTURES = [
   // ---- guide ----
   { name: "guide-open-market", path: "/guide", wallet: "guest",
     expect: { texts: ["guide.7.title", "guide.8.title"] } },
+
+  // ---- every registry page: newest first, read 50 at a time, sorted and paged over all of them ----
+  // 120 markets: the newest (mNEWB) is on page 1; the oldest (mNVDAB) only on the last page.
+  { name: "home-many", path: "/", wallet: "guest", setup: (w) => many(w, 118), steps: [ALL_PAGES],
+    expect: { texts: ["chip.open"], absentTexts: ["list.loading", "list.failed", "list.capped", "home.empty", "load.error"],
+      enabled: ["page.next", "market.lowFee"], disabled: ["page.prev"], raw: { present: ["mNEWB", "1 / 3"], absent: ["mNVDAB"] } } },
+  // A later page still loading: the first markets show with a visible "loading more" line.
+  { name: "home-loading-more", path: "/", wallet: "guest", setup: (w) => { many(w, 118); w.hangPools = new Set([w.markets[60].pool.toLowerCase()]); },
+    expect: { texts: ["list.loading"], absentTexts: ["load.error", "home.empty"], selectors: ["[role='status'][aria-busy='true']"], raw: { present: ["mNEWB"] } } },
+  // One market cannot be read: the others show, with a notice and a retry.
+  { name: "home-partial-failure", path: "/", wallet: "guest", setup: (w) => { many(w, 118); w.failPools = new Set([w.markets[30].pool.toLowerCase()]); },
+    steps: [ALL_PAGES],
+    expect: { texts: ["list.failed"], enabled: ["load.retry"], absentTexts: ["load.error", "list.loading"], raw: { present: ["mNEWB"] } } },
+  // More markets than the lists read: the newest LIST_MAX are listed, with a notice.
+  { name: "home-over-bound", path: "/", wallet: "guest", setup: (w) => many(w, LIST_MAX + 3),
+    expect: { texts: ["list.capped"], absentTexts: ["load.error"], raw: { present: ["mNEWB"] } } },
+  // My Positions, the commission list and the markets I opened read every page, not only the first.
+  { name: "me-many", path: "/me", wallet: "connected", setup: (w) => many(w, 118, true), steps: [ALL_PAGES],
+    expect: { texts: ["me.markets", "me.fees", "me.opened"], absentTexts: ["list.loading", "me.noFees", "load.error"], enabled: ["me.claimFees"],
+      absent: ["page.next"], raw: { present: ["mHELDB", "2 mHELDB"] } } },
+  { name: "me-loading-more", path: "/me", wallet: "connected", setup: (w) => { many(w, 118, true); w.hangPools = new Set([w.markets[60].pool.toLowerCase()]); },
+    expect: { texts: ["list.loading", "me.markets"], absentTexts: ["me.none", "me.noFees", "load.error"] } },
+
+  // ---- `/create`: presets, slider limits, no room ----
+  { name: "create-conservative", path: "/create", wallet: "connected", steps: [{ click: "range.conservative" }],
+    expect: { texts: ["range.mid", "range.explain"], absentTexts: ["range.strength"], raw: { present: ["1.4x – 1.6x", "1.45x"] } } },
+  { name: "create-advanced", path: "/create", wallet: "connected", steps: [{ click: "range.advanced" }],
+    expect: { texts: ["range.strength", "range.buyAim", "range.sellAim", "create.algorithm"], absentTexts: ["range.explain"], raw: { present: ["50%", "1.5x"] } } },
+  // The sell line pulls the buy line along: the range is at most 0.30 wide.
+  { name: "create-slider-width", path: "/create", wallet: "connected", steps: [{ fill: ['input[type="range"]', 1, "210"] }],
+    expect: { raw: { present: ["1.8x – 2.1x", "1.95x"] } } },
+  // The two lines add up to at most 4.00 (buy 1.95 caps sell at 2.05).
+  { name: "create-slider-sum", path: "/create", wallet: "connected", steps: [{ fill: ['input[type="range"]', 0, "195"] }],
+    expect: { raw: { present: ["1.95x – 2.05x"] } } },
+  // A stock whose leverage ceiling is 1.80: both sliders stop at it, and the buy line at its top pushes the sell line to it.
+  { name: "create-low-ceiling", path: "/create", wallet: "connected", setup: (w) => { w.ceiling = 18n * E17; },
+    steps: [{ fill: ['input[type="range"]', 0, "170"] }],
+    expect: { selectors: ['input[type="range"][max="170"]', 'input[type="range"][max="180"]'], raw: { present: ["1.7x – 1.8x"] } } },
+  { name: "create-full", path: "/create", wallet: "connected", setup: (w) => { w.capacity = 0n; },
+    expect: { texts: ["create.full"], absentTexts: ["create.capacity", "load.error"], disabled: ["create.open"] } },
+
+  // ---- market page: an active campaign and an announced fee change ----
+  { name: "market-campaign-active", path: MARKET, wallet: "connected", setup: (w) => { me(w); campaign(w); },
+    expect: { texts: ["campaign.title", "campaign.budget", "campaign.daily", "campaign.end"], absent: ["campaign.start"],
+      raw: { present: ["300,000 MORE", "10,000 MORE"] } } },
+  { name: "market-campaign-active-guest", path: MARKET, wallet: "guest", setup: (w) => campaign(w, OTHER),
+    expect: { texts: ["campaign.title", "campaign.daily", "campaign.end"], absent: ["campaign.start", "campaign.refund"] } },
+  { name: "market-fee-notice-pending", path: MARKET, wallet: "connected", setup: (w) => notice(w, w.now + 3n * DAYS),
+    expect: { texts: ["create.pending", "create.commission", "create.notice"], absent: ["create.apply"], raw: { present: ["0.05% / 0.16%"] } } },
+  { name: "market-fee-notice-ready", path: MARKET, wallet: "connected", setup: (w) => notice(w, w.now - 60n),
+    expect: { texts: ["create.pending"], enabled: ["create.apply"] } },
+  { name: "market-fee-notice-guest", path: MARKET, wallet: "guest", setup: (w) => { notice(w, w.now - 60n); w.markets[0].info.creator = OTHER; },
+    expect: { texts: ["create.pending"], disabled: ["create.apply"], absent: ["create.save"] } },
+
+  // ---- MORE membership: rebates only while the Treasury names this revenue contract ----
+  { name: "me-member", path: "/me", wallet: "connected", setup: (w) => { w.member = 20_000n * E18; },
+    expect: { texts: ["member.title", "member.status", "member.active", "member.activeOnly", "member.tiers", "member.rules", "member.percent"],
+      absentTexts: ["member.inactiveNote", "member.unknown"], raw: { present: ["10K · 5%", "5M · 40%", "20,000 MORE"] } } },
+  { name: "me-member-inactive", path: "/me", wallet: "connected", setup: (w) => { w.revenueOff = true; },
+    expect: { texts: ["member.inactive", "member.inactiveNote", "member.activeOnly"], absentTexts: ["load.error"] } },
+  { name: "me-member-unknown", path: "/me", wallet: "connected", setup: (w) => { w.treasuryFail = true; },
+    expect: { texts: ["member.unknown", "member.title"], absentTexts: ["load.error", "member.inactiveNote"] } },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -767,4 +876,66 @@ export const FLOWS = [
     steps: [{ click: "me.claimFees" }, { wait: 400 }], calls: [["simulateContract", "claim"], ["writeContract", "claim"]], expect: { texts: ["tx.success"] } },
   { name: "me-withdraw-owed", path: "/me", wallet: "connected", setup: (w) => { w.owed = 5n * E18; },
     steps: [{ click: "me.withdrawOwed" }, { wait: 400 }], calls: [["simulateContract", "withdrawOwed"], ["writeContract", "withdrawOwed"]], expect: { texts: ["tx.success"] } },
+
+  // ---- every registry page ----
+  // "Lowest mint fee" sorts all 120 markets: the oldest market, on the last page in registry order, comes first.
+  { name: "home-sort-global", path: "/", wallet: "guest", setup: (w) => { many(w, 118); w.fees = { [POOL.toLowerCase()]: [10, 10] }; },
+    steps: [ALL_PAGES, { click: "market.lowFee" }, { wait: 300 }], expect: { raw: { present: ["mNVDAB", "1 / 3"] } } },
+  { name: "home-page-next", path: "/", wallet: "guest", setup: (w) => many(w, 118),
+    steps: [ALL_PAGES, { click: "page.next" }, { wait: 200 }], expect: { enabled: ["page.prev", "page.next"], raw: { present: ["2 / 3"], absent: ["mNEWB"] } } },
+  { name: "home-page-last", path: "/", wallet: "guest", setup: (w) => many(w, 118),
+    steps: [ALL_PAGES, { click: "page.next" }, { wait: 200 }, { click: "page.next" }, { wait: 200 }],
+    expect: { disabled: ["page.next"], raw: { present: ["3 / 3", "mNVDAB"] } } },
+  { name: "me-many-claim", path: "/me", wallet: "connected", setup: (w) => many(w, 118, true),
+    steps: [ALL_PAGES, { click: "me.claimFees" }, { wait: 400 }], calls: [["simulateContract", "claim", [addr("b7")]], ["writeContract", "claim"]],
+    expect: { texts: ["tx.success"] } },
+
+  // ---- presets and slider limits reach createRange ----
+  { name: "create-conservative-open", path: "/create", wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { click: "range.conservative" }, { click: "create.open" }, { wait: 650 }],
+    calls: [["simulateContract", "createRange", [STOCK, TEN, "0", MIN_X, "140", "160", "0", "0", "0", "145"]], ["writeContract", "createRange"]] },
+  { name: "create-slider-width-open", path: "/create", wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { fill: ['input[type="range"]', 1, "210"] }, { click: "create.open" }, { wait: 650 }],
+    calls: [["simulateContract", "createRange", [STOCK, TEN, "0", MIN_X, "180", "210", "0", "0", "0", "0"]]] },
+  { name: "create-slider-sum-open", path: "/create", wallet: "connected",
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { fill: ['input[type="range"]', 0, "195"] }, { click: "create.open" }, { wait: 650 }],
+    calls: [["simulateContract", "createRange", [STOCK, TEN, "0", MIN_X, "195", "205", "0", "0", "0", "0"]]] },
+  { name: "create-low-ceiling-open", path: "/create", wallet: "connected", setup: (w) => { w.ceiling = 18n * E17; },
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { fill: ['input[type="range"]', 0, "170"] }, { click: "create.open" }, { wait: 650 }],
+    calls: [["simulateContract", "createRange", [STOCK, TEN, "0", MIN_X, "170", "180", "0", "0", "0", "0"]]] },
+  { name: "create-full-input", path: "/create", wallet: "connected", setup: (w) => { w.capacity = 0n; },
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }], expect: { texts: ["create.full"], disabled: ["create.open"] }, noCalls: ["simulateContract"] },
+
+  // ---- revert reasons named in the user's language ----
+  { name: "create-revert-too-many-pools", path: "/create", wallet: "connected", setup: (w) => { w.revert = "TooManyPools"; },
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 500 }],
+    expect: { texts: ["err.tooManyPools"], absentTexts: ["create.capacity"], raw: { absent: ["TooManyPools"] } } },
+  { name: "create-revert-bad-param", path: "/create", wallet: "connected", setup: (w) => { w.revert = "BadParam"; },
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 500 }],
+    expect: { texts: ["err.badParam"], raw: { absent: ["BadParam"] } } },
+  { name: "campaign-revert", path: MARKET, wallet: "connected", setup: (w) => { me(w); w.revert = "InvalidCampaign"; },
+    steps: [{ fill: ['input[placeholder="300000"]', 0, "10"] }, { click: "campaign.start" }, { wait: 650 }],
+    expect: { texts: ["err.invalidCampaign"], raw: { absent: ["InvalidCampaign"] } } },
+  { name: "member-revert-config", path: "/me", wallet: "connected", setup: (w) => { w.revert = "InvalidConfig"; },
+    steps: [{ fill: ['input[placeholder="10000"]', 0, "10000"] }, { click: "member.add" }, { wait: 500 }],
+    expect: { texts: ["err.invalidConfig"], raw: { absent: ["InvalidConfig"] } } },
+
+  // ---- campaign limits: 1 to 90 days, at least 1 MORE ----
+  { name: "campaign-too-long", path: MARKET, wallet: "connected", setup: me,
+    steps: [{ fill: ['input[placeholder="300000"]', 0, "10"] }, { fill: ['input[placeholder="30"]', 0, "91"] }, { wait: 100 }],
+    expect: { disabled: ["campaign.start"] }, noCalls: ["simulateContract"] },
+  { name: "campaign-zero-days", path: MARKET, wallet: "connected", setup: me,
+    steps: [{ fill: ['input[placeholder="300000"]', 0, "10"] }, { fill: ['input[placeholder="30"]', 0, "0"] }, { wait: 100 }],
+    expect: { disabled: ["campaign.start"] }, noCalls: ["simulateContract"] },
+  { name: "campaign-under-one-more", path: MARKET, wallet: "connected", setup: me,
+    steps: [{ fill: ['input[placeholder="300000"]', 0, "0.5"] }, { wait: 100 }], expect: { disabled: ["campaign.start"] }, noCalls: ["simulateContract"] },
+
+  // ---- an announced fee change becomes active ----
+  { name: "fee-notice-apply", path: MARKET, wallet: "connected", setup: (w) => notice(w, w.now - 60n),
+    steps: [{ click: "create.apply" }, { wait: 400 }], calls: [["simulateContract", "applyFee", [POOL]], ["writeContract", "applyFee"]], expect: { texts: ["tx.success"] } },
+
+  // ---- membership while rebates are off: unstaking still works, staking is blocked before any approval ----
+  { name: "member-stake-inactive", path: "/me", wallet: "connected", setup: (w) => { w.revenueOff = true; w.member = 10_000n * E18; },
+    steps: [{ fill: ['input[placeholder="10000"]', 0, "10"] }, { wait: 100 }], expect: { disabled: ["member.add"], enabled: ["member.remove"] },
+    noCalls: ["simulateContract"] },
 ];

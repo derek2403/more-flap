@@ -55,6 +55,14 @@ registers the preview route and runs the template's App commands. It writes `dis
 `dist/more-e2e-report.json`. MORE contract addresses are placeholders until deployment (see
 `docs/BUILD-NOTES.md`); replace them in both `manifest.json` and `Component.tsx`.
 
+The market lists (home, My Positions, markets I opened, commissions and rebates) read every registry page,
+newest market first, 50 markets at a time, and show a "loading more" line until all are read. At most the
+newest 400 markets are read (`LIST_MAX` in `Component.tsx`); older ones are left out with a notice. Sorting
+covers every loaded market and the home pages only split the sorted list. The membership card reads
+`RevenueDistributor.treasury()` through the `revenue-treasury` resolver and then `Treasury.revenueDistributor()`
+to show whether rebates are active; its discount tiers mirror `RevenueDistributor.discountPercent`, which has no
+view of its table.
+
 ## Vault UI
 
 ```sh
@@ -80,7 +88,9 @@ contexts (`src/sdk/runtimeStore.tsx`), UI components and Tailwind config, with a
 `scripts/state-e2e/<target>-fixtures.mjs`. It checks each state (loading, empty, read failed, populated, stale or
 missing price, paused mints, inventory used up, wrong network, …) on PC, iPad and H5 in zh and on H5 in en, and
 runs the flows (trade, approval and review, blocked actions, caps, revert messages) on H5, recording every host
-call. It applies the template's layout rules (`scripts/vault-e2e-layout.mjs`) and fails on any console error.
+call. A state may also list `steps` (click a preset, move a slider, wait for later list pages); they run on every
+size before the checks. The Mini App fixtures can add markets beyond the first page (`many`) and make one market's
+read hang or fail (`hangPools`, `failPools`). It applies the template's layout rules (`scripts/vault-e2e-layout.mjs`) and fails on any console error.
 Nothing is written inside the template. `build-miniapp.sh` and `build-vault.mjs` run it after the template e2e;
 reports and screenshots go to `dist/e2e/more-states/` and `dist/e2e/more-market-states/`.
 
