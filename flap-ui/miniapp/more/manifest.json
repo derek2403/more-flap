@@ -17,8 +17,7 @@
     "en"
   ],
   "walletChains": [
-    97,
-    56
+    97
   ],
   "endpoints": [
     "https://web3.binance.com/bapi/defi/v1/public/wallet-direct/buw/wallet/dex/market/token/kline/ai"
@@ -335,14 +334,6 @@
         "function poolStatsOf(address[] pools) view returns ((uint64 asOf, uint64 firstSampleAt, uint64 openedAt, uint64 settledAt, address originalCreator, uint32 samples, uint32 traders, uint32 traders30d, uint32 maxDrawdownBps, int32 return7d, int32 return30d, int32 return90d, int32 return365d, int32 returnAll, uint128 volumeUsd, uint128 volume30dUsd)[])",
         "function creatorCount() view returns (uint256)",
         "function creatorsPage(uint256 offset, uint256 limit) view returns (address[])"
-      ]
-    },
-    {
-      "id": "reference-nvdab",
-      "chainId": 56,
-      "address": "0x02fca66c1d1afb4e2a7884261eb00f63598a7436",
-      "read": [
-        "function uiMultiplier() view returns (uint256)"
       ]
     }
   ]

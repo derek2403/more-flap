@@ -135,10 +135,10 @@ markets and live figures still show.
 
 Strategy backtest on `/create` (`docs/BACKTEST.md`): **Run backtest** reads past prices with
 `sdk.readBinanceTokenKlines` (the K-line URL is declared in `manifest.json` `endpoints`, for Flap's endpoint review) for 7D,
-30D, 90D or 1Y, first for the market's own stock token on the app's chain, then, only for a BSC testnet mock listed in
-`REFERENCE_HISTORY` (`mNVDAB` → NVDAB on chain 56), for that reference token, which the card labels. Flap's checker accepts
-a fixed address only as a `walletContracts` root, so NVDAB is the read-only root `reference-nvdab` on chain 56 (one read,
-`uiMultiplier()`, shown on the card) and `walletChains` is `[97, 56]`; no write is declared on chain 56. It replays the presets
+30D, 90D or 1Y, for the market's own stock token on the app's chain only, paging backwards with `endTime` (Binance refuses
+`startTime` together with `endTime`), with a 15 s limit after which the card offers Retry. There is no reference token and
+`walletChains` is `[97]`: on BSC testnet the stocks are test tokens Binance has no prices for, so the card says history is
+unavailable there (a refused read is shown as "no history", not as a failure). It replays the presets
 and advanced strength on the slider band with the form's deposit split and fees, plus the pool without rebalancing, the
 stock alone and a labelled hypothetical opening with $1,000 cash. The stock settings come from `RiskConfig.config` (new
 read-only resolver `risk-config` under `more-registry`, `MarketRegistry.riskConfig()`) and funding from `Treasury.fees()`
@@ -149,11 +149,13 @@ no imports):
 ```sh
 node --test flap-ui/scripts/backtest/sim.test.mjs      # simulator tests in Node (Node 22.18+ type stripping)
 node flap-ui/scripts/backtest/make-trace.mjs [--check] # contracts/test/fixtures/backtest-trace.json (synthetic prices)
-(cd contracts && forge test --offline --match-path 'test/unit/backtest/*')  # replays the trace against LeveragePool
+(cd contracts && forge test --offline --match-path 'test/unit/backtest/*')  # replays the traces and redeems against LeveragePool
 ```
 
 `build-miniapp.sh` runs the first two. The state e2e answers K-line reads from synthetic specs in the fixture world
-(`w.klines` by `"<chainId>:<token>"`, `w.klineFail`, `w.klineHang`, `w.riskFail`, `w.feesFail`); no request leaves the page.
+(`w.klines` by `"<chainId>:<token>"`, `w.klineFail`, `w.klineHang`, `w.klineRefuse`, `w.riskFail`, `w.feesFail`); no request
+leaves the page. Like the live endpoint, the mock refuses a query with `startTime` ("illegal parameter") and answers
+`endTime`-only pages whose bars close when the next opens, the last one still in progress.
 
 ## Vault UI
 
@@ -206,8 +208,8 @@ Any Flap template checkout used by the scripts can go in `flap-ui/.template/` (t
 - **Uploads.** `sdk.uploadImage` and `sdk.uploadText` run only from a visible button, after type and size checks. The
   files are published as chosen: the app cannot strip camera or location data without browser APIs the checker blocks,
   so the editors warn about it. Whether Flap strips or scans uploads is an open question for Flap.
-- **Endpoint and chain 56.** The backtest's Binance K-line endpoint (`manifest.endpoints`) and the read-only root
-  `reference-nvdab` on chain 56 (`walletChains` `[97, 56]`) are described in `docs/BACKTEST.md`.
+- **Endpoint.** The backtest's Binance K-line endpoint (`manifest.endpoints`, the only one) is described in
+  `docs/BACKTEST.md`. No chain other than 97 is declared.
 
 ## Mini App: what must happen outside the code before each feature is live
 
@@ -220,5 +222,5 @@ Any Flap template checkout used by the scripts can go in `flap-ui/.template/` (t
 | Branding | Deploy `MarketBranding` for the final `MarketFactory` (until its `factory()` answers with this app's factory, nothing is shown or editable). The timelock appoints a moderator with a written policy. Flap media review: upload route, accepted types and sizes, scanning, metadata. |
 | Profiles and badges | Deploy `CreatorDirectory` and reserve the initial names. The timelock appoints a verifier with a published process (no badge is shown while `verifier()` is zero) and a moderator. |
 | Reported figures and rankings | Host the indexer (`indexer/`) with a start block and monitoring, and have the timelock appoint a dedicated reporter key. Until reports arrive every reported figure shows "unavailable"; reports older than 48 hours show as stale. |
-| Strategy backtest | Flap's endpoint review of the Binance K-line URL and `sdkFeatures.binanceTokenMarketData`; review of `walletChains` `[97, 56]` and the `reference-nvdab` root; listing the testnet mock as `mNVDAB` (see `docs/BACKTEST.md`). |
+| Strategy backtest | Flap's endpoint review of the Binance K-line URL and `sdkFeatures.binanceTokenMarketData`. Real history needs a stock token Binance covers (BNB Chain, a future mainnet build); on BSC testnet the card shows "unavailable" (see `docs/BACKTEST.md`). |
 | Membership rebates | The Treasury must name the deployed `RevenueDistributor` (`revenueDistributor()`); until then new MORE stakes are blocked in the app. |

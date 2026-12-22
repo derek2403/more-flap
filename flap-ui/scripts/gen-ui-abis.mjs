@@ -49,8 +49,6 @@ const REVENUE = [art("RevenueDistributor")];
 const TREASURY = [art("Treasury")];
 // v2 (Mini App): the stock settings the strategy backtest mirrors (offset discount, DEX route, chunk, cooldown, price guard).
 const RISK_CONFIG = [art("RiskConfig")];
-// v2 (Mini App): the backtest's declared price-history reference on BNB Chain (56), read only: a bStock's UI multiplier.
-const UI_MULTIPLIER = [art("IUiMultiplier")];
 // v2 (Mini App): creator-provided market names, images, texts and links. The interface artifact is used: the deployed
 // MarketBranding has exactly this ABI.
 const BRANDING = [art("IMarketBranding")];
@@ -146,9 +144,6 @@ const MINIAPP = [
     allow: ["setProfile", "clearProfile"],
     read: ["STATS_VERSION", "verifier", "profileOf", "profilesOf", "ownerOfUsername", "isReserved", "creatorStats", "creatorStatsOf",
       "poolStatsOf", "creatorCount", "creatorsPage"] },
-  { id: "reference-nvdab", name: "referenceToken", src: UI_MULTIPLIER,
-    doc: "NVDAB on BNB Chain (fixed root `reference-nvdab`, chain 56, read only): the price-history reference the strategy backtest uses for the testnet mock mNVDAB (docs/BACKTEST.md).",
-    read: ["uiMultiplier"] },
   { id: "more-settlement-vault", name: "settlementVault", src: SETTLEMENT_VAULT,
     doc: "SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share.",
     allow: ["claim"], read: ["settlementOf", "quoteClaim"] },

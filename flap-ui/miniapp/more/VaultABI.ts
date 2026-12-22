@@ -179,14 +179,6 @@ export const directorySigs = {
 } as const;
 export const directoryAbi = parseAbi([...directorySigs.allow, ...directorySigs.read]);
 
-/** NVDAB on BNB Chain (fixed root `reference-nvdab`, chain 56, read only): the price-history reference the strategy backtest uses for the testnet mock mNVDAB (docs/BACKTEST.md). */
-export const referenceTokenSigs = {
-  read: [
-    "function uiMultiplier() view returns (uint256)",
-  ],
-} as const;
-export const referenceTokenAbi = parseAbi([...referenceTokenSigs.read]);
-
 /** SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share. */
 export const settlementVaultSigs = {
   allow: [

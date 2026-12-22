@@ -8,9 +8,9 @@ import messages from "more:i18n";
 import manifest from "more:manifest";
 import { MiniAppContext, MiniAppRoutingContext } from "more:runtime-store";
 import { encodeErrorResult } from "viem";
-import { brandingAbi, coinFactoryAbi, coinVaultFactoryAbi, directoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, referenceTokenAbi, registryAbi, revenueAbi,
+import { brandingAbi, coinFactoryAbi, coinVaultFactoryAbi, directoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi, revenueAbi,
   settlementVaultAbi } from "more:abi";
-import { FIXTURES, FLOWS, INTERVAL_MS, klineKey, klineRows, ME, POOL as FIXTURE_POOL, makeWorld, read, readText, resolve, uploadedTextCid, UPLOADED_IMAGE,
+import { FIXTURES, FLOWS, INTERVAL_MS, klineKey, klineRefusal, klineRows, ME, POOL as FIXTURE_POOL, makeWorld, read, readText, resolve, uploadedTextCid, UPLOADED_IMAGE,
   writeProfile } from "more:fixtures";
 import { later, makeI18n, makeWallet, never, notify, recorder, rejection } from "./host-common.mjs";
 
@@ -25,7 +25,6 @@ globalThis.__MORE_ACT__ = (name) => fixture.acts?.[name]?.(world);
 const ROOTS = new Map([
   [revenueAbi, "revenue"], [registryAbi, "registry"], [lensAbi, "lens"], [gatewayAbi, "gateway"], [marketFactoryAbi, "marketFactory"], [settlementVaultAbi, "settlementVault"],
   [coinFactoryAbi, "coinFactory"], [coinVaultFactoryAbi, "vaultFactory"], [brandingAbi, "branding"], [directoryAbi, "directory"],
-  [referenceTokenAbi, "referenceToken"],
 ]);
 const i18n = makeI18n(messages, spec.locale, manifest.i18n?.[0] ?? "zh");
 const wallet = makeWallet(fixture.wallet, ME, note);
@@ -129,13 +128,17 @@ const sdk = {
   },
   readIpfsText: (cid) => readText(world, cid),
   // Binance K-lines for the strategy backtest: recorded, answered from the world's synthetic specs (never a real request).
-  async readBinanceTokenKlines(query) {
-    note("readBinanceTokenKlines", null, [query.chainId, query.contractAddress, query.interval, query.limit, query.startTime, query.endTime]);
+  // Like the live endpoint: startTime with endTime and limit is refused ("illegal parameter"), pages end at endTime.
+  async readBinanceTokenKlines(query, options) {
+    note("readBinanceTokenKlines", null, [query.chainId, query.contractAddress, query.interval, query.limit, query.startTime, query.endTime,
+      Boolean(options?.signal)]);
+    if (query.startTime !== undefined) throw klineRefusal("000002");
     const key = klineKey(query.chainId, query.contractAddress);
     if (world.klineHang.has(key)) return never();
     if (world.klineFail.has(key)) throw new Error("mock: Binance K-line read failed");
+    if (world.klineRefuse.has(key)) throw klineRefusal("000002");
     const spec = world.klines[key];
-    const rows = spec ? klineRows(spec, query.startTime, query.endTime, INTERVAL_MS[query.interval], Number(world.now) * 1000) : [];
+    const rows = spec ? klineRows(spec, query.endTime, query.limit ?? 300, INTERVAL_MS[query.interval], Date.now()) : [];
     return later({ decimals: 6, klineInfos: rows });
   },
 };

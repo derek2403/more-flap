@@ -16,7 +16,7 @@ import {
 import { ChevronDown, ChevronUp, ImageOff, RefreshCw, Upload, UserRound, Wallet } from "lucide-react";
 import {
   brandingAbi, coinFactoryAbi, coinLauncherAbi, coinVaultAbi, coinVaultFactoryAbi, directoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi,
-  referenceTokenAbi, revenueAbi, riskConfigAbi, settlementVaultAbi, stabilityPoolAbi, treasuryAbi,
+  revenueAbi, riskConfigAbi, settlementVaultAbi, stabilityPoolAbi, treasuryAbi,
 } from "./VaultABI";
 
 // ---------------------------------------------------------------------------------------------
@@ -34,9 +34,6 @@ const REVENUE = "0x00000000000000000000000000000000000a0008" as const;
 const SETTLEMENT_VAULT = "0x00000000000000000000000000000000000a0007" as const;
 const BRANDING = "0x00000000000000000000000000000000000a0009" as const;
 const DIRECTORY = "0x00000000000000000000000000000000000a000a" as const;
-/** BNB Chain (56), read only: NVDAB, the price-history reference of the testnet mock mNVDAB for the strategy backtest
- * (REFERENCE_HISTORY, docs/BACKTEST.md). Declared in manifest.json as the read-only root `reference-nvdab`. */
-const NVDAB_REFERENCE = "0x02fca66c1d1afb4e2a7884261eb00f63598a7436" as const;
 
 const WAD = 10n ** 18n;
 const BPS = 10_000n;
@@ -1871,10 +1868,9 @@ function CoinPage({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; loc
 // ---------------------------------------------------------------------------------------------
 // Strategy backtest on `/create` (docs/BACKTEST.md): replays the chosen range, presets, strength and fees on past token prices
 // before a market is opened, and compares the strategies on identical prices, dates and opening capital. Prices come from
-// sdk.readBinanceTokenKlines (endpoint declared in manifest.json) for the stock's own token, or for a declared reference
-// token (REFERENCE_HISTORY) when a testnet stock has no history; the source is always labelled. Everything shown is a
-// simulation. History is read only on "Run backtest"; a failed or empty read shows a notice in the card and never blocks
-// the rest of /create. The simulator is the BACKTEST-CORE region (pure; flap-ui/scripts/backtest/ tests it in Node).
+// sdk.readBinanceTokenKlines (endpoint declared in manifest.json) for the stock's own token on the app's chain, and the
+// source is always labelled. Everything shown is a simulation. History is read only on "Run backtest"; a failed, empty or
+// slow read shows a notice in the card and never blocks the rest of /create. The simulator is the BACKTEST-CORE region (pure; flap-ui/scripts/backtest/ tests it in Node).
 // ---------------------------------------------------------------------------------------------
 // ---- BACKTEST-CORE START (pure: no imports, no React; flap-ui/scripts/backtest/ extracts and tests this region) ----
 // Mirrors LeveragePool.sol, LeverageMath.sol, PoolSwapLib.sol, PriceGuardLib.sol and StabilityPool.availableForOffset
@@ -1917,8 +1913,9 @@ interface BtParams {
   closedWeekends: boolean;
 }
 /** Opening deposit: stock on each side (units) and, in the hypothetical comparison only, cash on the leverage side (USD).
- * `staked` is the sUSD staked from the start; the app always stakes all of it (undefined), tests and the trace may not. */
-interface BtOpening { lev: bigint; dol: bigint; cash: bigint; staked?: bigint }
+ * `staked` is the sUSD staked from the start; the app always stakes all of it (undefined), tests and the trace may not.
+ * `nav` is the market's opening xSTOCK price (MarketFactory.OPENING_NAV = 1 when undefined): it sets the xSTOCK supply. */
+interface BtOpening { lev: bigint; dol: bigint; cash: bigint; staked?: bigint; nav?: bigint }
 interface BtPoint { t: number; p: bigint }
 type BtOutcome = "none" | "done" | "inBand" | "blocked" | "priceCheck" | "dexLow" | "noEquity" | "noStock";
 interface BtStep { t: number; p: bigint; rebalance: boolean; outcome: BtOutcome; C: bigint; U: bigint; S: bigint; D: bigint; rate: bigint; lastDex: bigint }
@@ -1930,7 +1927,22 @@ interface BtResult {
   pauses: number; cancelled: number; startLev: bigint;
   /** Time the xSTOCK side ran out of equity (the run stops there). */
   wipedAt?: number;
+  /** Redeeming the opener's xSTOCK at the last price (LeveragePool.redeemLeverage); undefined when the run has no equity left. */
+  exit?: BtExitResult;
   steps?: BtStep[];
+}
+/** The largest share of the opener's xSTOCK that one redeem can take at the end, and the return on that share after every
+ * exit cost (the redeem fee and the stakers' discount on the debt the redeem retires). `xIn` 0: no redeem passes. */
+interface BtExitResult {
+  holding: bigint; xIn: bigint; shareBps: bigint; valueUsd: bigint; retBps: bigint; full: boolean;
+  /** Why the whole holding cannot be redeemed at once ("short": the stakers cannot take the debt; "priceCheck": the price
+   * guard holds the last price). */
+  reason?: BtExitReason;
+}
+type BtExitReason = "noEquity" | "amount" | "stock" | "short" | "priceCheck";
+/** One xSTOCK redeem sized as LeveragePool._sizeRedeem: `out` is the stock paid to the redeemer after the fee. */
+interface BtExit {
+  ok: boolean; reason?: BtExitReason; g: bigint; lLim: bigint; debt: bigint; avail: bigint; dSp: bigint; spStock: bigint; q: bigint; fee: bigint; out: bigint;
 }
 interface BtGuard { last: bigint; lastAt: bigint; jump: bigint; seen: bigint }
 interface BtState {
@@ -2090,6 +2102,51 @@ function btRebalance(s0: BtState, x: BtParams, b: BtBand, now: bigint, P: bigint
   return { s, outcome: "done", zone };
 }
 
+/** LeveragePool.DEAD_SHARES: xSTOCK minted to a dead address at the opening and never redeemable. */
+const BT_DEAD = 1_000n;
+/** LeveragePool._levUp: exposure rounded up over equity rounded down. */
+const btLevUp = (C: bigint, U: bigint, S: bigint, P: bigint) => btLeverage(btUp(C, P, BT_WAD), btVDown(C, U, P) - S, true);
+/** LeveragePool._sizeRedeem for `xIn` of the xSTOCK supply `X` at price P (the keeper's accrue() has run at this time). A redeem
+ * also retires sUSD debt so leverage stays at or under max(leverage now, sell line) (LeverageMath.redeemDeleverDebt); the
+ * stakers take that debt at their discount and the redeemer pays it, and the after-state must pass the post-check. */
+function btExit(m: { C: bigint; U: bigint; S: bigint; D: bigint }, x: BtParams, P: bigint, X: bigint, xIn: bigint): BtExit {
+  const r: BtExit = { ok: false, g: 0n, lLim: 0n, debt: 0n, avail: 0n, dSp: 0n, spStock: 0n, q: 0n, fee: 0n, out: 0n };
+  if (X === 0n || xIn === 0n || xIn > X || X - xIn < BT_DEAD) return { ...r, reason: "amount" };
+  const v = btVDown(m.C, m.U, P);
+  if (v <= m.S) return { ...r, reason: "noEquity" };
+  const e = v - m.S;
+  const lBefore = btLevUp(m.C, m.U, m.S, P);
+  const sell = btEffBand(x.band, x.ceiling).sell;
+  r.lLim = lBefore > sell ? lBefore : sell;
+  r.g = btDown(xIn, e, X);
+  // LeverageMath.redeemDeleverDebt(ceil(C·P), E, g, lLim).
+  const expo = btUp(m.C, P, BT_WAD);
+  const k = btDown(r.lLim, e > r.g ? e - r.g : 0n, BT_WAD);
+  r.debt = expo > r.g + k ? expo - r.g - k : 0n;
+  r.avail = m.D > BT_MIN_TOTAL ? m.D - BT_MIN_TOTAL : 0n;
+  r.dSp = btMin(r.debt, r.avail);
+  if (r.dSp > 0n) r.spStock = btUp(r.dSp, BT_WAD * BT_BPS, P * (BT_BPS - x.spDiscountBps));
+  const gross = btDown(r.g + r.dSp, BT_WAD, P);
+  if (gross < r.spStock || gross > m.C) return { ...r, reason: "stock" };
+  r.q = gross - r.spStock;
+  r.fee = btUp(r.q, x.exitFeeBps, BT_BPS);
+  const s2 = m.S - r.dSp;
+  if ((X > xIn || s2 > 0n) && btLevDown(m.C - gross, m.U, s2, P) > r.lLim + BT_LEV_TOL) return { ...r, reason: "short" };
+  return { ...r, ok: true, out: r.q - r.fee };
+}
+/** The largest xSTOCK amount of `holding` that one redeem can take (bisection on btExit), or undefined when none can. */
+function btExitMax(m: { C: bigint; U: bigint; S: bigint; D: bigint }, x: BtParams, P: bigint, X: bigint, holding: bigint):
+  { xIn: bigint; exit?: BtExit; reason?: BtExitReason } {
+  const all = btExit(m, x, P, X, holding);
+  if (all.ok) return { xIn: holding, exit: all };
+  let lo = 0n, hi = holding; // btExit passes at lo (or lo is 0) and fails at hi
+  while (hi - lo > 1n) {
+    const mid = (lo + hi) / 2n;
+    if (btExit(m, x, P, X, mid).ok) lo = mid; else hi = mid;
+  }
+  return lo > 0n ? { xIn: lo, exit: btExit(m, x, P, X, lo), reason: all.reason } : { xIn: 0n, exit: undefined, reason: all.reason };
+}
+
 /** Saturday or Sunday in UTC. */
 const btWeekend = (t: number) => { const d = new Date(t * 1000).getUTCDay(); return d === 0 || d === 6; };
 
@@ -2152,7 +2209,22 @@ function btSimulate(points: readonly BtPoint[], o: BtOpening, x: BtParams, trace
   if (res.wipedAt !== undefined) res.ddBps = BT_BPS;
   res.totalSec = live[live.length - 1].t - live[0].t;
   res.eEnd = lastE;
+  // Mark to market less the redeem fee; what a redeem really pays is `exit` below.
   res.netBps = res.e0 > 0n ? (lastE * (BT_BPS - x.exitFeeBps)) / res.e0 - BT_BPS : 0n;
+  if (res.wipedAt === undefined) {
+    // The opener holds the whole xSTOCK supply but the dead shares (LeveragePool.seed mints value / nav).
+    const nav = o.nav ?? BT_WAD;
+    const X = o.cash === 0n ? btDown(o.lev, P0, nav) : btDown(btDown(o.lev, P0, BT_WAD) + o.cash, BT_WAD, nav);
+    const holding = X > BT_DEAD ? X - BT_DEAD : 0n;
+    const { t, p } = live[live.length - 1];
+    const best: { xIn: bigint; exit?: BtExit; reason?: BtExitReason } = btPasses(st.g, x, p, BigInt(t)) ? btExitMax(st, x, p, X, holding)
+      : { xIn: 0n, reason: "priceCheck" };
+    const valueUsd = best.exit ? btDown(best.exit.out, p, BT_WAD) : 0n;
+    const basis = best.xIn > 0n ? btDown(res.e0, best.xIn, X) : 0n;
+    res.exit = { holding, xIn: best.xIn, shareBps: holding > 0n ? (best.xIn * BT_BPS) / holding : 0n, valueUsd,
+      retBps: basis > 0n ? (valueUsd * BT_BPS) / basis - BT_BPS : 0n, full: best.xIn === holding && holding > 0n,
+      reason: best.xIn === holding ? undefined : best.reason };
+  }
   Object.assign(res, { offsets: st.offsets, dexTrades: st.dexTrades, partial: st.partial, costUsd: st.cost, fundingUsd: st.funding });
   if (trace) res.steps = steps;
   return res;
@@ -2194,6 +2266,10 @@ function btChoices(buy: number, sell: number, mode: string, strength: number): B
 interface BtCandle { open: number; close: number; o: bigint; c: bigint }
 interface BtHistory {
   candles: BtCandle[]; dropped: number; missing: number; lateStart: boolean; stale: boolean; moves: number;
+  /** Rows that repeat an open time (the later one is kept), and how many of them disagree with the row they replace. */
+  dupes: number; conflicts: number;
+  /** The bar still in progress at the read (its close time is after the read): left out. */
+  unfinished: number;
   first?: number; last?: number;
 }
 /** A positive plain decimal string as an 18-decimal bigint (digits past 18 decimals are cut), else null. */
@@ -2203,30 +2279,37 @@ function btDecimal(text: unknown): bigint | null {
   const v = BigInt(i) * BT_WAD + BigInt((f + "0".repeat(18)).slice(0, 18));
   return v > 0n ? v : null;
 }
-/** Valid rows ([openMs, open, high, low, close, _, closeMs]) sorted by open time, one per open time. */
-function btCandles(rows: readonly unknown[]): { candles: BtCandle[]; dropped: number } {
+/** Valid rows ([openMs, open, high, low, close, _, closeMs]) of the window, sorted by open time, one per open time. Rows that
+ * open before `fromMs` belong to an earlier period (the backward pages overlap it) and are skipped; a row that closes after
+ * `toMs` is the bar still in progress and is counted as `unfinished`. A repeated open time keeps the later row and is counted. */
+function btCandles(rows: readonly unknown[], fromMs = -Infinity, toMs = Infinity) {
   const byOpen = new Map<number, BtCandle>();
-  let dropped = 0;
+  let dropped = 0, dupes = 0, conflicts = 0, unfinished = 0;
   for (const row of rows) {
     const r = Array.isArray(row) ? row : [];
     const open = r[0], close = r[6];
     const o = btDecimal(r[1]), c = btDecimal(r[4]);
     if (typeof open !== "number" || typeof close !== "number" || !Number.isSafeInteger(open) || !Number.isSafeInteger(close)
-      || close < open || o === null || c === null) { dropped += 1; continue; }
+      || close <= open || o === null || c === null) { dropped += 1; continue; }
+    if (open < fromMs) continue;
+    if (close > toMs) { unfinished += 1; continue; }
+    const prev = byOpen.get(open);
+    if (prev) { dupes += 1; if (prev.o !== o || prev.c !== c || prev.close !== close) conflicts += 1; }
     byOpen.set(open, { open, close, o, c });
   }
-  return { candles: [...byOpen.values()].sort((a, b) => a.open - b.open), dropped };
+  return { candles: [...byOpen.values()].sort((a, b) => a.open - b.open), dropped, dupes, conflicts, unfinished };
 }
 /** Data quality of candles read for [startMs, readMs] at `intervalMs`. Nothing is filled in. */
 function btHistory(rows: readonly unknown[], intervalMs: number, startMs: number, readMs: number): BtHistory {
-  const { candles, dropped } = btCandles(rows);
-  const h: BtHistory = { candles, dropped, missing: 0, lateStart: false, stale: false, moves: 0 };
+  const { candles, dropped, dupes, conflicts, unfinished } = btCandles(rows, startMs, readMs);
+  const h: BtHistory = { candles, dropped, missing: 0, lateStart: false, stale: false, moves: 0, dupes, conflicts, unfinished };
   if (!candles.length) return h;
   const first = candles[0], last = candles[candles.length - 1];
   h.first = first.open; h.last = last.close;
   const expected = Math.floor((last.open - first.open) / intervalMs) + 1;
   h.missing = Math.max(expected - candles.length, 0);
   h.lateStart = first.open > startMs + intervalMs;
+  // The last bar that closed before the read is at most one interval old; older than two intervals is stale.
   h.stale = readMs - last.close > 2 * intervalMs;
   for (let i = 1; i < candles.length; i++) {
     const a = candles[i - 1].c, b = candles[i].c;
@@ -2234,7 +2317,9 @@ function btHistory(rows: readonly unknown[], intervalMs: number, startMs: number
   }
   return h;
 }
-/** Two price points per candle: its open at the open time and its close at the close time (seconds). */
+/** Price points (seconds): each candle's close at its close time, and its open only when no earlier point covers that time.
+ * Binance bars close exactly when the next one opens, so contiguous bars give one point per bar boundary (candles + 1 points);
+ * after a gap the first bar's open is a point of its own. */
 function btPoints(candles: readonly BtCandle[]): BtPoint[] {
   const out: BtPoint[] = [];
   for (const k of candles) {
@@ -2244,34 +2329,45 @@ function btPoints(candles: readonly BtCandle[]): BtPoint[] {
   }
   return out;
 }
-/** Consecutive [startTime, endTime] pages of at most `limit` intervals covering [startMs, endMs]. */
-function btPages(startMs: number, endMs: number, intervalMs: number, limit = 300): { startTime: number; endTime: number }[] {
-  const pages: { startTime: number; endTime: number }[] = [];
-  for (let a = startMs; a < endMs; a += limit * intervalMs) pages.push({ startTime: a, endTime: Math.min(a + limit * intervalMs - 1, endMs) });
-  return pages;
+/** Reads K-line pages backwards with `endTime` only (Binance answers "illegal parameter" when `startTime` is sent with
+ * `endTime` and `limit`). Each page is the bars up to the one containing `endTime`; the next page ends just before the
+ * earliest bar of this one. Stops once a page reaches `startMs`, is empty, does not move back, or after `maxPages` reads. */
+async function btReadBack(read: (endTime: number) => Promise<readonly unknown[]>, startMs: number, endMs: number, maxPages = 4): Promise<unknown[]> {
+  const rows: unknown[] = [];
+  let end = endMs;
+  for (let i = 0; i < maxPages; i++) {
+    const page = await read(end);
+    rows.push(...page);
+    const opens = page.map((r) => (Array.isArray(r) ? r[0] : undefined)).filter((v): v is number => typeof v === "number" && Number.isSafeInteger(v));
+    if (!opens.length) break;
+    const first = Math.min(...opens);
+    if (first <= startMs || first >= end) break;
+    end = first - 1;
+  }
+  return rows;
 }
 // ---- BACKTEST-CORE END ----
 
-/** The app's chain (manifest walletChains): the market's own stock token is looked up here first. */
+/** The app's chain (manifest walletChains): the stock token's price history is read for this chain. */
 const CHAIN_ID = 97;
-/** Chain of the declared reference tokens (BNB Chain). */
-const REFERENCE_CHAIN = 56;
-/** Declared reference tokens (docs/BACKTEST.md 1.1): a BSC testnet mock stock and the real tokenized stock it stands for on
- * BNB Chain. Used only on CHAIN_ID 97 when the stock's own token has no price history, and always labelled on screen. Each
- * address is a read-only manifest root on REFERENCE_CHAIN (the Flap checker accepts no other declaration of a fixed address). */
-const REFERENCE_HISTORY: readonly { chainId: number; symbol: string; ref: { chainId: number; address: Address; symbol: string } }[] = [
-  { chainId: 97, symbol: "mNVDAB", ref: { chainId: REFERENCE_CHAIN, address: NVDAB_REFERENCE, symbol: "NVDAB" } },
-];
-/** The reference chain's SDK for its one declared read, or undefined when the host does not offer that chain. */
-function useReferenceSdk(): Sdk | undefined {
-  try { return useFlapSdk({ chainId: REFERENCE_CHAIN }); } catch { return undefined; }
+/** Chains whose tokens Binance Web3 serves K-lines for, as far as known (docs/BACKTEST.md 1.1). On any other chain (BSC
+ * testnet today) the stock is a test token without a market: a refused read means "no history", not a failure. */
+const BT_BINANCE_CHAINS: readonly number[] = [56];
+/** The most time one backtest's history reads may take before the card offers Retry, and the most the settings reads may
+ * take before the defaults are used (a hung host call must not freeze the card). */
+const BT_READ_TIMEOUT_MS = 15_000;
+const BT_SETTINGS_TIMEOUT_MS = 8_000;
+/** `p`, or a rejection after `ms` (running `onTimeout` first). */
+function btTimed<V>(p: Promise<V>, ms: number, onTimeout?: () => void): Promise<V> {
+  return new Promise<V>((resolve, reject) => {
+    const id = setTimeout(() => { onTimeout?.(); reject(new Error("timeout")); }, ms);
+    p.then((v) => { clearTimeout(id); resolve(v); }, (e: unknown) => { clearTimeout(id); reject(e); });
+  });
 }
-/** The reference token's UI multiplier now (bStock split factor, WAD), read on its own chain; undefined when unreadable. */
-async function readReferenceMultiplier(refSdk: Sdk | undefined): Promise<bigint | undefined> {
-  if (!refSdk) return undefined;
-  return refSdk.readContract<bigint>({ address: NVDAB_REFERENCE, abi: referenceTokenAbi, functionName: "uiMultiplier" }).catch(() => undefined);
-}
-/** Periods and their K-line intervals: at most three reads of 300 bars each. */
+/** Binance answered but refused the query (the SDK's "returned API code ..." error), as opposed to a network failure or a
+ * time-out. */
+const btRefused = (e: unknown) => e instanceof Error && /API code/i.test(e.message);
+/** Periods and their K-line intervals: at most three reads of 300 bars each (four at most if a page comes back short). */
 const BT_WINDOWS = [
   { key: "bt.win.7d", days: 7, interval: "15m", every: "bt.every.15m", ms: 900_000 },
   { key: "bt.win.30d", days: 30, interval: "1h", every: "bt.every.1h", ms: 3_600_000 },
@@ -2323,51 +2419,35 @@ async function loadBtChain(api: Api, sdk: Sdk, stock: Address): Promise<{ part: 
   return { part, stockRead: Boolean(cfg), feesRead: Boolean(fees) };
 }
 
-interface BtSource { own: boolean; chainId: number; address: string; symbol: string; multiplier?: bigint }
+interface BtSource { chainId: number; address: string; symbol: string }
 interface BtLoaded {
-  /** "ok": candles found; "none": read without candles; "failed": a read threw and nothing was found. */
+  /** "ok": candles found; "none": no candles (or Binance refused a token of a chain it does not cover); "failed": the read
+   * failed or timed out (Retry). */
   status: "ok" | "none" | "failed";
   source?: BtSource; hist?: BtHistory; points: BtPoint[]; win: BtWindow; startMs: number; readMs: number;
   part: BtChainPart; stockRead: boolean; feesRead: boolean;
 }
 
-/** Reads the window's K-lines for the stock's own token, else for its declared reference token (never interpolated). */
-async function loadBacktest(api: Api, sdk: Sdk, refSdk: Sdk | undefined, stock: StockOption, win: BtWindow): Promise<BtLoaded> {
+/** Reads the window's K-lines for the stock's own token (never interpolated): pages backwards with endTime only. */
+async function loadBacktest(api: Api, sdk: Sdk, stock: StockOption, win: BtWindow): Promise<BtLoaded> {
   const readMs = Date.now();
   const startMs = readMs - win.days * 86_400_000;
-  const pages = btPages(startMs, readMs, win.ms);
-  const chain = loadBtChain(api, sdk, stock.stock);
-  const collect = async (one: (pg: { startTime: number; endTime: number }) => Promise<{ klineInfos: readonly unknown[] }>) => {
-    const rows: unknown[] = [];
-    for (const pg of pages) rows.push(...(await one(pg)).klineInfos);
-    return rows;
-  };
+  const fallback = { part: BT_DEFAULTS, stockRead: false, feesRead: false };
+  const chain = btTimed(loadBtChain(api, sdk, stock.stock), BT_SETTINGS_TIMEOUT_MS).catch(() => fallback);
+  const ac = new AbortController();
   let rows: unknown[] = [];
-  let failed = false;
-  let source: BtSource | undefined;
+  let status: BtLoaded["status"] = "none";
   try {
-    rows = await collect((pg) => sdk.readBinanceTokenKlines({
-      chainId: CHAIN_ID, contractAddress: stock.stock, interval: win.interval, limit: 300, startTime: pg.startTime, endTime: pg.endTime,
-    }));
-  } catch { failed = true; rows = []; }
-  if (btCandles(rows).candles.length) source = { own: true, chainId: CHAIN_ID, address: stock.stock, symbol: stock.symbol };
-  else {
-    const ref = REFERENCE_HISTORY.find((r) => r.chainId === CHAIN_ID && r.symbol === stock.symbol)?.ref;
-    if (ref) {
-      try {
-        rows = await collect((pg) => sdk.readBinanceTokenKlines({
-          chainId: ref.chainId, contractAddress: ref.address, interval: win.interval, limit: 300, startTime: pg.startTime, endTime: pg.endTime,
-        }));
-        failed = false;
-      } catch { failed = true; rows = []; }
-      if (btCandles(rows).candles.length) {
-        source = { own: false, chainId: ref.chainId, address: ref.address, symbol: ref.symbol, multiplier: await readReferenceMultiplier(refSdk) };
-      }
-    }
+    rows = await btTimed(btReadBack(async (endTime) => (await sdk.readBinanceTokenKlines({
+      chainId: CHAIN_ID, contractAddress: stock.stock, interval: win.interval, limit: 300, endTime,
+    }, { signal: ac.signal })).klineInfos, startMs, readMs), BT_READ_TIMEOUT_MS, () => ac.abort());
+  } catch (e) {
+    status = btRefused(e) && !BT_BINANCE_CHAINS.includes(CHAIN_ID) ? "none" : "failed";
   }
-  const hist = source ? btHistory(rows, win.ms, startMs, readMs) : undefined;
-  const status = source ? "ok" : failed ? "failed" : "none";
-  return { status, source, hist, points: hist ? btPoints(hist.candles) : [], win, startMs, readMs, ...(await chain) };
+  const hist = btHistory(rows, win.ms, startMs, readMs);
+  const found = hist.candles.length > 0;
+  return { status: found ? "ok" : status, source: found ? { chainId: CHAIN_ID, address: stock.stock, symbol: stock.symbol } : undefined,
+    hist: found ? hist : undefined, points: found ? btPoints(hist.candles) : [], win, startMs, readMs, ...(await chain) };
 }
 
 /** Inputs from /create that the backtest reuses. */
@@ -2408,6 +2488,11 @@ function BtFigures({ r, t, locale }: { r: BtResult; t: T; locale: string }) {
   if (r.invalid) return <p className="text-xs text-white/60">{t("bt.empty")}</p>;
   return <div className="space-y-0.5">
     <Line label={t("bt.net")}>{fmtSignedBps(r.netBps)}</Line>
+    {r.exit ? <div data-bt="exit">
+      <Line label={t("bt.exit")}>{r.exit.xIn > 0n
+        ? t(r.exit.full ? "bt.exitAll" : "bt.exitPart", undefined, { ret: fmtSignedBps(r.exit.retBps), share: fmtBpsPct(r.exit.shareBps) })
+        : t("bt.exitNone")}</Line>
+    </div> : null}
     <Line label={t("bt.dd")}>{fmtFallBps(r.ddBps)}</Line>
     <Line label={t("bt.rebalances")}>{t("bt.rebalancesValue", undefined, { n: r.rebalances, sp: r.offsets, dex: r.dexTrades, partial: r.partial })}</Line>
     <Line label={t("bt.cost")}>{t("bt.costValue", undefined, { usd: fmtUsd(r.costUsd), pct: r.e0 > 0n ? fmtBpsPct((r.costUsd * BPS) / r.e0) : "-" })}</Line>
@@ -2426,23 +2511,21 @@ function BtSourceInfo({ d, t, locale }: { d: BtLoaded; t: T; locale: string }) {
   const h = d.hist;
   if (!s || !h) return null;
   return <div className="space-y-2" data-bt="source">
-    {!s.own ? <Alert tone="warning">{t("bt.reference", undefined, { symbol: s.symbol })}</Alert> : null}
-    <Line label={t("bt.source")}>{s.own ? t("bt.sourceOwn", undefined, { chain: s.chainId }) : t("bt.sourceRef", undefined, { symbol: s.symbol, chain: s.chainId })}</Line>
+    <Line label={t("bt.source")}>{t("bt.sourceOwn", undefined, { symbol: s.symbol, chain: s.chainId })}</Line>
     <div className="flex min-w-0 items-center gap-1 text-xs text-white/60">
       <span className="shrink-0">{t("bt.address")}</span><span className="min-w-0 break-all font-mono">{s.address}</span><CopyButton value={s.address} />
     </div>
     <p className="text-xs text-white/60">{t("bt.span", undefined, { n: h.candles.length, every: t(d.win.every),
       from: h.first !== undefined ? fmtMs(h.first, locale) : "-", to: h.last !== undefined ? fmtMs(h.last, locale) : "-" })}</p>
     <p className="text-xs text-white/55">{t("bt.tokenPrices")}</p>
-    {!s.own ? <div data-bt="multiplier">
-      <Line label={t("bt.multiplier")}>{s.multiplier !== undefined ? fmt(s.multiplier, 18, 4) : "-"}</Line>
-      <p className="text-xs text-white/55">{t("bt.multiplierNote", undefined, { chain: s.chainId })}</p>
-    </div> : null}
     {h.missing > 0 ? <Alert tone="warning">{t("bt.missing", undefined, { n: h.missing })}</Alert> : null}
     {h.lateStart && h.first !== undefined ? <Alert tone="warning">{t("bt.late", undefined, { date: fmtMs(h.first, locale) })}</Alert> : null}
     {h.stale && h.last !== undefined ? <Alert tone="warning">{t("bt.stale", undefined, { date: fmtMs(h.last, locale) })}</Alert> : null}
     {h.moves > 0 ? <Alert tone="warning">{t("bt.moves", undefined, { n: h.moves })}</Alert> : null}
     {h.dropped > 0 ? <p className="text-xs text-white/60">{t("bt.dropped", undefined, { n: h.dropped })}</p> : null}
+    {h.dupes > 0 ? <div data-bt="dupes">{h.conflicts > 0
+      ? <Alert tone="warning">{t("bt.dupesConflict", undefined, { n: h.dupes, m: h.conflicts })}</Alert>
+      : <p className="text-xs text-white/60">{t("bt.dupes", undefined, { n: h.dupes })}</p>}</div> : null}
     {d.stockRead && d.feesRead ? <p className="text-xs text-white/55">{t("bt.settingsChain")}</p>
       : <p className="text-xs text-white/60">{t("bt.settingsAssumed", undefined, {
         list: [d.stockRead ? "" : t("bt.assumedStock"), d.feesRead ? "" : t("bt.assumedFees")].filter(Boolean).join(", ") })}</p>}
@@ -2456,7 +2539,6 @@ function Backtest({ api, sdk, t, locale, stock, inputs }: {
   const [win, setWin] = useState<BtWindow>(BT_WINDOWS[1]);
   const [weekends, setWeekends] = useState(false);
   const [run, setRun] = useState<{ key: string; loading: boolean; data?: BtLoaded }>();
-  const refSdk = useReferenceSdk();
   const key = stock ? `${stock.stock.toLowerCase()}:${win.key}` : "";
   const current = run && run.key === key ? run : undefined;
   const data = current && !current.loading ? current.data : undefined;
@@ -2464,7 +2546,7 @@ function Backtest({ api, sdk, t, locale, stock, inputs }: {
     if (!stock) return;
     const k = key;
     setRun({ key: k, loading: true });
-    const data = await loadBacktest(api, sdk, refSdk, stock, win).catch((): BtLoaded => ({ status: "failed", points: [], win, startMs: 0, readMs: 0,
+    const data = await loadBacktest(api, sdk, stock, win).catch((): BtLoaded => ({ status: "failed", points: [], win, startMs: 0, readMs: 0,
       part: BT_DEFAULTS, stockRead: false, feesRead: false }));
     setRun((r) => (r?.key === k ? { key: k, loading: false, data } : r));
   }
@@ -2475,6 +2557,7 @@ function Backtest({ api, sdk, t, locale, stock, inputs }: {
   const label = (c: BtChoice) => (c.key === "range.advanced" ? `${t(c.key)} · ${c.strength}%` : t(c.key));
   return <Card data-bt="card"><CardHeader><CardTitle>{t("bt.title")}</CardTitle></CardHeader><CardContent className="space-y-3">
     <p className="text-xs text-white/60">{t("bt.intro")}</p>
+    {!BT_BINANCE_CHAINS.includes(CHAIN_ID) ? <p className="text-xs text-white/60" data-bt="testnet">{t("bt.testnet")}</p> : null}
     <div className="space-y-1">
       <div className="text-xs text-white/60">{t("bt.window")}</div>
       <div role="group" aria-label={t("bt.window")} className="flex flex-wrap gap-1">
@@ -2492,12 +2575,14 @@ function Backtest({ api, sdk, t, locale, stock, inputs }: {
       <div className="flex flex-wrap items-center gap-3"><span>{t("bt.failed")}</span>
         <Button size="sm" variant="secondary" onClick={() => { void start(); }}><RefreshCw className="h-3 w-3" />{t("load.retry")}</Button></div>
     </Alert> : null}
-    {data?.status === "none" ? <Alert tone="info">{t("bt.none")}</Alert> : null}
+    {data?.status === "none" ? <Alert tone="info">{t(BT_BINANCE_CHAINS.includes(CHAIN_ID) ? "bt.none" : "bt.noneTestnet")}</Alert> : null}
     {data?.status === "ok" ? <>
       <Alert tone="info"><span data-bt="simulation">{t("bt.sim")}</span></Alert>
       <BtSourceInfo d={data} t={t} locale={locale} />
       {!result ? <p className="text-xs text-white/60">{t("bt.empty")}</p> : <>
-        <p className="text-xs text-white/60">{t("bt.assume", undefined, { start: fmtLev(result.startLev), cost, fee: fmtBpsPct(exitFeeBps) })}</p>
+        <p className="text-xs text-white/60">{t("bt.assume", undefined, { start: fmtLev(result.startLev), cost, fee: fmtBpsPct(exitFeeBps),
+          every: t(data.win.every) })}</p>
+        <p className="text-xs text-white/60">{t("bt.exitNote")}</p>
         <div className="grid gap-3 md:grid-cols-2">
           {result.rows.map(({ choice, res }) => <div key={choice.key} data-bt-row={choice.key} data-bt-yours={choice.yours ? "" : undefined} className="min-w-0 space-y-1 rounded-md border border-white/10 p-3">
             <div className="flex flex-wrap items-center gap-2">
