@@ -91,20 +91,34 @@ contract RevenueInvariantTest is RevenueBase {
         assertGe(held, dist.totalMembership());
     }
 
-    /// @dev Converted stock reaches the market buyback budget in full, and no approval is left behind.
+    /// @dev Converted stock and donations reach the market buyback budget in full, and no approval is left behind.
     function invariant_conversionsAndAllowances() public view {
-        assertEq(cv.marketBudget(), h.converted());
-        assertEq(cv.marketBuybackBnb(), h.converted());
+        assertEq(cv.marketBudget(), h.converted() + h.donated() - h.spentMarket());
+        assertEq(cv.marketBuybackBnb(), h.converted() + h.donated());
         assertEq(stock.allowance(address(dist), address(router)), 0);
         for (uint256 i; i < 2; ++i) {
-            assertEq(stock.allowance(markets[i], address(dist)), 0);
-            assertEq(stock.allowance(address(dist), markets[i]), 0);
+            address q = h.poolAt(i);
+            assertEq(stock.allowance(q, address(dist)), 0);
+            assertEq(stock.allowance(address(dist), q), 0);
         }
+    }
+
+    /// @dev A donation through fundBuyback is never booked or split as tax: only the BNB sent as tax is, and the
+    ///      vault's BNB is exactly its books.
+    function invariant_donationsAreNotTax() public view {
+        assertEq(cv.taxInfo().bnbReceived + cv.unbookedBnb(), h.taxed());
+        assertEq(
+            address(cv).balance,
+            cv.marketBudget() + cv.unsplitBnb() + cv.taxInfo().parked + cv.taxInfo().buybackBudget + cv.unbookedBnb()
+        );
     }
 
     function afterInvariant() external view {
         console2.log("trades", h.trades(), "with rebate", h.rebates());
         console2.log("closing-for-cause trades", h.causeTrades(), "converted", h.converted());
         console2.log("swept", h.coinSwept(), "staked", dist.totalMembership());
+        console2.log("trade attempts", h.attempts(), "reopened", h.reopened());
+        console2.log("creator-credited trades", h.creatorTrades(), "platform-creator trades", h.platformTrades());
+        console2.log("rotations", h.rotations(), "donated", h.donated());
     }
 }

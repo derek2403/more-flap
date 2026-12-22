@@ -13,16 +13,19 @@ import {MarketFactory} from "../../src/periphery/MarketFactory.sol";
 import {IMarketFactory} from "../../src/periphery/interfaces/IMarketFactory.sol";
 import {RevenueDistributor} from "../../src/revenue/RevenueDistributor.sol";
 import {CoinVault} from "../../src/coin/CoinVault.sol";
+import {Tier} from "../../src/core/MoreTypes.sol";
 
 /// @notice Drives the RevenueDistributor through random sequences of trades (mints and redemptions with any
 ///         rebate recipient), membership stakes, claims, conversions, founder budgets and payments, reserve draws,
-///         stray coin and sweeps, platform-fee changes, closes, takeovers and time. Per-trade properties are
-///         recorded as ghost flags; reverts of individual actions are ignored (fail_on_revert = false).
+///         stray coin and sweeps, platform-fee changes, closes, takeovers, settlements and reopening, platform
+///         creators, distributor rotation, CoinVault donations, tax, cycles and market buybacks, and time. Per-trade
+///         properties are recorded as ghost flags; reverts of individual actions are ignored (fail_on_revert = false).
 contract RevenueHandler is Test {
     bytes32 internal constant ALLOCATED =
         keccak256("Allocated(address,address,address,uint256,uint256,uint256,uint256)");
     bytes32 internal constant REBATE = keccak256("RebateCredited(address,address,uint256)");
     bytes32 internal constant SKIPPED = keccak256("DistributionSkipped(address,uint256)");
+    bytes32 internal constant ACCRUED = keccak256("CompensationAccrued(address,uint256)");
 
     RevenueDistributor public dist;
     CoinVault public cv;
@@ -49,6 +52,15 @@ contract RevenueHandler is Test {
     uint256 public trades;
     uint256 public rebates;
     uint256 public causeTrades;
+    uint256 public creatorTrades;
+    uint256 public platformTrades;
+    uint256 public attempts;
+    uint256 public reopened;
+    uint256 public rotations;
+    // ---- CoinVault ghost totals ----
+    uint256 public donated;
+    uint256 public taxed;
+    uint256 public spentMarket;
 
     struct Env {
         RevenueDistributor dist;
@@ -131,6 +143,12 @@ contract RevenueHandler is Test {
         uint256 rebate;
         uint256 eligible;
         uint256 commission;
+        uint256 buy;
+        uint256 risk;
+        uint256 each;
+        uint256 creatorBps;
+        bool configured;
+        bool platformCreator;
         bool allocated;
     }
 
@@ -143,8 +161,11 @@ contract RevenueHandler is Test {
         t.heldBefore = stock.balanceOf(address(dist));
         (uint16 staker, uint16 other) = registry.tradeFee(p, isMint);
         (t.staker, t.other) = (staker, other);
-        (, uint8 creatorRate) = registry.creatorFee(p);
-        t.creatorRate = creatorRate;
+        (bool configured, uint8 creatorRate) = registry.creatorFee(p);
+        (t.configured, t.creatorRate) = (configured, creatorRate);
+        t.creatorBps = dist.creatorBps();
+        t.platformCreator = dist.platformCreator(t.m.creator) || t.m.creator == treasury.feeRecipient();
+        ++attempts;
         vm.recordLogs();
         vm.prank(a);
         (bool ok,) = p.call(call);
@@ -173,8 +194,10 @@ contract RevenueHandler is Test {
             } else if (l.topics[0] == ALLOCATED) {
                 t.allocated = true;
                 uint256 retained;
-                (t.commission,, retained,) = abi.decode(l.data, (uint256, uint256, uint256, uint256));
+                (t.commission, t.buy, retained, t.risk) = abi.decode(l.data, (uint256, uint256, uint256, uint256));
                 t.eligible = retained + t.pulled;
+            } else if (l.topics[0] == ACCRUED) {
+                t.each = abi.decode(l.data, (uint256));
             }
         }
     }
@@ -189,13 +212,37 @@ contract RevenueHandler is Test {
             if (t.rebate * t.other > t.eligible * (platform - 5)) _fail("rebate breaks the 5 bp platform floor");
             if (t.rebate * t.other > t.eligible * (t.staker + t.other - 20)) _fail("rebate breaks the 20 bp floor");
         }
-        // Closing for cause: the creator is never credited.
-        if (t.m.state == IMarketFactory.State.Closing && t.m.reason != IMarketFactory.CloseReason.Creator) {
+        // What was pulled is exactly the sum of the parts, and never more than the eligible fee.
+        if (t.pulled != t.commission + t.buy + t.risk + 2 * t.each + t.rebate) _fail("pulled != sum of the parts");
+        if (t.pulled > t.eligible) _fail("pulled more than the eligible fee");
+        // The creator slice, from the same eligible fee.
+        uint256 part = t.configured ? t.eligible * t.creatorRate / t.other : t.eligible * t.creatorBps / 10_000;
+        uint256 credited = dist.claimable(t.m.creator, address(stock)) - t.creditBefore;
+        uint256 ownRebate = t.m.creator == t.to ? t.rebate : 0;
+        if (t.platformCreator) {
+            // Platform creators and the fee recipient: the slice is never pulled, it stays with MORE.
+            ++platformTrades;
+            if (t.commission != 0 || credited != ownRebate) _fail("platform creator credited");
+            if (t.eligible - t.pulled < part) _fail("platform creator slice was pulled");
+        } else if (t.m.state == IMarketFactory.State.Live || t.m.reason == IMarketFactory.CloseReason.Creator) {
+            // Live, or closing at the creator's own request: credited exactly once.
+            ++creatorTrades;
+            if (t.commission != part || credited != part + ownRebate) _fail("creator not credited its slice");
+        } else {
+            // Closing for cause: the creator is never credited; the slice goes to the stock's reserve.
             ++causeTrades;
-            uint256 expected = t.creditBefore + (t.m.creator == t.to ? t.rebate : 0);
-            if (t.commission != 0 || dist.claimable(t.m.creator, address(stock)) != expected) {
-                _fail("creator credited while closing for cause");
-            }
+            if (t.commission != 0 || credited != ownRebate) _fail("creator credited while closing for cause");
+            if (t.risk < part) _fail("creator slice did not reach the reserve");
+        }
+    }
+
+    /// @dev One to four trades in a row, so sequences are weighted towards the distributor's hot path.
+    function burst(uint256 seed) external {
+        uint256 n = 1 + seed % 4;
+        for (uint256 i; i < n; ++i) {
+            uint256 r = uint256(keccak256(abi.encode(seed, i)));
+            if (r % 3 == 0) redeem(r >> 8, r >> 16, r >> 24, r >> 32);
+            else mint(r >> 8, r >> 16, (r >> 24) % 20e18, r >> 32);
         }
     }
 
@@ -315,9 +362,9 @@ contract RevenueHandler is Test {
     function close(uint256 poolSeed, uint256 kind) external {
         address p = pools[poolSeed % 2];
         IMarketFactory.Market memory m = factory.marketInfo(p);
-        // Rare, so most of a sequence trades on live markets: one call in eight closes, a quarter of those for cause.
+        // Rare, so most of a sequence trades on live markets: one call in eight closes, half of those for cause.
         if (m.state != IMarketFactory.State.Live || kind % 8 != 0) return;
-        if ((kind / 8) % 4 == 0) {
+        if ((kind / 8) % 2 == 0) {
             vm.prank(guardian);
             factory.emergencyClose(p);
         } else {
@@ -337,6 +384,88 @@ contract RevenueHandler is Test {
     function settle(uint256 poolSeed, uint256 seed) external {
         if (seed % 8 != 0) return;
         try factory.settle(pools[poolSeed % 2]) {} catch {}
+    }
+
+    /// @dev Replaces a settled market by a new one of the same kind (slot 0 standard, slot 1 configured), opened by
+    ///      alice or bob, so trading continues after settlement.
+    function reopen(uint256 slot, uint256 who) external {
+        slot %= 2;
+        if (factory.marketInfo(pools[slot]).state != IMarketFactory.State.Settled) return;
+        address creator = actors[who % 2];
+        vm.prank(creator);
+        address q;
+        if (slot == 0) {
+            try factory.createMarket(address(stock), Tier.X2, 100e18, 50e18, 0) returns (address r) {
+                q = r;
+            } catch {
+                return;
+            }
+        } else {
+            try factory.createWithFees(address(stock), Tier.X1_5, 100e18, 25e18, 0, 8, 6, 10, 20) returns (address r) {
+                q = r;
+            } catch {
+                return;
+            }
+        }
+        pools[slot] = q;
+        ++reopened;
+        for (uint256 i; i < actors.length; ++i) {
+            vm.prank(actors[i]);
+            stock.approve(q, type(uint256).max);
+        }
+    }
+
+    function setPlatformCreator(uint256 who, bool on) external {
+        vm.prank(timelock);
+        dist.setPlatformCreator(_actor(who), on);
+    }
+
+    /// @dev Retires the distributor (pointer zero) or reinstates it. Unstake, claims, convert and sweep keep working.
+    function rotate(uint256 seed) external {
+        if (seed % 4 != 0) return;
+        ++rotations;
+        address next = treasury.revenueDistributor() == address(0) ? address(dist) : address(0);
+        vm.prank(timelock);
+        treasury.setRevenueDistributor(next);
+    }
+
+    // ------------------------------------------------------------------
+    // CoinVault: donations, tax, cycles and market buybacks
+    // ------------------------------------------------------------------
+
+    function donate(uint256 who, uint256 amount) external {
+        address a = _actor(who);
+        amount = bound(amount, 1, 5 ether);
+        vm.deal(a, amount);
+        vm.prank(a);
+        cv.fundBuyback{value: amount}();
+        donated += amount;
+    }
+
+    function tax(uint256 amount) external {
+        amount = bound(amount, 1, 5 ether);
+        vm.deal(address(this), amount);
+        (bool ok,) = address(cv).call{value: amount}("");
+        if (!ok) _fail("tax transfer failed");
+        taxed += amount;
+    }
+
+    function cycle() external {
+        cv.cycle();
+    }
+
+    function buybackMarket(uint256 amount) external {
+        uint256 budget = cv.marketBudget();
+        if (budget == 0) return;
+        amount = bound(amount, 1, budget < 1 ether ? budget : 1 ether);
+        vm.prank(pauser);
+        try cv.buybackMarket(amount, 1) {
+            spentMarket += amount;
+        } catch {}
+    }
+
+    function poolAt(uint256 i) external view returns (address) {
+        return pools[i];
     }
 
     function warp(uint256 dt) external {
