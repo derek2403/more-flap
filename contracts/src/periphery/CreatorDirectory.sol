@@ -160,9 +160,11 @@ contract CreatorDirectory is MoreAuth, ICreatorDirectory {
     /// @param reason  Short moderation code, kept only in the event.
     function setHidden(address account, bool hidden, bytes32 reason) external override {
         if (account == address(0)) revert ZeroAddress();
+        address mod = moderator;
+        bool isModerator = mod != address(0) && msg.sender == mod; // an unset moderator is nobody
         if (hidden) {
-            if (msg.sender != moderator && !_isPauser()) revert NotAuthorized();
-        } else if (msg.sender != moderator || msg.sender == address(0)) {
+            if (!isModerator && !_isPauser()) revert NotAuthorized();
+        } else if (!isModerator) {
             _onlyTimelock();
         }
         _profiles[account].hidden = hidden;
