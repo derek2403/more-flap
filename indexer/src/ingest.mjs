@@ -8,6 +8,8 @@
 //   back through the stored headers to the newest block that still matches, deletes everything above it and replays.
 // - A log whose block hash differs from the header fetched for its block aborts the range (the chain moved under us),
 //   and so does a change of the range's first parent or last block between the start and the commit of the range.
+// - A read that fails is a recorded gap, never a made-up value. After the ranges of a pass, a bounded number of gaps
+//   that are due are read again (see refillGaps); a filled gap leaves the store as if the first read had succeeded.
 import { decodeEventLog, encodeEventTopics, numberToHex } from 'viem'
 import { factoryAbi, poolAbi, registryAbi } from './abi.mjs'
 import { lower, mapLimit, withRetry } from './util.mjs'
@@ -31,6 +33,16 @@ export function createIndexer({ client, store, config, log = () => {} }) {
   const registry = lower(config.registry)
   const cadence = BigInt(config.sampleSeconds)
   const retry = fn => withRetry(fn, config.retry)
+  // Gap re-reads: at most `gapRetries` per gap, at most `gapRetryBatch` per pass, the first `gapRetrySeconds` of chain
+  // time after the range was committed and then after doubling intervals (at most 30 days).
+  const gapRetries = config.gapRetries ?? 8
+  const gapRetryBatch = config.gapRetryBatch ?? 100
+  const gapRetrySeconds = BigInt(config.gapRetrySeconds ?? 60)
+  const MAX_RETRY_INTERVAL = 30n * 86_400n
+  const retryInterval = attempts => {
+    const t = gapRetrySeconds * 2n ** BigInt(Math.min(attempts, 32))
+    return t < MAX_RETRY_INTERVAL ? t : MAX_RETRY_INTERVAL
+  }
   // pool -> { created: block, settled: block | undefined }, rebuilt from the store after start and after a rollback.
   let lifecycle = new Map()
 
@@ -182,7 +194,7 @@ export function createIndexer({ client, store, config, log = () => {} }) {
     }
     const sampleAt = async (pool, header, kind) => {
       const s = await read(pool, header)
-      if (!s || s.price === 0n) { gaps.push({ pool, block: header.number, ts: header.ts, reason: s ? 'no-price' : 'read-failed' }); return }
+      if (!s || s.price === 0n) { gaps.push({ pool, block: header.number, ts: header.ts, reason: s ? 'no-price' : 'read-failed', kind }); return }
       samples.push({ pool, block: header.number, ts: header.ts, kind, nav: s.nav, value: s.valueUsd, price: s.price })
     }
 
@@ -203,6 +215,8 @@ export function createIndexer({ client, store, config, log = () => {} }) {
         await reserveScale(l.address)
         const s = await read(l.address, h)
         l.price = s && s.price > 0n ? s.price : null
+        // A failed read (not a missing price) is a price-only gap: a later re-read can price the exit.
+        if (!s) gaps.push({ pool: l.address, block: h.number, ts: h.ts, reason: 'read-failed', kind: 'pair' })
       }
     }
 
@@ -228,14 +242,50 @@ export function createIndexer({ client, store, config, log = () => {} }) {
       for (const h of headers.values()) store.putBlock(h)
       for (const l of logs) stored += store.putLog(chainId, l)
       for (const s of samples) store.putSample(s)
-      for (const g of gaps) store.putGap(g)
+      for (const g of gaps) store.putGap({ ...g, retryAt: end.ts + gapRetrySeconds })
       store.setMeta('cursor', to)
     })
     lifecycle = known
     return { logs: stored, samples: samples.length, gaps: gaps.length }
   }
 
-  // One pass: verify the cursor is still canonical, then process ranges up to head - confirmations.
+  // Reads recorded gaps again: those whose read failed (a missing price is a fact of the chain, not re-read), at or
+  // below the cursor, with re-reads left and due by chain time; at most `gapRetryBatch` of them, one read each.
+  // - Read succeeds with a price: the sample the gap was for is stored with the kind it would have had, the pair exits
+  //   of that pool and block that had no price get it, and the gap is removed. Same result as a first-time success.
+  // - Read succeeds without a price: a sample gap becomes 'no-price' (as a first read would have recorded it), and a
+  //   price-only gap is removed (the exit stays unpriced, as it would have).
+  // - Read fails: one attempt is counted and the next re-read is scheduled after twice the previous interval.
+  // Everything is committed in one transaction, and only if the cursor block is still canonical after the reads (its
+  // hash commits to every block below it, so every gap block was read on the stored chain).
+  async function refillGaps() {
+    const cursor = store.cursor()
+    const top = store.block(cursor)
+    if (gapRetries <= 0 || gapRetryBatch <= 0) return { retried: 0, filled: 0, failed: 0 }
+    const due = store.dueGaps({ now: top.ts, cursor, maxAttempts: gapRetries, limit: gapRetryBatch })
+    if (due.length === 0) return { retried: 0, filled: 0, failed: 0 }
+    const results = await mapLimit(due, config.concurrency, async g => {
+      try { return await client.readContract({ address: g.pool, abi: poolAbi, functionName: 'state', blockNumber: g.block }) } catch { return undefined }
+    })
+    const now = await fetchHeader(cursor)
+    if (now.hash !== top.hash) throw new ReorgError('the chain changed while gaps were re-read')
+    let filled = 0, failed = 0
+    store.transaction(() => {
+      due.forEach((g, i) => {
+        const s = results[i]
+        if (!s) { failed++; store.gapFailed(g, top.ts + retryInterval(g.attempts + 1)); return }
+        filled++
+        if (s.price === 0n) { if (g.kind === 'pair') store.deleteGap(g); else store.gapNoPrice(g); return }
+        if (g.kind !== 'pair') store.putSample({ pool: g.pool, block: g.block, ts: g.ts, kind: g.kind, nav: s.nav, value: s.valueUsd, price: s.price })
+        store.setPairPrice(g.pool, g.block, s.price)
+        store.deleteGap(g)
+      })
+    })
+    log('gaps', 'retried', due.length, 'filled', filled, 'failed', failed)
+    return { retried: due.length, filled, failed }
+  }
+
+  // One pass: verify the cursor is still canonical, process ranges up to head - confirmations, then re-read due gaps.
   async function sync({ maxRanges = Infinity } = {}) {
     await checkReorg()
     const head = await retry(() => client.getBlockNumber())
@@ -246,9 +296,10 @@ export function createIndexer({ client, store, config, log = () => {} }) {
       const r = await processChunk(cursor + 1n, to)
       log('range', String(cursor + 1n), String(to), 'logs', r.logs, 'samples', r.samples, 'gaps', r.gaps)
     }
+    const gaps = await refillGaps()
     const cursor = store.cursor()
-    return { cursor, asOf: store.block(cursor).ts, head }
+    return { cursor, asOf: store.block(cursor).ts, head, gaps }
   }
 
-  return { init, sync, checkReorg, processChunk }
+  return { init, sync, checkReorg, processChunk, refillGaps }
 }

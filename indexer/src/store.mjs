@@ -25,10 +25,20 @@ CREATE TABLE IF NOT EXISTS gaps (
 CREATE TABLE IF NOT EXISTS pool_meta (pool TEXT PRIMARY KEY, reserve_scale TEXT NOT NULL);
 `
 
+// Columns added to `gaps` after the first schema (a store created earlier gets them with these defaults).
+// kind: the sample the read was for ('open', 'takeover', 'grid'), or 'pair' when only a pair exit's price was wanted.
+// attempts: re-reads already made after the range was committed. retry_at: chain time (unix s) of the next re-read.
+const GAP_COLUMNS = [['kind', "TEXT NOT NULL DEFAULT 'grid'"], ['attempts', 'INTEGER NOT NULL DEFAULT 0'], ['retry_at', 'INTEGER NOT NULL DEFAULT 0']]
+
+const gapRow = r => ({ pool: r.pool, block: BigInt(r.block_number), ts: BigInt(r.ts), reason: r.reason, kind: r.kind,
+  attempts: r.attempts, retryAt: BigInt(r.retry_at) })
+
 export function openStore(path = ':memory:') {
   const db = new DatabaseSync(path)
   db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;')
   db.exec(SCHEMA)
+  const have = new Set(db.prepare('PRAGMA table_info(gaps)').all().map(c => c.name))
+  for (const [name, type] of GAP_COLUMNS) if (!have.has(name)) db.exec(`ALTER TABLE gaps ADD COLUMN ${name} ${type}`)
   const q = {
     getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
     setMeta: db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'),
@@ -41,8 +51,22 @@ export function openStore(path = ':memory:') {
     putSample: db.prepare(`INSERT INTO samples (pool, block_number, ts, kind, nav, value, price) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(pool, block_number) DO NOTHING`),
     allSamples: db.prepare('SELECT pool, block_number, ts, kind, nav, value, price FROM samples ORDER BY pool, ts, block_number'),
-    putGap: db.prepare('INSERT OR IGNORE INTO gaps (pool, block_number, ts, reason) VALUES (?, ?, ?, ?)'),
-    gapCount: db.prepare('SELECT pool, COUNT(*) AS n FROM gaps GROUP BY pool'),
+    // Two reads of one (pool, block) are reads of the same state: one row covers both. A sample kind replaces a
+    // price-only 'pair' row, and 'no-price' (the state was read and has no price) wins over a failed read.
+    putGap: db.prepare(`INSERT INTO gaps (pool, block_number, ts, reason, kind, attempts, retry_at) VALUES (?, ?, ?, ?, ?, 0, ?)
+      ON CONFLICT(pool, block_number) DO UPDATE SET
+        kind = CASE WHEN gaps.kind = 'pair' THEN excluded.kind ELSE gaps.kind END,
+        reason = CASE WHEN excluded.reason = 'no-price' THEN 'no-price' ELSE gaps.reason END`),
+    gapCount: db.prepare("SELECT pool, COUNT(*) AS n FROM gaps WHERE kind <> 'pair' GROUP BY pool"),
+    allGaps: db.prepare('SELECT pool, block_number, ts, reason, kind, attempts, retry_at FROM gaps ORDER BY block_number, pool'),
+    // Failed reads due for a re-read, fewest attempts first so that every gap gets its turn.
+    dueGaps: db.prepare(`SELECT pool, block_number, ts, reason, kind, attempts, retry_at FROM gaps
+      WHERE reason = 'read-failed' AND attempts < ? AND retry_at <= ? AND block_number <= ?
+      ORDER BY attempts, retry_at, block_number, pool LIMIT ?`),
+    gapFailed: db.prepare('UPDATE gaps SET attempts = attempts + 1, retry_at = ? WHERE pool = ? AND block_number = ?'),
+    gapNoPrice: db.prepare("UPDATE gaps SET reason = 'no-price' WHERE pool = ? AND block_number = ?"),
+    deleteGap: db.prepare('DELETE FROM gaps WHERE pool = ? AND block_number = ?'),
+    pairPrice: db.prepare("UPDATE logs SET price = ? WHERE address = ? AND block_number = ? AND kind = 'pool.PairRedeemed' AND price IS NULL"),
     getScale: db.prepare('SELECT reserve_scale FROM pool_meta WHERE pool = ?'),
     putScale: db.prepare('INSERT OR IGNORE INTO pool_meta (pool, reserve_scale) VALUES (?, ?)'),
   }
@@ -71,8 +95,16 @@ export function openStore(path = ':memory:') {
       return q.allSamples.all().map(r => ({ pool: r.pool, block: BigInt(r.block_number), ts: BigInt(r.ts), kind: r.kind,
         nav: BigInt(r.nav), value: BigInt(r.value), price: BigInt(r.price) }))
     },
-    putGap(g) { q.putGap.run(g.pool, Number(g.block), Number(g.ts), g.reason) },
+    putGap(g) { q.putGap.run(g.pool, Number(g.block), Number(g.ts), g.reason, g.kind ?? 'grid', Number(g.retryAt ?? 0n)) },
+    // Missing samples per pool (a pair exit's price-only gap is not a missing sample).
     gapCounts() { return Object.fromEntries(q.gapCount.all().map(r => [r.pool, r.n])) },
+    gaps() { return q.allGaps.all().map(gapRow) },
+    dueGaps({ now, cursor, maxAttempts, limit }) { return q.dueGaps.all(maxAttempts, Number(now), Number(cursor), limit).map(gapRow) },
+    gapFailed(g, retryAt) { q.gapFailed.run(Number(retryAt), g.pool, Number(g.block)) },
+    gapNoPrice(g) { q.gapNoPrice.run(g.pool, Number(g.block)) },
+    deleteGap(g) { q.deleteGap.run(g.pool, Number(g.block)) },
+    // Prices the pair exits of `pool` in `block` whose price read had failed (price still null).
+    setPairPrice(pool, block, price) { return q.pairPrice.run(price.toString(), pool, Number(block)).changes },
     reserveScale(pool) { const r = q.getScale.get(pool); return r && BigInt(r.reserve_scale) },
     putReserveScale(pool, scale) { q.putScale.run(pool, scale.toString()) },
     reserveScales() { return Object.fromEntries(db.prepare('SELECT pool, reserve_scale FROM pool_meta').all().map(r => [r.pool, BigInt(r.reserve_scale)])) },

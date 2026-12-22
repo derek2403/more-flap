@@ -35,6 +35,11 @@ export function readConfig(env, argv = []) {
     concurrency: int(env, 'INDEXER_CONCURRENCY', 8),
     interval: int(env, 'INDEXER_INTERVAL_SECONDS', 30),
     retry: { attempts: 4, baseMs: 250 },
+    // Re-reads of failed historical reads (gaps): attempts per gap (0 = never), gaps per pass, first delay in chain
+    // seconds (doubled after every failed re-read).
+    gapRetries: int(env, 'INDEXER_GAP_RETRIES', 8, 0, 100),
+    gapRetryBatch: int(env, 'INDEXER_GAP_BATCH', 100, 1, 10_000),
+    gapRetrySeconds: int(env, 'INDEXER_GAP_RETRY_SECONDS', 60, 0, 30 * 86_400),
     directory: env.INDEXER_DIRECTORY ? getAddress(env.INDEXER_DIRECTORY) : null,
     simulateAs: env.INDEXER_REPORTER ? getAddress(env.INDEXER_REPORTER) : undefined,
     reportSeconds: int(env, 'INDEXER_REPORT_SECONDS', 3600, 0),
