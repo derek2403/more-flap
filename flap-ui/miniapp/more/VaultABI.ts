@@ -143,6 +143,28 @@ export const brandingSigs = {
 } as const;
 export const brandingAbi = parseAbi([...brandingSigs.allow, ...brandingSigs.read]);
 
+/** CreatorDirectory (fixed root `more-directory`): wallet profiles, the verified badge and the statistics the MORE indexer reports. */
+export const directorySigs = {
+  allow: [
+    "function setProfile(string username, string avatar, string bio)",
+    "function clearProfile()",
+  ],
+  read: [
+    "function STATS_VERSION() view returns (uint32)",
+    "function verifier() view returns (address)",
+    "function profileOf(address account) view returns ((string username, string avatar, string bio, uint64 updatedAt, uint64 verifiedAt, bool verified, bool hidden))",
+    "function profilesOf(address[] accounts) view returns ((string username, string avatar, string bio, uint64 updatedAt, uint64 verifiedAt, bool verified, bool hidden)[])",
+    "function ownerOfUsername(string username) view returns (address)",
+    "function isReserved(string username) view returns (bool)",
+    "function creatorStats(address creator) view returns ((uint64 asOf, uint32 created, uint32 operated, uint32 live, uint32 survivalEligible, uint32 survived, uint32 traders, uint32 traders30d, uint32 maxDrawdownBps, int32 return30d, int32 return90d, int32 return365d, int32 returnAll, uint128 volumeUsd, uint128 volume30dUsd))",
+    "function creatorStatsOf(address[] creators) view returns ((uint64 asOf, uint32 created, uint32 operated, uint32 live, uint32 survivalEligible, uint32 survived, uint32 traders, uint32 traders30d, uint32 maxDrawdownBps, int32 return30d, int32 return90d, int32 return365d, int32 returnAll, uint128 volumeUsd, uint128 volume30dUsd)[])",
+    "function poolStatsOf(address[] pools) view returns ((uint64 asOf, uint64 firstSampleAt, uint64 openedAt, uint64 settledAt, address originalCreator, uint32 samples, uint32 traders, uint32 traders30d, uint32 maxDrawdownBps, int32 return7d, int32 return30d, int32 return90d, int32 return365d, int32 returnAll, uint128 volumeUsd, uint128 volume30dUsd)[])",
+    "function creatorCount() view returns (uint256)",
+    "function creatorsPage(uint256 offset, uint256 limit) view returns (address[])",
+  ],
+} as const;
+export const directoryAbi = parseAbi([...directorySigs.allow, ...directorySigs.read]);
+
 /** SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share. */
 export const settlementVaultSigs = {
   allow: [
@@ -246,6 +268,7 @@ export const errorsAbi = parseAbi([
   "error BadPresaleBps()",
   "error BadPrice()",
   "error BadRecipient()",
+  "error BadReport()",
   "error BadRewardDuration()",
   "error BadRisk()",
   "error BadSalt()",
@@ -258,6 +281,7 @@ export const errorsAbi = parseAbi([
   "error BadTax()",
   "error BadTimelock()",
   "error BadTransfer()",
+  "error BadUsername()",
   "error BadValue(uint256 sent, uint256 expected)",
   "error BadWalletLimit()",
   "error BadWeights()",
@@ -286,6 +310,7 @@ export const errorsAbi = parseAbi([
   "error InvalidTerms()",
   "error LaunchActive(address launcher)",
   "error LaunchWindowOver()",
+  "error LengthMismatch()",
   "error LeverageTooHigh()",
   "error LeverageTooLow()",
   "error MarketClosed()",
@@ -295,6 +320,7 @@ export const errorsAbi = parseAbi([
   "error NoEquity()",
   "error NoExtraToken()",
   "error NoLotsLeft(uint256 asked, uint256 left)",
+  "error NoProfile()",
   "error NoRebalanceRoute()",
   "error NotAuthorized()",
   "error NotBinder()",
@@ -344,6 +370,7 @@ export const errorsAbi = parseAbi([
   "error SaleEnded()",
   "error SaleNotEnded()",
   "error SeedTooSmall()",
+  "error SelfVerification()",
   "error SettledMarket(address pool)",
   "error ShortArrival(address token, uint256 expected, uint256 arrived)",
   "error Slippage(uint256 out, uint256 min)",
@@ -363,6 +390,8 @@ export const errorsAbi = parseAbi([
   "error UnknownMarket(address pool)",
   "error UnknownPool()",
   "error UnsupportedChain(uint256 chainId)",
+  "error UsernameIsReserved()",
+  "error UsernameTaken()",
   "error VaultMismatch(address got, address expected)",
   "error WalletLimit(uint256 total, uint256 limit)",
   "error WithdrawNotReady(uint256 readyAt)",

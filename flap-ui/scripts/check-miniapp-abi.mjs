@@ -72,7 +72,7 @@ for (const root of manifest.walletContracts ?? []) {
 const constants = [...component.matchAll(/const\s+([A-Z_]+)\s*=\s*"(0x[0-9a-fA-F]{40})"/g)].map((m) => ({ name: m[1], address: lower(m[2]) }));
 for (const c of constants) if (!declared.has(c.address)) errors.push(`Component.tsx ${c.name} ${c.address} is not declared in manifest.json`);
 for (const r of roots) if (!constants.some((c) => c.address === r)) errors.push(`manifest root ${r} has no constant in Component.tsx`);
-const placeholder = /^0x0{34}0a000\d$/;
+const placeholder = /^0x0{34}0a000[0-9a-f]$/;
 const placeholders = [...declared].filter((a) => placeholder.test(a));
 if (placeholders.length) warnings.push(`placeholder addresses still in use (replace after deployment): ${placeholders.join(", ")}`);
 
