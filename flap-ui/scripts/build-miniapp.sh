@@ -8,6 +8,9 @@
 #
 #   gen-ui-abis.mjs --check --package miniapp   VaultABI.ts and manifest signatures equal the compiled contracts
 #   check-miniapp-abi.mjs     manifest <-> VaultABI.ts <-> Component.tsx <-> i18n.json consistency
+#   backtest/sim.test.mjs     the strategy-backtest simulator (BACKTEST-CORE of Component.tsx) in Node
+#   backtest/make-trace.mjs   --check: contracts/test/fixtures/backtest-trace.json matches the simulator (the Foundry
+#                             test test/unit/backtest/BacktestTrace.t.sol replays it against LeveragePool)
 #   yarn app:check <app>      Flap's source checker (blocking rules and review findings)
 #   yarn typecheck            tsc --noEmit over the template, including the app
 #   yarn app:e2e <app>        Playwright: PC, iPad and H5, guest and connected (six checks)
@@ -58,6 +61,8 @@ done
 
 step "ABIs and manifest signatures match contracts/out (gen-ui-abis --check --package miniapp)" node "$HERE/gen-ui-abis.mjs" --check --package miniapp
 step "source consistency (check-miniapp-abi)" node "$HERE/check-miniapp-abi.mjs" "$SRC"
+step "backtest simulator tests (node --test backtest/sim.test.mjs)" node --test "$HERE/backtest/sim.test.mjs"
+step "backtest trace fixture is current (make-trace --check)" node "$HERE/backtest/make-trace.mjs" --check
 
 prepare_checkout() {
   mkdir -p "$(dirname "$WORK")"
