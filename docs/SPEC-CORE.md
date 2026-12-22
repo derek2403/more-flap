@@ -865,7 +865,7 @@ no epoch counter is needed.
 **Distribute** (internal, used by streams): add `R` of an asset to its sum.
 
 ```
-require totalDeposits > 0 (else keep R queued)
+require totalDeposits >= DUST_DEPOSITS (else keep R queued)
 num = R * P + error[asset]
 delta = num / totalDeposits; error[asset] = num - delta * totalDeposits
 sum[asset][currentScale] += delta
@@ -878,7 +878,7 @@ change of `totalDeposits`, and before an offset):
 ```
 for each asset s:
     t = min(now, s.periodFinish)
-    if t > s.lastUpdate: R = s.rate * (t - s.lastUpdate) / WAD (+ s.queued); Distribute(R) if totalDeposits > 0, else s.queued = R
+    if t > s.lastUpdate: R = s.rate * (t - s.lastUpdate) / WAD (+ s.queued); Distribute(R) if totalDeposits >= DUST_DEPOSITS, else s.queued = R
     s.lastUpdate = now
 add(amount) to stream s:
     _release()
@@ -889,6 +889,11 @@ add(amount) to stream s:
 
 A stream credits only deposits present while it runs, so a deposit placed just before a reward and
 withdrawn just after earns only the seconds it stayed. Rounding dust stays queued.
+
+`DUST_DEPOSITS` = 1e12 wei (1e-6 sUSD; V2, SPEC-V2 "Creator-funded MORE campaigns"). Below it the
+pool counts as having no stakers: offsets round compounded deposits down, so `totalDeposits` can keep
+a few wei that no account owns after every real staker has left. Stream amounts (and funding from
+`notifyReward`) are then queued instead of credited to those wei.
 
 **Deposit** `amount` for `a`: `_settle(a)`; pull (or, for `creditDeposit`, trust the pool's mint);
 `d.amount += amount`; `totalDeposits += amount`.
@@ -1054,12 +1059,15 @@ function marketAt(uint256 i) external view returns (MarketInfo memory);
    `try/catch` with a 50,000 gas limit; a revert counts as false).
 2. `RiskConfig.isListed(p.stock)` (`StockNotListed()`).
 3. `p.capacityUsd > 0 && p.capacityUsd <= maxMarketValueUsd(stock)` (`BadParam()`); `initialNav` in
-   `[1e16, 1e22]`; `label` valid (`BadLabel()`).
+   `[1e16, 1e22]`; `label` valid (`BadLabel()`); fewer than `MAX_ACTIVE` (16) unsettled pools of the
+   stock, whoever created them (`TooManyPools()`; V2, SPEC-V2 section 8 "Slots and the shared cap").
 4. Clone four contracts with `LibClone.cloneDeterministic(impl, keccak256(abi.encode(msg.sender, p.salt, kind)))`,
    `kind` = 0 pool, 1 SP, 2 sUSD, 3 xSTOCK. A reused salt reverts in `LibClone` (`DeploymentFailed`).
 5. Initialize tokens (`pool` = the pool clone), the SP (with `p.extraRewardToken`), then the pool with
    `binder = msg.sender` and `reserveAsset = RiskConfig.config(stock).reserveAsset`.
-6. Index and emit `MarketCreated`.
+6. Index and emit `MarketCreated`. The pool joins the stock's unsettled pools (`activePools`) until
+   `settleMarket`; if the creator is the current `closer`, it is recorded as the pool's closer
+   (`closerOf`, SPEC-V2 section 9.2).
 
 The creator (for Flap markets, the launcher, inside its `open()`) then calls `bind` and `seed` on
 the pool in the same transaction. A market that is never seeded rejects every mint except `seed`;

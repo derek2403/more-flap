@@ -116,7 +116,8 @@ simulation.
 
 ## Possible improvement
 
-A registry view of the open pools of each stock (proposed in the markets work) would let the
-keeper read only unsettled pools instead of the whole list. Until it is deployed the keeper walks
-`marketCount()` / `poolAt(i)`, reading each index once and skipping settled pools from memory, so
-a restart re-reads every settled pool once.
+The registry now has `activePools(stock)` and `activeCount(stock)`, which list the unsettled pools
+of each stock. They are in the source but not deployed, and the keeper does not use them yet. Using
+them would let the keeper read only unsettled pools instead of the whole list. Until then the keeper
+walks `marketCount()` / `poolAt(i)`, reading each index once and skipping settled pools from memory,
+so a restart re-reads every settled pool once.

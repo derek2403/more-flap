@@ -195,8 +195,9 @@ contract is 9,614 bytes (limit 24,576).
   must be confirmed with Flap before launch. The contract checks only the shape of a CID, not what it points to.
 - **Moderator.** No moderator is appointed. The timelock must decide who moderates (and under what written policy)
   before branding is turned on in the interface.
-- **Deployment.** Not deployed. It needs the deployed `MarketFactory` address, then an entry in the Mini App manifest
-  (`walletContracts`) and in the ABI generator lists.
+- **Deployment.** Not deployed. `contracts/script/DeployRevenue.s.sol` deploys it (BSC testnet, dry run by
+  default) once the `MarketFactory` exists, with the Treasury's timelock, Guardian and pauser and no moderator.
+  It then needs an entry in the Mini App manifest (`walletContracts`) and in the ABI generator lists.
 - **Mini App.** The editor (with a preview step), the display on cards, details and creator profiles, and the client-side
   checks that mirror `validate` are separate work.
 - **Indexers.** Optional: an indexer that wants branding history reads the `BrandingSet`, `BrandingCleared` and

@@ -1,6 +1,6 @@
 # MORE v2: one platform coin on Flap, markets that work like Hylo
 
-Status: specification for branch `v2-platform-coin`, 2026-12-18, revised 2026-12-20 (sections 8 to 10: stake to open a market, closing and settlement, review fixes). Nothing here is deployed or audited.
+Status: specification for branch `v2-platform-coin`, 2026-12-18, revised 2026-12-20 (sections 8 to 10: stake to open a market, closing and settlement, review fixes) and 2026-12-22 (growing opening bond, closer rotation, fee notice expiry, campaign replacement, revenue fixes, sections 11 to 16). Nothing here is deployed or audited.
 This document replaces the Flap-side design of `SPEC-FLAP.md` (v1). The core rules in `SPEC-CORE.md`
 still apply except where section 2 changes them. The v1 Flap wrapper is kept, uncompiled, under
 `contracts/reference-v1/` as a template to read; it will be deleted before this branch merges.
@@ -18,9 +18,9 @@ that the owner confirms before any deployment.
 | Who opens a market | any creator, who funds a Flap pool | anyone who stakes the platform coin (`MarketFactory`, section 8), no pool to fund |
 | Opening | two-sided escrow, matched at exactly 1.5x or 2x after a deadline | at once, with a leverage-side deposit; the dollar side may be added later |
 | Leveraged token | xSTOCK held only by the market's vault; users hold the Flap token | users hold xSTOCK directly; minted and burned on demand |
-| Leverage | kept between the buy line and the sell line | floats from 1.0 up to the sell line (2.10 at the 2x setting, 1.60 at 1.5x) |
+| Leverage | kept between the buy line and the sell line | floats from 1.0; dollar mints stop at the sell line (2.10 at most), and price moves can carry leverage past either trigger until a rebalance |
 | Staker rewards | funding, fees, a share of the market token's tax | funding and fees as before, plus the platform coin streamed from a reserve |
-| Markets per stock | any number | one per stock and setting |
+| Markets per stock | any number | at most 16 unsettled pools per stock, by any creator, at an opening bond that grows with each open pool (section 8) |
 
 ## 2. Core changes (already applied to `LeveragePool.sol`)
 
@@ -64,26 +64,21 @@ The exact pool and StabilityPool signatures are in the notes (`pool.md`, `stakin
 only for `msg.sender`; it never takes an `account` argument. A user who has called
 `setOperatorBlocked(true)` uses the pool and StabilityPool directly.
 
-### 3.2 `MarketOpener` (superseded by `MarketFactory`, section 8; delete this contract)
-Inherits `MoreAuth`. It is registered in the registry as a creator (`setCreator`, timelock).
-
-- Immutables: `registry`, `gateway`, `rewardToken` (the platform coin, or zero for no coin rewards).
-- State: `opener` (the MORE multisig; set by the timelock), `marketOf[stock][tier] → pool`.
-- `openMarket(stock, tier, initialNav, capacityUsd, label, salt, leverageStock, dollarStock, minXOut)`:
-  callable by `opener` or the Guardian. Reverts `MarketExists` if `marketOf[stock][tier]` is set. It
-  calls `registry.createMarket` (`leverageOpen: true`, `extraRewardToken: rewardToken`), then
-  `pool.bind(address(0), gateway)`, pulls `leverageStock + dollarStock` of the stock from the caller,
-  calls `pool.seed(leverageStock, dollarStock, caller, caller)`, records the pool and emits
-  `MarketOpened`. Nothing is left in the opener.
-- `setOpener(address)`: timelock.
+### 3.2 `MarketOpener` (removed)
+This contract no longer exists. `MarketFactory` (section 8) replaced it: anyone opens a market by
+locking the platform coin. The heading is kept so section numbers stay stable.
 
 ### 3.3 `MarketLens` additions
 - `marketView(pool)`: one struct with stock, tier, price and its age, collateral, sUSD supply, xSTOCK
   supply, NAV, leverage, backing ratio, effective band (buy, target, sell), funding rate, room left for
   dollar mints (to the sell line) and for leverage mints (to the value cap), total staked, the three
-  reward stream rates of the StabilityPool, whether mints are paused, and the zone.
+  reward stream rates of the StabilityPool, whether mints are paused, and the zone. The extra (coin)
+  reward rate includes a running campaign only while the StabilityPool holds at least
+  `DUST_DEPOSITS` (1e12 wei of sUSD); below that the campaign time is refunded to its sponsor.
 - `accountView(pool, account)`: xSTOCK balance and value, sUSD in wallet, compounded stake, pending
   sUSD, stock and coin gains, operator-blocked flag.
+- `feeNoticeStatus(factory, pool)`: the state of a creator's fee notice (section 8, "Trading fee
+  limits"), with the noticed creator fee and staker share, `effectiveAt` and `expiresAt`.
 - Existing quote functions keep their signatures.
 
 ## 4. The platform coin (new, `contracts/src/coin/`)
@@ -174,11 +169,13 @@ for the net balance. Pool and presale each top out at 44.99% to leave a positive
 **Emission.** The reserve is paid out linearly.
 - The clock starts at the first `setMarkets` call that sets a non-empty list (`rewardStart`), and ends
   `rewardDuration` later. `rate = reserve / rewardDuration`.
-- `drip()` (anyone): releases `rate × (now − lastDrip)`, never more than the reserve left, and splits
-  it over the listed markets by weight. For each market it approves and calls
-  `StabilityPool.addExtraReward(share)`, which streams the coin to that market's stakers over the
-  StabilityPool's reward period. A market whose call fails, or whose StabilityPool holds no stake, is
-  skipped and its share stays in the reserve for the next `drip()`.
+- `drip()` (anyone): releases `rate × (now − lastDrip)` (elapsed time capped at `MAX_DRIP_PERIOD`,
+  section 10 item 5), never more than the reserve left, and splits it over the listed markets by
+  weight. For each market it approves and calls `StabilityPool.addExtraReward(share)`, which streams
+  the coin to that market's stakers over the StabilityPool's reward period. A market whose call
+  fails, or whose StabilityPool holds less than 1e12 wei of staked sUSD (the StabilityPool's
+  `DUST_DEPOSITS`; the vault keeps the same value as an internal constant), is skipped, and its
+  share stays in the reserve and is spread over the time left.
 - `fund(amount)` (anyone): pulls coin into the reserve. If the clock is running, the rate becomes
   `reserve left / time left`; if it has ended, a new period of `REFILL_PERIOD` (90 days) starts.
 - `setMarkets(pools[], weightsBps[])`: timelock or Guardian. Weights sum to 10,000 (or the list is
@@ -198,7 +195,16 @@ for the net balance. Pool and presale each top out at 44.99% to leave a positive
 - `setMoreBps(bps)`: timelock, at most 5,000. `setMaxBuybackWei`: timelock.
 
 **Disclosure and Flap rules.** `description()` and `vaultUISchema()` as Flap requires for a vault
-(use v1's `MarketVaultInfo` and `MarketVaultSchema` as the pattern); every permissioned function
+(built by the linked libraries `CoinVaultInfo` and `CoinVaultSchema`). Since implementation
+version 1.1.0 (`version()` returns `"1.1.0"`) `description()` also states the founder grants: 10% of
+the supply, 5% each to founder A and founder B (both addresses printed), held in FounderVesting
+(its address printed once it exists), nothing before day 365, a quarter at day 365, then monthly,
+all of it by day 1,460; and that the founders may receive time-limited pay from MORE's share of
+market fees, in the market's stock, at most 5% each of the eligible platform fee, within a budget
+the timelock approves for at most 90 days at a time. `vaultUISchema().description` gains one
+sentence on the grants. The text also says that anyone can fund market buybacks through
+`fundBuyback`. `CoinVaultInfo.description` takes a larger struct, so a beacon upgrade to 1.1.0
+must deploy and link a new `CoinVaultInfo` library. Every permissioned function
 accepts the Guardian; `rescue` of tokens other than the coin and of BNB above the booked balance, by
 the Guardian only. Views: `rewardInfo()` (reserve, rate, start, end, last drip, markets and weights,
 amount releasable now), `taxInfo()` (BNB received, sent to MORE, parked, buyback budget, BNB spent on
@@ -206,22 +212,27 @@ buybacks, coin bought).
 
 ## 5. Order of operations on a chain
 1. Deploy the core (timelock, `RiskConfig`, `Treasury`, token and pool implementations,
-   `MarketRegistry`, `MarketLens`), `MoreGateway`, the two coin factories.
+   `MarketRegistry`, `MarketLens`), `MoreGateway`, `SettlementVault`, `CreatorDirectory` (section 12)
+   and the two coin factories (`script/DeployTestnetV2.s.sol`, section 16).
 2. Flap enables both coin factories. The creator creates the launch through `Portal.newLauncher`.
 3. The sale fills; anyone calls `launch()`; the coin and its vault exist.
-4. Deploy `MarketOpener` with the coin as `rewardToken`. Timelock: `registry.setCreator(opener)`.
-5. MORE opens markets with `openMarket` and adds the dollar side with `gateway.depositDollar`.
-6. Timelock or Guardian: `CoinVault.setMarkets`. A keeper calls `drip()` and `cycle()`.
+4. Deploy `MarketFactory` with the coin as its stake and reward token. Run
+   `script/DeployRevenue.s.sol`, which deploys `RevenueDistributor` and `MarketBranding`
+   (section 11). Timelock batch: `registry.setCreator(factory, true)`, `registry.setCloser(factory)`
+   and `Treasury.setRevenueDistributor(distributor)`.
+5. Anyone, MORE included, opens markets through the factory (section 8). The dollar side can be
+   added later with `gateway.depositDollar`.
+6. Timelock or Guardian: `CoinVault.setMarkets`. A keeper calls `drip()` and `cycle()` (section 13).
 
 ## 6. Invariants and tests required
 - Core: the remaining v1 unit and invariant tests pass with the two rule changes; new tests for
   leverage mints at leverage near 1, a leverage-only opening, `leverageOpen` flows end to end (mint,
   redeem, dead shares), the sell-zone rebalance and `LeverageTooHigh` unchanged, funding at low
-  leverage; invariants run with `leverageOpen = true`. `LeveragePool` stays under 24,000 bytes.
+  leverage; invariants run with `leverageOpen = true`. `LeveragePool` stays under 24,500 bytes
+  (`test/unit/Build.t.sol`; section 9.2; 24,420 today).
 - Gateway: every function, the zero-balance rule, `UnknownMarket`, a blocked operator, slippage
   minimums.
-- Opener: authority, one market per stock and setting, opening at 1.0 and at the target, nothing left
-  in the opener.
+- Factory (replaces the removed opener tests): see section 9.4.
 - Launcher and factory: every bound, the byte-for-byte data check, the creator rule, buying to the
   limit, sold out then `launch()` through the stub Portal, `claim` once, `fail` and `refund`, `cancel`,
   a taken salt, a floor that no longer passes at launch.
@@ -264,7 +275,8 @@ live in the same transaction. MORE opens its own markets the same way.
 
   | Setting | Default (placeholder) | Bounds |
   |---|---|---|
-  | `launchStake` | 1,000,000e18 coin | 1e18 to 1e27; applies to markets opened or taken over afterwards |
+  | `launchStake` | 1,000,000e18 coin | 100,000e18 (`MIN_LAUNCH_STAKE`) to 1e27; applies to markets opened or taken over afterwards |
+  | `slotStepBps` | 2,500 (+25% of `launchStake` per open pool) | 0 to 10,000 |
   | `closeNotice` | 7 days | 1 to 30 days |
   | `brokenNotice` | 1 day | 1 hour to 7 days |
   | `inactiveValueUsd` | 1,000e18 | 0 to 1,000,000e18 |
@@ -275,19 +287,51 @@ live in the same transaction. MORE opens its own markets the same way.
 - Markets may share the same stock, leverage and fees. Each has its own pool address, registry
   index, creator bond, collateral and settlement. Use the registry to enumerate pools. The legacy
   `marketOf` lookup returns one recent matching pool and must never identify a transaction.
-- `createMarket(stock, tier, leverageStock, dollarStock, minXOut) → pool`: anyone. Pulls `launchStake` coin from the caller (exact amount,
-  balance-checked). The label is the stock's symbol followed by `2X`
-  or `15X`, the opening value is 1e18, the capacity is the stock's value cap in `RiskConfig`, the salt
+- `createMarket(stock, tier, leverageStock, dollarStock, minXOut) → pool`: anyone. Reverts
+  `IMarketRegistry.NotCloser` unless the factory is still the registry's `closer` (section 9.2).
+  Pulls `stakeFor(stock)` coin from the caller (exact amount, balance-checked). The label is the
+  stock's symbol followed by `2X` or `15X` (`R` and the factory nonce for a range pool), the opening
+  value is 1e18, the capacity is the stock's value cap in `RiskConfig`, the salt
   is derived from a nonce. It calls `registry.createMarket` (`leverageOpen: true`,
   `extraRewardToken: coin`), `pool.bind(address(0), gateway)`, pulls `leverageStock + dollarStock` of
   the stock from the caller and calls `pool.seed(leverageStock, dollarStock, caller, caller)`, checks
   `minXOut`, records `{creator, stake, state: Live}` and emits `MarketCreated`. Nothing but the stake
-  stays in the factory.
-- The stake is locked while the market is live. It earns nothing and is never slashed. It goes back
-  to the creator when the market is settled, or when someone takes the market over.
+  stays in the factory. `createRange`, `createConfiguredMarket` and `createWithFees` take the same
+  bond and the same closer check.
+- The stake is locked while the market is live or closing. It earns nothing and is never slashed.
+  The amount taken is stored per market (`marketInfo(pool).stake`) and exactly that amount goes back
+  to the creator when the market is settled, or when someone takes the market over (if that
+  transfer fails, the amount is parked for the creator's `withdrawOwed`).
 - Views: `marketInfo(pool)` (creator, stake, state, close reason, when closing began, earliest
   settlement time, the two flag times), `marketOf(stock, tier)`, `closeStatus(pool)` (which closing
-  paths are open right now and why).
+  paths are open right now and why), `stakeFor(stock)`, `takeOverStake(pool)`, `slotStepBps()`,
+  `FEE_NOTICE_WINDOW()`.
+
+### Opening bond
+
+The bond grows with the number of open markets of the same stock, so holding many slots of one
+stock costs more than holding one:
+
+    bond = launchStake × (10,000 + slotStepBps × n) / 10,000
+
+`n` is the number of unsettled registry pools of that stock when the market opens
+(`registry.activeCount(stock)`), counted over every creator and wallet, so splitting slots across
+wallets does not lower the price. `stakeFor(stock)` returns the bond for the next opening. With the
+defaults the first market costs 1 × `launchStake`, the sixteenth 4.75 ×, and all 16 slots of one
+stock 46 × `launchStake` in total. When the stock already has 16 unsettled pools `stakeFor` still
+returns a number, but opening reverts `TooManyPools`. The timelock changes the step with
+`setSlotStepBps` (0 to 10,000, emits `SettingChanged("slotStepBps", old, new)`).
+
+A takeover locks `takeOverStake(pool)`: the same formula with `n` = the other unsettled pools of the
+stock (the market's own slot is not counted twice), that is, what opening this slot would cost now.
+Without this, a creator could open at the growing bond, close at its own request and take the market
+over from a second wallet for the plain `launchStake`, holding every slot for 16 × instead of
+46 × `launchStake`. The previous creator gets back exactly the bond it locked.
+
+The bond can change between reading `stakeFor` (or `takeOverStake`) and the transaction landing, if
+another pool of the stock opens or settles first. There is no maximum-bond argument. Interfaces
+should approve exactly the amount read: a race then fails on the allowance instead of locking up to
+one step (25% of `launchStake` at the default) more than shown.
 
 ### Competing markets and leverage ranges
 
@@ -310,9 +354,28 @@ A range must span 0.10× to 0.30×, with a lower bound of at least 1.05×, an up
 of at most 2.10× and a midpoint no higher than 2.00×. Half steps are exact.
 A new range must fit the current stock ceiling. A later risk reduction can shift all three
 values down. The triggers guide rebalancing and do not guarantee actual leverage.
-Existing fixed-tier entry points remain available. Each factory pool counts against the stock's
-shared USD deposit cap until settlement. At most 16 unsettled pools per stock keep checks bounded.
-Price moves can raise exposure above the cap. The cap restricts deposits, never exits.
+Existing fixed-tier entry points remain available. Price moves can raise exposure above the cap.
+The cap restricts deposits, never exits.
+
+### Slots and the shared cap
+
+- Every pool the registry creates, whoever creates it, takes one of the stock's 16 slots
+  (`MAX_ACTIVE`; the 17th `createMarket` reverts `TooManyPools`) and counts toward the stock's shared
+  USD value cap (`RiskConfig.maxMarketValueUsd`) until it is settled. `registry.activePools(stock)`
+  lists these unsettled pools (order not stable) and `registry.activeCount(stock)` counts them.
+- `stockRoom(stock, exclude)` values the other pools at the stock's current feed price. A pool
+  checks the cap only inside a mint or a seed, after its own guarded read of the same feed in the
+  same block has accepted that price, so the two prices are the same.
+- Gas with 16 pools of one stock, measured with cold storage
+  (`test_gas_of_the_shared_cap_with_sixteen_pools`): `mintCap()` 273,060, a full
+  `gateway.depositLeverage` 578,262.
+- Filling the shared cap with real deposits is allowed: that is the cap doing its job. There is no
+  per-pool share limit. One actor can fill a stock's cap and keep it until it exits. The cost is the
+  bond, the trading fees and keeping its market above `inactiveValueUsd`.
+- Only the factory charges a bond and requires the $1,000 opening value. Any other account the
+  timelock adds as a registry creator (`setCreator`, or a creator authority) could fill all 16 slots
+  of a stock at gas cost, and only the timelock could clear them, one `settleMarket` each. Keep the
+  factory as the only creator, or give any other creator a bond of its own.
 
 ### MORE membership
 
@@ -325,7 +388,18 @@ and the staker share are preserved. Gross quotes remain unchanged. With distribu
 eligible standalone mint and redemption recipients claim rebates in the underlying stock
 alongside commissions. Pair exits, sUSD, failed distributions and trading tax are excluded.
 Stake only through the active distributor. Withdraw principal and claim accrued balances
-from the original contract if governance replaces it.
+from the original contract if governance replaces it (`unstakeMore` works whether or not the
+distributor is active).
+
+**Stake rental (accepted, bounded).** A rebate follows the recipient (`to`) of a standalone xSTOCK
+mint or redemption, not the caller. A member can therefore lend its tier: a router or aggregator
+can name an aged large staker as the recipient of other users' trades and share the rebate with
+them. Tiers are per wallet and cannot be combined across wallets. MORE accepts this. The cost is
+bounded because both fee floors hold after every rebate: the platform keeps at least 5 bp of the
+eligible trade (rebate ≤ platform fee − 5 bp) and the trade's total fee stays at least 20 bp
+(rebate ≤ total − 20 bp). The largest rebate is 40% of the platform fee (5,000,000 MORE staked for
+24 hours), and a top-up restarts the 24-hour wait. Pair exits, sUSD mint and redeem, and funding
+never earn a rebate. Rebates apply only while the distributor is `Treasury.revenueDistributor`.
 
 ### Operations
 
@@ -339,8 +413,10 @@ The keeper uses the existing on-chain price checks. Feed selection is unchanged.
 Both factory paths require at least $1,000 in total opening stock value at execution. The same
 stock backs both sides. The leverage deposit mints xSTOCK. The optional dollar deposit mints
 sUSD to the creator, who can stake it separately for rewards. The MORE bond is separate.
-Opening leverage equals total stock divided by leverage-side stock. With equal deposits it is
-2×, allowed only in the 2× tier. With zero dollar deposit it is 1× in either tier.
+Opening leverage equals total stock divided by leverage-side stock and may not exceed the
+market's target (`seed` reverts `BadOpeningRatio` when `dollarStock > leverageStock × (target − 1)`).
+With equal deposits it is 2×, allowed in the 2× tier and in a range pool whose target is 2.00×.
+With zero dollar deposit it is 1×, allowed in every tier.
 The Mini App uses `openingInfo` for an indicative preview. Execution still enforces current
 oracle, exposure, capacity and minimum output checks.
 
@@ -349,6 +425,8 @@ hundredths of leverage below and above target, fixed at creation. Buy accepts 5�
 accepts 5–10. At 2× with gaps of 10 and 5, the thresholds are 1.90× and 2.05×. The risk
 ceiling can move the entire band down. A caller must submit a rebalance transaction.
 Execution depends on liquidity, reserves, trading permissions and risk checks.
+Strength and target apply only to range pools: `registry.createConfigured` reverts `BadParam`
+when either is non-zero for the fixed 1.5× or 2× tier.
 
 ### Trading fee limits
 
@@ -376,35 +454,94 @@ For custom markets use `createWithFees` with commission and staker bp after the 
 The original `createConfiguredMarket` defaults to 15 bp for stakers. The platform starts at
 10 bp. Governance can raise or lower it per custom pool through `MarketRegistry.setPlatformFee`
 via the existing timelock. Standard markets use `Treasury.setFees`. Neither path can bypass
-the hard bounds. The custom platform split is 40% for buyback and burn, 15% for reserve and
-45% for operations before approved founder budgets (up to 5% each of platform revenue).
+the hard bounds.
+
+`setPlatformFee(pool, platform)` cannot be blocked by a creator's settings. It reverts
+`BadParam` for a platform fee outside 5 to 15 bp, for a standard (not configured) market and for a
+closing market. Otherwise it adjusts the other two rates:
+- if the new total would pass 40 bp, the creator fee is cut by the excess;
+- if the new total would fall under 20 bp, the staker share is raised by the shortfall (it then stays
+  at or under 15 bp, inside its 30 bp limit);
+- the staker share is never cut. The call reverts `NoValidFees` only when the staker share plus
+  the new platform fee alone pass 40 bp.
+`MarketFeesSet(pool, staker, creator, platform)` carries the resulting rates. Residual: the platform
+fee of a market can never exceed 40 bp minus its staker share. A creator that sets a staker share
+of 30 bp (under the usual notice rules below) keeps the platform fee of its market at or under
+10 bp. It pays for this by giving its own fee to stakers. This is accepted.
+
+The custom platform split is 40% for buyback and burn, 15% for reserve and 45% for operations,
+taken from the platform fee left after the creator commission and any membership rebate, before
+approved founder budgets (up to 5% each of that amount).
 The distributor computes the creator part proportionally, rounding down. The platform gets
 the remainder. Distribution requires activation as described below.
 
 The live creator can submit both rates with `changeFees` or commission alone with `changeFee`.
 A commission increase, a staker rate cut or a higher total requires seven days of public notice.
 Other changes are immediate. Submitting current rates cancels any notice. A replacement starts
-a fresh wait. Anyone can call `applyFee` after the deadline. Execution checks the latest
-platform rate and rejects out-of-range totals. Closing clears the notice. A takeover preserves
-active rates and previously earned commissions.
+a fresh wait. Anyone can call `applyFee` from the notice's effective time (filing + 7 days) until
+`FEE_NOTICE_WINDOW` (7 days) after it. Later, `applyFee` reverts `FeeNoticeExpired` and the creator
+must file again, which restarts the 7-day wait. If a platform fee change has made the noticed rates
+invalid, `applyFee` reverts `FeeNoticeInvalid` and the creator can file a new notice at once. An
+expired notice stays stored until the creator files a new one; nothing deletes it on-chain.
+Closing clears the notice, so none can exist after a takeover. A takeover preserves active rates
+and previously earned commissions.
+
+`MarketLens.feeNoticeStatus(factory, pool)` returns `(status, fee, staker, effectiveAt, expiresAt)`.
+`status` is checked in this order: `None` (no notice), `Expired` (after `expiresAt`), `Invalid`
+(the market is not live, or the noticed rates are not valid at the current platform fee; shown
+before `effectiveAt` too), `Pending` (valid, before `effectiveAt`), `Ready` (`applyFee` would pass).
 
 ### Creator-funded MORE campaigns
 
 After opening a market, its live creator can fund one additional campaign at a time from
 their own wallet. Approve the market's StabilityPool for the exact budget, then call
-`startCampaign(amount, duration)` with at least 1 MORE and 1–90 days in seconds.
+`startCampaign(amount, duration)` with at least 1 MORE and 1–90 days in seconds. The market must
+be Live and its registry creator must be a MarketFactory; otherwise the call reverts
+`InvalidCampaign` (also for a creator contract that returns malformed data).
 The Mini App uses its existing MarketFactory approval instead. Its `fundCampaign(pool, amount, duration)`
 forwards the exact amount atomically and records the creator as sponsor. The pool must receive the full amount. The budget is separate from the creation bond and
 CoinVault reserve. A 300,000 MORE campaign over 30 days schedules 10,000 MORE per day.
 There is no guaranteed APR. Staking involves exposure to stock offsets and withdrawal delays.
 
-The schedule is fixed, fully funded and cannot be shortened or topped up. The cumulative
-amount is budget times elapsed time divided by duration, rounded down and capped at the full
-budget. Every stake change checkpoints the old balances. Eligible rewards accrue pro rata
-and are claimed alongside existing MORE rewards. Time with no stakers earns nobody a windfall.
-The original sponsor can recover only those empty intervals via `claimUnusedCampaign`.
+The schedule is fixed and fully funded. The cumulative amount is budget times elapsed time
+divided by duration, rounded down and capped at the full budget. Every stake change checkpoints
+the old balances. Eligible rewards accrue pro rata and are claimed alongside existing MORE rewards.
+
+**No stakers.** The StabilityPool counts as having no stakers while its staked total is below
+`DUST_DEPOSITS` = 1e12 wei (1e-6 sUSD), not only at exactly zero. Reason: after an offset, rounding
+can leave a few wei in `totalDeposits` that no account owns; before this rule those wei absorbed
+every later reward and the campaign refund. The threshold applies to the campaign and to every
+reward stream: sUSD rewards, funding (`notifyReward`), bStock fees and coin rewards. Below it,
+campaign time is refundable to the sponsor and stream amounts are queued; they restart as a new
+3-day stream at the first release after the pool is staked again, so a deposit and withdrawal in
+the same block earn nothing. A stake below 1e12 wei earns nothing. `unusedCampaign(sponsor)` and
+the release use the same test, so the view always matches the claim. `LeveragePool` still charges
+funding while only dust is staked (it checks for exactly zero); that funding is queued for the
+next stakers. CoinVault skips such a pool (section 4.5).
+
+**Refunds.** A sponsor can recover, through `claimUnusedCampaign`, the campaign time that passed
+with no stakers and the unvested remainder of a campaign that was replaced (below). Conservation:
+budget = paid to stakers + refunded to sponsors + a residual. The residual is floor rounding plus
+the share of the phantom wei: while real stakers exist, phantom wei keep their pro-rata share of
+each distribution in the pool, at most phantom / `DUST_DEPOSITS` of it (a few parts in 1e12 when
+the real stake sits just above the threshold, far less at normal stake sizes).
+
+**Replacement.** Only one campaign runs at a time, but a running campaign can be replaced by one
+that is at least as good for stakers from now on: the new campaign must end no earlier than the
+old one, and pay at least its remaining rate, that is
+`amount × (oldEnd − now) ≥ (budget − released) × duration`. Stakers then receive at least the old
+schedule at every later moment. The old campaign is released up to now first; its unvested
+remainder becomes refundable to the old sponsor and `CampaignReplaced(previousSponsor, remainder)`
+is emitted. Anything else reverts `InvalidCampaign`. The 1 MORE minimum and the 1 to 90 day limits
+still apply, and the caller must be the live creator (directly or through
+`MarketFactory.fundCampaign`). A creator tops up by replacing its own campaign with a better one.
+After a takeover the new creator can replace the old creator's campaign; the old creator keeps its
+refund. A successor cannot run a campaign that ends before the current one, so a short campaign
+stays blocked while a long one runs.
+
 Closing or takeover does not redirect the campaign. The existing schedule runs to its end,
-including after settlement, and only a live creator may start a subsequent one.
+including after settlement; stakers can still claim and withdraw, and the sponsor recovers time
+after everyone has left. A new campaign or a replacement needs the market to be Live.
 No keeper or protocol emission allocation is required for the campaign.
 
 ## 9. Closing a market
@@ -429,13 +566,27 @@ claims continue as normal until settlement.
   flagged conditions, to have been flagged for the full period.
 - `emergencyClose(pool)`: timelock or Guardian.
 - `takeOver(pool)` (anyone): only while `Closing` by the creator or for inactivity. The caller locks
-  the current `launchStake`, the previous creator's stake is returned, the caller becomes the
-  creator, the state returns to `Live`, the flags are cleared and deposits reopen.
+  `takeOverStake(pool)` (section 8, "Opening bond"), the previous creator's stake is returned
+  exactly, the caller becomes the creator, the state returns to `Live`, the flags are cleared and
+  deposits reopen. `TakenOver` carries the amount actually locked.
 
 ### 9.2 Registry and pool changes
-- `MarketRegistry`: a `closer` address set by the timelock. `setClosing(pool, bool)` (closer only)
+- `MarketRegistry`: a `closer` address set by the timelock (`setCloser`). `setClosing(pool, bool)`
   sets a per-market flag that the pool's mint-pause check includes, separate from the pauser's own
-  pause. `settleMarket(pool, to, priceOverride)` (closer only) calls `pool.settle`.
+  pause. `settleMarket(pool, to, priceOverride)` calls `pool.settle` and frees the pool's slot.
+- Closer rotation. The registry records the closer that created each pool (`closerOf(pool)`; set
+  only when the creating account is the current closer). That address keeps its `setClosing` and
+  `settleMarket` rights over its own pools after `setCloser` names a new closer; the new closer
+  cannot touch them. A factory that is no longer the closer cannot open markets: every opening
+  path reverts `IMarketRegistry.NotCloser`, so a retired factory cannot open pools it could never
+  close. Before retiring a factory, the timelock should also remove it as a creator
+  (`setCreator(factory, false)`).
+- Pools made by a creator that is not the closer have no recorded closer (`closerOf` returns 0).
+  The current closer can close and settle them, and the timelock can call `settleMarket` on them
+  directly, with any `to` and any `priceOverride`. That adds no power the timelock did not have
+  (it could already make itself the closer), and pools with a recorded closer are excluded. Only
+  the 24-hour delay and the Guardian's veto protect it. Settle into the `SettlementVault` with
+  `priceOverride` 0 unless the feed is broken. So no pool can hold a slot with no way to remove it.
 - `LeveragePool.settle(address to, uint256 priceOverride)`: registry only, once. It accrues funding a
   last time; takes the price (`priceOverride` if non-zero, otherwise the guarded price no older than
   the mint age limit); records collateral `C`, reserve `U`, sUSD supply `S`, xSTOCK supply `X`; sets
@@ -444,8 +595,8 @@ claims continue as normal until settlement.
 - After settlement every mint, redeem, pair redeem, retire, donate and rebalance on the pool reverts
   `MarketSettled`. `accrue()` and `pokePrice()` do nothing and do not revert, so the StabilityPool
   keeps working: stakers can still withdraw their sUSD and claim what they have earned.
-- `LeveragePool` must stay under the 24,576-byte limit. Raise the limit in `Sizes.t.sol` to 24,500
-  if needed and report the size.
+- `LeveragePool` must stay under the 24,576-byte limit. `test/unit/Build.t.sol` holds it to
+  24,500 bytes (24,420 today).
 
 ### 9.3 Settlement (`MarketFactory.settle` and `contracts/src/periphery/SettlementVault.sol`)
 - `settle(pool)` (anyone): `Closing` and the notice has passed. Calls
@@ -513,7 +664,9 @@ Set public addresses `MORE_FOUNDER_A` and `MORE_FOUNDER_B` before deploying the 
 implementation. Neither defaults to the deployer. Using the same multisig in both fields sends both
 grants and both compensation shares to that wallet. Its signers must manage any subsequent division.
 Configure the protocol pauser and operating recipient separately with `MORE_MULTISIG` and
-`MORE_FEE_RECIPIENT`. Verify all addresses before accepting presale funds.
+`MORE_FEE_RECIPIENT` (a broadcast requires both, section 16). Verify all addresses before accepting
+presale funds. The vault's `description()` names both founder addresses and the vesting contract
+(section 4.5).
 
 At distribution, the vault creates a standalone FounderVesting contract with fixed recipients.
 For the 1 billion default, each receives a grant of 50 million. The cliff ends after 365 days,
@@ -525,12 +678,27 @@ recipient. The two slots track withdrawals independently even for a shared multi
 Compensation is off by default. After reviewing expenses, the timelock can call
 `RevenueDistributor.setBudget(stock, limitEach, expires)` for a maximum 90-day period.
 The cap uses raw bStock units per founder per approval. A new approval replaces the remaining cap.
-A zero cap stops accrual. While active, each slot accrues up to 5% of eligible platform fees,
-leaving 20% for operations with the default split and a third-party creator. Unused portions
-remain treasury revenue. Expiration does not erase earned balances. Anyone may call
-`payFounders(stock)` to settle both slots to the fixed recipients. Their transfers are atomic.
-Creator commissions follow separate eligibility rules. Designate protocol-funded wallets
-with `setPlatformCreator` before opening their markets.
+A zero cap stops accrual. Unused portions remain treasury revenue. Expiration does not erase
+earned balances.
+
+Rate cap, fixed in code: on every eligible trade each founder accrues at most 1/20 (5%) of the
+allocation base, which is never more than MORE's eligible platform fee. In a market with a
+configured creator fee the base is that fee less the creator commission and any membership
+rebate. In a standard market the commission is embedded in the split, so the base is the eligible
+fee less only the (scaled) rebate; the creator's 30% is not subtracted. Example: an eligible fee of
+0.01 stock gives 0.0005 stock to each founder, leaving 20% for operations with the default split
+and a third-party creator. Accrual is further limited by the approved budget and stops at expiry.
+**Approvals are renewable: the timelock may approve a new 90-day budget any number of times, and
+there is no end date for founder pay in code.**
+
+Each founder's accrued pay is tracked separately: `founderDue(stock, slot)`, slot 0 = founder A,
+slot 1 = founder B. Anyone may call `payFounder(stock, slot)` to pay one founder at its fixed
+address, so a recipient the stock refuses never blocks the other. `payFounders(stock)` pays every
+slot that has something due and reverts if either transfer fails or nothing is due. Each payment
+emits `CompensationPaid(stock, slot, recipient, amount)`. A founder address that the stock refuses
+for good keeps its `founderDue` in the distributor: the distributor copies both addresses from
+the CoinVault at construction, they cannot change, and there is no redirect. Creator commissions follow separate eligibility rules. Designate protocol-funded
+wallets with `setPlatformCreator` before opening their markets.
 
 ## Market revenue sharing
 
@@ -542,7 +710,7 @@ At the default rates a trade on 10,000 bStock pays 40 bStock in total.
 | Destination | bStock | Rule |
 | --- | ---: | --- |
 | Stability Pool | 30 | If empty, MORE retains all 30 outside the split |
-| Market creator | 3 | Only while Live, paid in bStock |
+| Market creator | 3 | While Live, and while closing at the creator's own request; paid in bStock. Closing for cause: goes to the protocol reserve |
 | MORE buyback budget | 3 | Accumulate by stock until conversion |
 | MORE treasury | 3 | With a fully funded compensation budget, 2 go to operations and 0.5 to each founder |
 | Protocol reserve | 1 | Held in the original bStock |
@@ -558,21 +726,85 @@ which reports the staker and **retained** treasury amounts.
 ### Creator payments and controls
 
 `RevenueDistributor` includes the CreatorRewards and ProtocolReserve accounting modules.
-For each stock its balance must cover `outstanding + reserve + pendingBuyback + 2 × dueEach`.
-No swap or payment to an individual creator runs inside a trade.
+For each stock its balance must cover
+`outstanding + reserve + pendingBuyback + founderDue(stock, 0) + founderDue(stock, 1)`
+(exact equality in the tests). No swap or payment to an individual creator runs inside a trade.
 
 - Creators call `claim(stock)` from their own wallet. My Positions groups commissions by stock
   across the Mini App's displayed markets (50 registry entries per page). The contract also accepts
   direct claims for stocks outside that list. Prior commissions survive takeover and settlement.
-- During Closing the commission returns to MORE. The successor earns future commissions after
-  takeover. The treasury recipient and accounts marked by `setPlatformCreator` earn no commission.
-  The initial MORE multisig is marked at deployment. Update the list explicitly after wallet changes.
+- The creator's share is credited while the market is Live and while it is closing at its
+  creator's own request (close reason `Creator`), until takeover or settlement. While it closes
+  for cause (`Inactive`, `Broken` or `Emergency`, including a creator close later tightened to one
+  of these), the creator's share goes to that stock's risk reserve: `Allocated` then reports a
+  commission of 0 and its `risk` figure includes that share. The successor earns future
+  commissions after takeover. The treasury recipient and accounts marked by `setPlatformCreator`
+  earn no commission in any state; their share stays with MORE. The initial MORE multisig is
+  marked at deployment. Update the list explicitly after wallet changes.
 - Timelock-only `setSplit(creator, buyback, risk)` uses basis points of the platform fee.
   Caps are 4,000, 5,000 and 3,000 respectively, with a combined maximum of 9,000.
   Changes only affect future trades. These caps are engineering defaults for review.
-- The timelock can draw only the stock's booked reserve with
-  `drawReserve(stock, recipient, amount, incident)`. Use a nonzero incident reference and
-  publish the loss assessment with the proposal. No automatic insurance payout is implied.
+- Reserve draws, see "Drawing the reserve" below. No automatic insurance payout is implied.
+- Timelock-only `sweepCoin()` sends MORE held above everything the distributor owes in MORE
+  (`totalMembership`, plus any coin-denominated ledger entries) to `Treasury.feeRecipient`, and
+  emits `CoinSwept`. It reverts `NothingToSweep` when there is no excess. Staked MORE leaves only
+  through `unstakeMore`.
+
+### Drawing the reserve
+
+The timelock can draw only the stock's booked reserve, and only into a registry `LeveragePool` of
+the same stock that is not settled: `drawReserve(stock, pool, amount, incident, mark)`. The stock
+enters through `LeveragePool.donateCollateral` (event `CollateralDonated`) and raises the value
+behind that pool's xSTOCK and sUSD holders. Nobody can receive the reserve directly, and a settled
+market cannot receive it (`SettlementVault` has no donation entry point). `incident` must be a
+non-zero reference to the published loss assessment. `ReserveDrawn(stock, recipient, amount,
+incident)` names the pool as `recipient`.
+
+A donation goes pro rata to whoever holds the pool's xSTOCK when the call runs. The timelock call
+is public for its whole delay, so without a guard anyone could mint just before it runs and redeem
+just after. A draw therefore needs proof that nobody could mint into the pool after it was
+scheduled:
+
+1. The pauser, the timelock or the Guardian pauses the pool's mints at the registry:
+   `setMarketMintPaused(pool, true)`, or the stock or global flag. The closing flag does not count,
+   because anyone can lift it through `MarketFactory.takeOver`.
+2. Anyone calls `markPaused(pool)`. It stores a mark id that mixes in the parent block hash and a
+   counter, so it cannot be known before the block it is stored in, and the time. Read the id from
+   `PauseMarked` or `pauseMark(pool)`. A second call returns the stored id; nobody can move a mark.
+3. The timelock schedules `drawReserve(stock, pool, amount, incident, id)`.
+4. After the delay the call runs only if the same mark is still stored, it is at least
+   max(timelock minimum delay, 1 day) old (`MarkTooYoung(readyAt)` otherwise), and one of the three
+   pause flags still covers the pool (`NotPaused` otherwise). The draw uses up the mark (emits
+   `PauseMarkCleared`).
+5. Unpause, and call `clearMark(pool)` if a mark is left.
+
+Anyone may call `clearMark(pool)` as soon as no pause flag covers the pool (`StillPaused` while one
+does), and every draw scheduled against that mark then fails (`BadMark`). A second draw needs a
+new mark and a new full delay. Holders can still redeem while mints are paused; they leave without
+the donation. The pause stops minting only: xSTOCK can still change hands, and whoever holds it at
+execution receives the donation.
+
+Remaining trust assumptions:
+- The pauser or the Guardian could lift and re-apply a mint pause in one atomic multisig batch
+  without anyone calling `clearMark`, which opens an entry window the contract cannot see. They are
+  trusted roles. Operating rule: never lift a pause on a pool with a pending draw, or cancel the
+  draw if you do.
+- A proposer could schedule a draw and mark the pool in the same block, because the parent hash is
+  already known then. Only a same-block front-run could use this, and only if the steps are done in
+  the wrong order. The Guardian can cancel such an operation.
+- The pause transaction itself can be front-run in the public mempool by someone who guesses a draw
+  will follow. Send pause transactions privately where possible.
+- A draw keeps the pool's mints paused for at least the timelock delay (24 h). Prefer the market
+  flag to limit the impact.
+- Paying the actual victims of an incident, rather than the holders at execution, would need a
+  separate claim contract. That is not built.
+
+**Releasing a stranded reserve.** When the registry has no unsettled pool of a stock, no market can
+receive a draw. `releaseReserve(stock, reason)` (timelock only) then sends all of that stock's
+reserve to `Treasury.feeRecipient` and emits `ReserveReleased(stock, recipient, amount, reason)`.
+It reverts `MarketsOpen(count)` while `registry.activeCount(stock)` is not zero, checked at
+execution, so a market opened after scheduling blocks it. `reason` must be non-zero. There is no
+partial release.
 
 ### Setup and buyback operations
 
@@ -583,17 +815,94 @@ No swap or payment to an individual creator runs inside a trade.
 2. Check the factory, vault, stock routes and operator addresses. Include
    `Treasury.setRevenueDistributor(distributor)` in the timelock batch before opening markets.
    Set the Mini App's more-revenue address in the manifest and Component.tsx. Zero disables
-   new allocations. Convert pending stock before rotation because the vault accepts new buyback
-   funding only from the active distributor. Past claims and reserves stay in the original contract.
+   new allocations. A retired distributor's pauser or Guardian can still `convert` its pending
+   stock after a rotation, because `CoinVault.fundBuyback` accepts BNB from any sender. Past
+   claims, reserves and founder dues stay in the original contract and stay claimable there.
 3. Use direct PancakeSwap V2 stock/WBNB liquidity or configure one bridge with timelocked
    `setIntermediate(stock, mid)`. Confirm sufficient liquidity for each stock. The testnet mock
    stock does not automatically have a live pair. The treasury pauser or Guardian batches
    `convert(stock, amount, minBnb, deadline)` using a fresh quote and a nonzero minimum in wei.
    The contract checks actual BNB received and exact stock spent. Failed conversions roll back.
-4. `CoinVault.fundBuyback` credits all converted BNB to `marketBudget`. The operator calls
+4. `CoinVault.fundBuyback` credits all converted BNB to `marketBudget`. It is open to any sender
+   (a donation) and reverts `ZeroAmount` on zero value. It credits `marketBudget` and
+   `marketBuybackBnb` only; this BNB is never booked or split as tax, and `rescue` cannot take it.
+   `marketBuybackBnb` therefore counts converted market fees plus any donations. The
+   `UnauthorizedDistributor` error stays in `ICoinVault` but is no longer raised. The operator calls
    `buybackMarket(bnbIn, minCoinOut)` to send the actual MORE purchased to 0xdead. The vault
    measures the received balance and the dead-address increase. This burns tokens by sending them to 0xdead
    while ERC-20 totalSupply stays unchanged. `retired` records the cumulative token amount.
    The separate `buyback(bnbIn, minCoinOut)` spends only the tax budget and replenishes staking
    rewards. Both routes share one cooldown and maximum. Conversion and purchases require
    operator transactions.
+
+## 11. Market branding (`contracts/src/periphery/MarketBranding.sol`)
+
+An optional presentation a market's creator publishes for its market: a display name, logo,
+banner, description, strategy text (IPFS CIDs), up to four links and a self-declared risk level.
+Everything in it is a claim by the creator; it changes nothing about how the market works. One
+contract per chain, tied to one `MarketFactory`; it holds no funds and its only outside call is
+`MarketFactory.marketInfo(pool)`. No market path reads it. Constructor:
+`(timelock, guardian, pauser, factory)`. Only the pool's current factory creator may publish
+(`setBranding`, not after settlement) or clear (`clearBranding`). The moderator, pauser, timelock
+or Guardian can hide a record; only the moderator or the timelock can unhide it. No moderator is
+appointed at deployment. Interfaces show a record only when `current` is true and `hidden` is
+false, and always show the protocol facts next to it. Rules, limits, gas and rendering
+requirements: [BRANDING.md](BRANDING.md). Runtime size 9,614 bytes. Not deployed.
+
+## 12. Creator directory (`contracts/src/periphery/CreatorDirectory.sol`)
+
+Creator profiles (username, avatar, bio), a verified badge granted only by an appointed verifier,
+and market and creator statistics posted by a reporter account. Constructor:
+`(timelock, guardian, pauser)`; verifier, moderator and reporter start at zero. The directory holds
+no funds, makes no external calls, and no market path (open, trade, stake, close, takeover, settle,
+pause) reads it. The statistics are reported, not proven on-chain: the contract checks only that a
+report is in order and internally consistent (`BadReport` otherwise, at most `MAX_BATCH` = 100
+entries per call). Rules, roles, the statistics definitions (version 1) and the trust statement:
+[PROFILES.md](PROFILES.md). Runtime size 14,991 bytes. Not deployed.
+
+## 13. Keeper (`keeper/`)
+
+An off-chain loop, run as a primary and a delayed backup, that only simulates and submits
+permissionless calls: `rebalance()` on eligible registry pools, and `drip()` and `cycle()` on the
+CoinVault. It needs no role and must never hold one. It simulates and estimates gas before every
+send, and sends nothing unless live mode is set explicitly. It skips a drip that would move
+nothing (no listed market, all settled, or less than 0.001 sUSD staked in every live listed
+market) and never rebalances a market in its closing notice. Settings, safety model, gas figures
+and logs: [keeper/README.md](../keeper/README.md). The keeper does not yet use
+`registry.activePools`; it walks the registry list.
+
+## 14. Indexer (`indexer/`)
+
+An off-chain program that reads market events and hourly value samples, computes the statistics
+of PROFILES.md ("Statistics definitions, version 1"), writes `leaderboard.json` and can post the
+figures to `CreatorDirectory.reportPools` and `reportCreators` as the directory's reporter. It
+simulates by default and sends only in live mode with a key and gas caps. It needs an
+archive-capable RPC for back-fills. It does not index StabilityPool events (campaigns included).
+How it applies the definitions, settings and outstanding dependencies:
+[indexer/README.md](../indexer/README.md).
+
+## 15. Price feeds (not wired)
+
+`MedianFeed`, `ResilientFeed` and `PythFeedAdapter` in `contracts/src/oracles/` are built and
+tested but not wired into any market, and no deploy script deploys them. How they behave and what
+must be done before wiring them: [ORACLES.md](ORACLES.md).
+
+## 16. Deploy scripts
+
+- `script/DeployTestnetV2.s.sol` (BSC testnet only) deploys the core, `MoreGateway`,
+  `SettlementVault`, `CreatorDirectory` and the coin factories. It refuses `--broadcast` (and a
+  resumed broadcast) unless `MORE_ALLOW_BROADCAST=true`. `MORE_FOUNDER_A` and `MORE_FOUNDER_B` are
+  always required. A broadcast also requires `MORE_MULTISIG` and `MORE_FEE_RECIPIENT`, each set
+  explicitly to a non-zero address; it never falls back to the deployer. A dry run without them
+  uses the sender as the multisig and the multisig as the fee recipient, and logs a warning for
+  each. Naming the deployer explicitly is allowed and logs a warning.
+- `script/DeployRevenue.s.sol` (BSC testnet only, after the coin launch and the `MarketFactory`)
+  deploys `RevenueDistributor` and `MarketBranding`, and prints the timelock payload for
+  `Treasury.setRevenueDistributor`. It also refuses a broadcast or resumed broadcast unless
+  `MORE_ALLOW_BROADCAST=true`. Both contracts take the Treasury's timelock, Guardian and pauser.
+- Both new periphery contracts are deployed with no role appointed: `CreatorDirectory` with no
+  verifier, moderator or reporter, `MarketBranding` with no moderator. The timelock appoints them
+  later. Reserve the protocol's own usernames right after deploying the directory.
+- `script/standard-input.sh` writes Flap's verification inputs. It covers `CreatorDirectory` and
+  `MarketBranding`, and skips `MarketFactory`, `RevenueDistributor` and `MarketBranding` when the run
+  file has no address for them; pass a later run file once they exist.

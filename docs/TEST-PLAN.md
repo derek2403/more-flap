@@ -7,6 +7,12 @@ MarketRouter). Every function, error and number here is the one in those two spe
 change, this plan changes with them. Flap names (Portal, token, tax processor, base contracts) are as
 in `research/flap-pool-launch.md` and `contracts/src/flap/`.
 
+Note (2026-12-22): this plan describes the version 1 tests. On the V2 branch the V1 Flap-side tests
+are kept uncompiled in `contracts/reference-v1/test/`, the size checks are `test/unit/Build.t.sol`
+(EIP-170 limit 24,576 bytes, `LeveragePool` 24,500) and `test/unit/core/Sizes.t.sol`, and the fork
+suites are `test/fork/PlatformCoin.fork.t.sol` and `test/fork/Oracles.BSC.fork.t.sol`. The V2 test
+requirements are in `SPEC-V2.md` sections 6 and 9.4.
+
 ---
 
 ## 1. Layout, tools and how to run

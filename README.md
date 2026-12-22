@@ -15,7 +15,9 @@ without a Flap launch:
   staking rewards, 10% each to liquidity and presale and 5% per founder with four-year vesting.
   Tax buybacks refill rewards. Market fees fund buyback and burn via 0xdead. Reported total supply stays unchanged.
 - **Open a market by staking.** Anyone who locks the coin at `MarketFactory` opens a market on a whitelisted stock
-  and setting, live in the same transaction. The stake comes back when the market closes or is taken over.
+  and setting, live in the same transaction. A stock holds at most 16 unsettled markets, and the bond grows by
+  25% of the launch stake for each one already open ([opening bond](docs/SPEC-V2.md#opening-bond)). The bond
+  comes back, exactly, when the market is settled or taken over.
 - **Competing markets.** Multiple pools can share a stock and leverage range. Creators set two
   triggers and a conservative, balanced or aggressive target. Advanced mode sets how far to move
   across the range after a trigger. The [primary and backup keeper](keeper/README.md) can submit eligible trades.
@@ -36,16 +38,27 @@ without a Flap launch:
   close; after the notice the pool settles into `SettlementVault`, where sUSD and xSTOCK holders claim fixed
   shares forever.
 - **Gateway and lens.** `MoreGateway` handles trading approvals; `MarketLens` gives the app one-call views.
+- **Branding and profiles.** `MarketBranding` stores a creator's optional market name, images, links and declared
+  risk ([docs/BRANDING.md](docs/BRANDING.md)). `CreatorDirectory` stores creator profiles, a verified badge and
+  statistics that the indexer reports ([docs/PROFILES.md](docs/PROFILES.md)). Neither affects how a market works.
+- **Keeper and indexer.** [`keeper/`](keeper/README.md) submits permissionless rebalances, reward drips and tax
+  cycles. [`indexer/`](indexer/README.md) computes creator and market statistics and can report them to the
+  directory. Both simulate by default.
+- **Price feeds.** `MedianFeed`, `ResilientFeed` and `PythFeedAdapter` are built and tested but not wired into any
+  market ([docs/ORACLES.md](docs/ORACLES.md)).
 
 The [interactive fee calculator](docs/more-fees.html) models standard markets and compares founder budgets, trading costs and burns. Open the HTML file locally.
 
 The design is in [docs/SPEC-V2.md](docs/SPEC-V2.md). The earlier core rules are in
 [docs/SPEC-CORE.md](docs/SPEC-CORE.md).
 
-V2 is under development. Run `forge test --no-match-path "test/fork/*"` in contracts for local tests.
+V2 is under development. Run `forge test --offline --no-match-path 'test/fork/*'` in contracts for local tests,
+and `npm test` in `keeper/` and in `indexer/` (after `npm ci --ignore-scripts`). Results on 2026-12-22: 993
+unit, fuzz and invariant contract tests in 77 suites pass, 17 fork tests in 2 suites pass
+(`Oracles.BSC.fork.t.sol`, `PlatformCoin.fork.t.sol`), and 29 keeper tests and 45 indexer tests pass.
 The Mini App, launcher and vault sources target V2 and still use placeholder addresses. The revenue
-extension has local mock-router coverage. Live integration and an audit are pending. The testnet scripts
-default to dry runs.
+extension has local mock-router coverage. Nothing in V2 is deployed. Live integration and an audit are
+pending. The testnet scripts default to dry runs.
 
 **Version 1** (one Flap token per market, two-sided escrow) is on `main` and deployed on BSC testnet; its
 addresses are below. Its source is kept, uncompiled, in `contracts/reference-v1/` and is deleted before this
@@ -78,38 +91,46 @@ keeper (mints need a price under 120 s old).
 | --- | --- |
 | `contracts/` | Foundry project (Solidity 0.8.26, `cancun`, optimizer 200 runs). |
 | `contracts/src/core/` | Core market contracts: `LeveragePool`, `StabilityPool`, `DollarToken` (sUSD), `LeverageToken` (xSTOCK), `MarketToken`, `MarketRegistry`, `RiskConfig`, `Treasury`, `MarketLens`, `MoreTypes`, `MoreAuth`. |
-| `contracts/src/libraries/` | `LeverageMath`, `OracleLib`, `PoolSwapLib`, `PriceGuardLib`. The linked libraries keep `LeveragePool` under the size limit. |
-| `contracts/src/launch/` | Flap-side contracts: `MarketLauncherFactory`, `MarketLauncher` (with `LauncherOpen`, `LauncherInfo`, `LaunchMath`), `MarketVaultFactory`, `MarketVault` (with `VaultCycleLib`, `VaultBook`, `MarketVaultInfo`), `FlapConfig`, `MarketRouter`, `CloneAddress` and their interfaces. |
+| `contracts/src/libraries/` | `LeverageMath`, `OracleLib`, `PoolSwapLib`, `PriceGuardLib`, `TradingFees`. The linked libraries keep `LeveragePool` under the size limit. |
+| `contracts/src/coin/` | V2 platform coin: `CoinLauncherFactory`, `CoinLauncher`, `CoinVaultFactory`, `CoinVault` (with `CoinVaultInfo`, `CoinVaultSchema`), `FounderVesting`, `CloneAddress`, `CoinTypes` and their interfaces. |
+| `contracts/src/periphery/` | V2 periphery: `MarketFactory`, `MoreGateway`, `SettlementVault`, `MarketBranding`, `CreatorDirectory` and their interfaces. |
+| `contracts/src/revenue/` | `RevenueDistributor` with its modules `CreatorRewards`, `ProtocolReserve`, `FounderBudget`. |
+| `contracts/src/oracles/` | `MedianFeed`, `ResilientFeed`, `PythFeedAdapter`, `FeedReader`. Not wired into any market ([docs/ORACLES.md](docs/ORACLES.md)). |
 | `contracts/src/interfaces/` | Core interfaces and external ones (Chainlink feed, PancakeSwap routers). |
 | `contracts/src/mocks/` | Testnet mocks: `MockBStock`, `MockFeed`, `MockSwapRouter`. |
-| `contracts/src/flap/` | Flap's base contracts and interfaces, copied unmodified from Flap's official example (commit `29334f6`; test U-X01 hash-checks them). Never edit these files. |
-| `contracts/test/unit/core/`, `contracts/test/unit/flap/` | Unit tests for the core and for the Flap side. |
-| `contracts/test/invariant/` | Invariant tests (`CoreInvariant`, `FlapInvariant`) and the core handler. |
-| `contracts/test/fork/` | Fork tests against the live Flap Portal: testnet (`Launch.BSCTest.fork.t.sol`, FT-01 to FT-31), the mock-asset mainnet subclass (`Launch.BSC.fork.t.sol`) and the real-asset mainnet suites (`MainnetLaunch.BSC.fork.t.sol`, `MainnetRoutes.BSC.fork.t.sol`: real NVDAB, Atlas feed, PancakeSwap V3 routes). |
+| `contracts/src/flap/` | Flap's base contracts and interfaces, copied unmodified from Flap's official example (commit `29334f6`; `test/unit/Build.t.sol` hash-checks them). Never edit these files. |
+| `contracts/reference-v1/` | Version 1 Flap-side sources (`launch/`), deploy script and tests, kept uncompiled for reference; deleted before this branch merges. |
+| `contracts/test/unit/` | Unit and fuzz tests: `core/`, `coin/`, `periphery/`, `oracles/`, `script/`, and `Build.t.sol`. |
+| `contracts/test/invariant/` | Invariant tests (`CoreInvariant`, `LeverageOpenInvariant`, `RevenueInvariant`) and their handlers. |
+| `contracts/test/fork/` | Fork tests: `PlatformCoin.fork.t.sol` (BSC testnet, live Flap Portal) and `Oracles.BSC.fork.t.sol` (BSC mainnet price sources). |
 | `contracts/test/utils/` | Fixtures, the stub Portal, mock routers and tokens used by the tests. |
-| `contracts/script/` | `DeployTestnet.s.sol` (dry run by default) and `standard-input.sh` (verification inputs). |
+| `contracts/script/` | `DeployTestnetV2.s.sol` and `DeployRevenue.s.sol` (dry run by default), `standard-input.sh` (verification inputs). |
 | `contracts/lib/` | Git submodules: forge-std, OpenZeppelin Contracts, Solady. |
-| `flap-ui/miniapp/more/` | Flap Mini App (slug `more`): market lists, open a market, launch escrow, trading, my positions, guide. |
+| `keeper/` | Keeper for permissionless rebalances, reward drips and tax cycles (Node). See [keeper/README.md](keeper/README.md). |
+| `indexer/` | Indexer for creator and market statistics, `leaderboard.json` and reports to `CreatorDirectory` (Node). See [indexer/README.md](indexer/README.md). |
+| `deployments/` | Version 1 testnet deployment record (`97.json`). |
+| `flap-ui/miniapp/more/` | Flap Mini App (slug `more`). |
 | `flap-ui/launcher/` | Launcher UI package `more-launcher/` (shown on a launch's page) and `LauncherABI.json`. |
-| `flap-ui/vault/more-market/` | Vault UI (shown on a market token's page). |
+| `flap-ui/vault/more-market/` | Vault UI. |
 | `flap-ui/scripts/` | ABI generator (`gen-ui-abis.mjs` with `forge-abi.mjs`), the Mini App consistency check and one build script per UI target. |
 | `flap-ui/dist/` | Build output (git-ignored): ZIP packages, e2e and build reports. |
-| `docs/` | Specification, mechanism review, test plan, UI plan and research. See [docs/README.md](docs/README.md). |
+| `docs/` | Specifications, mechanism review, test plan, UI plan and research. See [docs/README.md](docs/README.md). |
 | `docs/BUILD-NOTES.md` | Each decision the build took where the specification was silent or wrong, one dated line each. |
 
 ## Requirements
 
 - [Foundry](https://getfoundry.sh) (`forge`, `cast`). Run every contract command in `contracts/`.
-- Node 22 and Yarn 1.22 for the UI builds.
+- Node 22 and Yarn 1.22 for the UI builds. Node 22 or later for `keeper/`; Node 22.13 or later for `indexer/`
+  (it uses the built-in `node:sqlite`).
 - For the UI builds, a checkout of Flap's official template
   [flap-sh/flap-vault-component-template](https://github.com/flap-sh/flap-vault-component-template) on
   `main`, after `yarn install --frozen-lockfile`. The build scripts never edit it. They work in a
   separate clone or a git worktree, because Flap accepts only packages built from an unmodified official
   checkout.
-- Network access to a BSC testnet RPC for the fork tests (default: the public node).
+- Network access to BSC testnet and BSC mainnet RPCs for the fork tests (default: the public nodes).
 
 ```sh
-git clone --recurse-submodules https://github.com/derek2403/more-flap.git
+git clone --recurse-submodules <repository URL> more-flap
 cd more-flap/contracts
 forge build
 ```
@@ -125,22 +146,25 @@ All commands run in `contracts/`.
 | What | Command |
 | --- | --- |
 | Build, with runtime sizes (limit 24,576 bytes) | `forge build --sizes` |
-| Unit and invariant tests | `forge test --no-match-path "test/fork/*"` |
-| Everything, including the fork suite (needs the RPC) | `forge test` |
-| Stricter fuzz and invariant runs (5,000 fuzz runs, 256 x 64 invariant) | `FOUNDRY_PROFILE=ci forge test` |
-| Fork tests against the live BSC testnet Portal | `FOUNDRY_PROFILE=fork forge test --match-contract LaunchBSCTestForkTest` |
-| Fork tests against BSC mainnet (real assets, then the mock-asset subclass) | `FOUNDRY_PROFILE=fork forge test --match-path "test/fork/Mainnet*" --threads 1`; `FOUNDRY_PROFILE=fork forge test --match-contract '^LaunchBSCForkTest$' --threads 2` |
-| Deployment dry run (simulation only, nothing is sent) | `forge script script/DeployTestnet.s.sol --rpc-url bsc_testnet --sender <address>` |
+| Unit, fuzz and invariant tests (993 tests in 77 suites on 2026-12-22) | `forge test --offline --no-match-path 'test/fork/*'` |
+| Stricter fuzz and invariant runs (5,000 fuzz runs, 256 x 64 invariant) | `FOUNDRY_PROFILE=ci forge test --no-match-path 'test/fork/*'` |
+| Fork tests (17 tests in 2 suites: the platform coin on the live BSC testnet Portal, price sources on BSC mainnet) | `FOUNDRY_PROFILE=fork forge test --match-path 'test/fork/*'` |
+| Deployment dry run (simulation only, nothing is sent) | `forge script script/DeployTestnetV2.s.sol --rpc-url bsc_testnet --sender <address>` |
+| Revenue distributor and branding, after the coin launch and the factory (dry run) | `forge script script/DeployRevenue.s.sol --rpc-url bsc_testnet --sender <address>` |
 | Verification inputs from a deployment run | `./script/standard-input.sh 97` |
 
 - The fork suites read `BSC_TESTNET_RPC_URL` (default: `https://bsc-testnet-rpc.publicnode.com`) and
   `BSC_RPC_URL` (default: `https://bsc-rpc.publicnode.com`). They are skipped when `SKIP_FORK=true` or
   when the fork cannot be created, so check the skipped count. Public nodes reset connections under
-  parallel load: use few threads. A pruning node can fail the long FT-24 with `missing trie node`.
-- `DeployTestnet.s.sol` refuses `--broadcast` unless `MORE_ALLOW_BROADCAST=true` is set. Optional:
-  `MORE_MULTISIG`, `MORE_FEE_RECIPIENT`.
-- `FlapBuild.t.sol` and `Sizes.t.sol` fail if any runtime goes above 24,000 bytes. `LeveragePool`
-  (23,879 bytes) and `MarketLauncherFactory` (23,267 bytes) are the closest.
+  parallel load: use few threads. The oracle fork tests depend on live chain state (see
+  [docs/ORACLES.md](docs/ORACLES.md)).
+- Both deploy scripts refuse `--broadcast` unless `MORE_ALLOW_BROADCAST=true` is set.
+  `DeployTestnetV2.s.sol` always needs `MORE_FOUNDER_A` and `MORE_FOUNDER_B`; a broadcast also needs
+  `MORE_MULTISIG` and `MORE_FEE_RECIPIENT` set explicitly (a dry run falls back to the sender and warns).
+- `test/unit/Build.t.sol` fails if a deployable contract's runtime goes above 24,576 bytes, or
+  `LeveragePool`'s above 24,500; `test/unit/core/Sizes.t.sol` holds the other core contracts it lists
+  under 24,000. On 2026-12-22 `LeveragePool` (24,420 bytes) and `MarketFactory` (24,287 bytes) are the
+  closest to the limit.
 
 ## UIs: generate ABIs, check, test and package
 
@@ -174,7 +198,19 @@ of them is missing from the compiled ABI. Every build script below runs `gen-ui-
 - Outputs go to `flap-ui/dist/`: `more-launcher-launcher.zip`, `more.zip`, `more-market.zip` and their
   reports. See [flap-ui/README.md](flap-ui/README.md).
 
-## Latest results (2026-12-10, sUSD mint fee and UI verification run)
+## Latest results, version 2 (2026-12-22)
+
+| Check | Result |
+| --- | --- |
+| `forge build --offline --sizes` | compiles; every runtime under 24,576 bytes (closest: `LeveragePool` 24,420, `MarketFactory` 24,287) |
+| `forge test --offline --no-match-path 'test/fork/*'` (default profile) | 77 suites, 993 passed, 0 failed, 0 skipped |
+| `FOUNDRY_PROFILE=fork forge test --match-path 'test/fork/*'` (public RPCs) | 2 suites, 17 passed, 0 failed, 0 skipped |
+| `keeper/`: `npm test` | 29 passed, 0 failed |
+| `indexer/`: `npm test` | 45 passed, 0 failed, 0 skipped (includes the end-to-end test against the compiled `CreatorDirectory` on a local anvil node) |
+
+## Version 1 results (2026-12-10, sUSD mint fee and UI verification run)
+
+These figures describe version 1 and are kept for the record.
 
 | Check | Result |
 | --- | --- |
@@ -195,7 +231,7 @@ against deployed contracts.
 
 ## Flap audit-and-launch checklist
 
-Flap's process, from the Flap team and Flap's docs ([docs/research/flap-pool-launch.md](docs/research/flap-pool-launch.md)
+This checklist was written for version 1 and has not been updated for version 2. Flap's process, from the Flap team and Flap's docs ([docs/research/flap-pool-launch.md](docs/research/flap-pool-launch.md)
 §11, SPEC-FLAP §15.3 and §16, TEST-PLAN §8). Status as of 2026-12-10.
 
 | Step | What Flap asks | Status |

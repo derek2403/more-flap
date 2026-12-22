@@ -211,5 +211,6 @@ Creator records:
 - **Moderator:** who moderates and under what written policy. Until one is appointed, only the pauser, the
   timelock and the Guardian can hide, and only the timelock can unhide.
 - **Reserved names:** the initial list, to be reserved at deployment.
-- **Deployment:** the directory is not yet in any deploy script, and its address is a placeholder in the user
-  interfaces.
+- **Deployment:** `contracts/script/DeployTestnetV2.s.sol` deploys the directory (BSC testnet, dry run by
+  default) with no verifier, moderator or reporter. It is not deployed yet, and its address is a placeholder
+  in the user interfaces.

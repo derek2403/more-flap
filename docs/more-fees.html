@@ -44,7 +44,7 @@ const usd=x=>x.toLocaleString('en-US',{style:'currency',currency:'USD'});
 function update(){
  const d=Math.min(num('days'),30),v=num('volume'),base=v*30*.001,s=base*num('rate')/10,c=base*.3*num('creator'),b=base*.3,r=base*.1,cap=num('cap')*num('price'),f=Math.min(cap,v*d*.00005),ops=base-c-b-r-2*f;
  el('headline').textContent=usd(f)+' per founder in 30 days';
- el('split').innerHTML=[['sUSD stakers',s],['Market creator',c],['Buyback and burn',b],['Platform operations',ops],['Risk reserve',r],['You',f],['Derek',f]].map(([name,x])=>{
+ el('split').innerHTML=[['sUSD stakers',s],['Market creator',c],['Buyback and burn',b],['Platform operations',ops],['Risk reserve',r],['Founder A',f],['Founder B',f]].map(([name,x])=>{
  const pct=100*x/(base+s||1);return '<tr><td>'+name+'<div class="bar" style="width:'+pct+'%"></div></td><td>'+pct.toFixed(2)+'%</td><td>'+usd(x)+'</td></tr>'}).join('');
  el('capnote').textContent=(!d||!cap)?'Founder accrual is off.':('Each remaining cap is worth '+usd(cap)+' at this price. '+(v&&cap<=v*d*.00005?'The cap is reached after '+(cap/(v*.00005)).toFixed(2)+' days.':'The cap does not bind during the modeled approval window.'));
  const a=num('capital'),n=a*num('lev'),rate=(num('rate')+10)/10000;
