@@ -1,7 +1,7 @@
 # Market branding
 
 Contract: `contracts/src/periphery/MarketBranding.sol`, interface `contracts/src/periphery/interfaces/IMarketBranding.sol`,
-tests `contracts/test/unit/periphery/MarketBranding.t.sol`. This is the on-chain part of item C ("custom market names and
+tests `contracts/test/unit/periphery/MarketBranding.t.sol` and `contracts/test/unit/periphery/MarketBrandingReview.t.sol`. This is the on-chain part of item C ("custom market names and
 branding") in `TO DO.md`. The Mini App part is separate work.
 
 Status: written and tested. Not deployed, no address yet, and not yet listed in the Mini App manifest.
@@ -14,7 +14,7 @@ creator.** None of it changes how the market works, what its tokens are called o
 about it. The contract holds no funds. Its only outside call is a read of `MarketFactory.marketInfo(pool)`.
 
 One deployment per chain, tied to one `MarketFactory` (fixed at deployment). Only markets opened through that factory can
-have branding.
+have branding. A new factory needs a new branding contract; markets of the old factory keep their records here.
 
 ## What is stored
 
@@ -151,9 +151,12 @@ from the record:
 Branding must be labelled "provided by the creator" and kept visually apart from these facts. The declared risk level is
 the creator's own opinion and must never be presented as a protocol rating.
 
-Rendering: the name as plain text; description and strategy fetched by CID and shown as plain text (never as HTML or
+Rendering: the name as plain text inside a direction-isolated element (for example `<bdi>` or `dir="auto"` with
+`unicode-bidi: isolate`), because right-to-left letters are allowed and could otherwise reorder the protocol facts
+shown next to the name; description and strategy fetched by CID and shown as plain text (never as HTML or
 Markdown that can run or load anything); logo and banner as images through the Flap SDK's IPFS image component; links
-through the SDK's external-link component, never as raw anchors. Missing, slow or failing media fall back
+through the SDK's external-link component, never as raw anchors, with the link's host shown (the contract accepts
+`@`, so `https://trusted.example@other.example` is a valid link that leads to `other.example`). Missing, slow or failing media fall back
 to the generated label and a neutral placeholder.
 
 ## Moderation, and what cannot be taken down

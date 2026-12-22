@@ -2,7 +2,7 @@
 
 Contract: `contracts/src/periphery/CreatorDirectory.sol`, implementing
 `contracts/src/periphery/interfaces/ICreatorDirectory.sol`. Tests:
-`contracts/test/unit/periphery/CreatorDirectory.t.sol`.
+`contracts/test/unit/periphery/CreatorDirectory.t.sol` and `contracts/test/unit/periphery/CreatorDirectoryReview.t.sol`.
 
 The directory stores three things:
 
@@ -62,6 +62,8 @@ unconfigured or wrong, every market still works exactly the same.
 
 - The moderator, the pauser, the timelock or the Guardian can hide a profile. Only the moderator or the timelock
   can unhide one. The timelock path also requires the Guardian's veto to be intact.
+- While no moderator is appointed (or after it is set back to zero), nobody acts as moderator: a call from the zero
+  address is refused for hiding and unhiding alike.
 - An account can be hidden before it has a profile.
 - A user interface must not show a hidden profile's username, avatar, bio or badge. It still shows the wallet
   address and the protocol's own facts about that wallet's markets.
@@ -182,6 +184,11 @@ Creator records:
   is safe, including `type(uint256).max`.
 - The leaderboard must also include current operators found in the registry. An operator that has neither a
   profile nor reported statistics is not in this list.
+- Anyone can add entries: each new wallet that sets a profile adds one, and clearing frees the name for the next
+  wallet without removing the entry. The cheapest entry (a username with no avatar or bio) costs about 175,000 gas
+  of execution (measured in `CreatorDirectoryReview.t.sol`), so a large number of empty entries is cheap to create.
+  An interface that loads the list with an upper bound must not let such entries push real creators out: rank the
+  accounts that have reported statistics (`asOf` non-zero) and the registry's operators first.
 
 ## Outstanding dependencies
 
