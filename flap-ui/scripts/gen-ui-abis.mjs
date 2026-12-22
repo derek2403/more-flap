@@ -110,7 +110,8 @@ const MINIAPP = [
       { id: "listed-stock", resolver: "stockAt" },
     ] },
   { id: "more-registry", name: "registry", src: REGISTRY, doc: "MarketRegistry (fixed root `more-registry`): the list of markets.",
-    read: ["marketCount", "poolAt", "poolOf", "tradeFee", "creatorFee"],
+    // activeCount and MAX_ACTIVE: unsettled markets per stock and their cap, for the "this stock is full" state on /create.
+    read: ["marketCount", "poolAt", "poolOf", "tradeFee", "creatorFee", "activeCount", "MAX_ACTIVE"],
     resolved: [
       { id: "stability-pool", resolver: "stabilityPoolOf", name: "stabilityPool", src: STABILITY,
         doc: "StabilityPool of a market, reached through the `stability-pool` resolver (`stabilityPoolOf(address pool)`).",
@@ -123,7 +124,8 @@ const MINIAPP = [
   { id: "more-market-factory", name: "marketFactory", src: MARKET_FACTORY,
     doc: "MarketFactory (fixed root `more-market-factory`): opens markets for the platform coin and closes and settles them.",
     allow: ["createRange", "fundCampaign", "changeFees", "applyFee", "requestClose", "flag", "unflag", "closeInactive", "closeBroken", "takeOver", "settle", "withdrawOwed"],
-    read: ["coin", "launchStake", "closeNotice", "brokenNotice", "inactiveValueUsd", "inactivePeriod", "staleFeedPeriod",
+    // stakeFor / takeOverStake: the growing bond the factory pulls (never the flat launchStake).
+    read: ["coin", "stakeFor", "takeOverStake", "closeNotice", "brokenNotice", "inactiveValueUsd", "inactivePeriod", "staleFeedPeriod",
       "underbackedPeriod", "marketInfo", "lastCreated", "closeStatus", "owed", "openingInfo", "feeNotice", "pendingStaker"],
     resolved: [{ id: "market-coin", resolver: "coin" }] },
   { id: "more-revenue", name: "revenue", src: REVENUE,
@@ -137,7 +139,8 @@ const MINIAPP = [
     ] },
   { id: "more-branding", name: "branding", src: BRANDING,
     doc: "MarketBranding (fixed root `more-branding`): optional creator-provided name, images, texts, links and risk level of a market.",
-    allow: ["setBranding", "clearBranding"], read: ["factory", "brandingOf", "brandingsOf"] },
+    // validate: the contract's own check of a draft, run before any text is uploaded.
+    allow: ["setBranding", "clearBranding"], read: ["factory", "brandingOf", "brandingsOf", "validate"] },
   { id: "more-directory", name: "directory", src: DIRECTORY,
     doc: "CreatorDirectory (fixed root `more-directory`): wallet profiles, the verified badge and the statistics the MORE indexer reports.",
     allow: ["setProfile", "clearProfile"],
@@ -151,7 +154,7 @@ const MINIAPP = [
     allow: ["claim"], read: ["settlementOf", "quoteClaim"] },
   { id: "more-lens", name: "lens", src: LENS, doc: "MarketLens (fixed root `more-lens`): market and account views and quotes at the latest price.",
     read: ["marketView", "accountView", "depositStatus", "quoteLeverageAfterMintLeverage", "quoteLeverageAfterMintDollar",
-      "quoteMintDollar", "quoteRedeemDollar", "quoteMintLeverage", "quoteRedeemLeverage", "quoteRedeemPair"] },
+      "quoteMintDollar", "quoteRedeemDollar", "quoteMintLeverage", "quoteRedeemLeverage", "quoteRedeemPair", "feeNoticeStatus"] },
   { id: "more-coin-launcher-factory", name: "coinFactory", src: COIN_FACTORY,
     doc: "CoinLauncherFactory (fixed root `more-coin-launcher-factory`): the platform coin and its launcher.",
     read: ["coin", "launcher"],

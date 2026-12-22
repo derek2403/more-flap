@@ -115,7 +115,9 @@
         "function poolAt(uint256 i) view returns (address)",
         "function poolOf(address marketContract) view returns (address)",
         "function tradeFee(address pool, bool mint) view returns (uint16 staker, uint16 other)",
-        "function creatorFee(address pool) view returns (bool configured, uint8 fee)"
+        "function creatorFee(address pool) view returns (bool configured, uint8 fee)",
+        "function activeCount(address stock) view returns (uint256)",
+        "function MAX_ACTIVE() view returns (uint256)"
       ],
       "resolvedContracts": [
         {
@@ -154,7 +156,8 @@
         "function quoteRedeemDollar(address pool, uint256 sIn) view returns (uint256 stockOut, uint256 reserveOut, uint256 priceAge)",
         "function quoteMintLeverage(address pool, uint256 stockIn) view returns (uint256 xOut, uint256 fee, bool allowed, uint256 priceAge)",
         "function quoteRedeemLeverage(address pool, uint256 xIn) view returns (uint256 stockOut, uint256 fee, uint256 deleverDebt, bool allowed, uint256 priceAge)",
-        "function quoteRedeemPair(address pool, uint256 xIn) view returns (uint256 sIn, uint256 stockOut, uint256 reserveOut, uint256 fee)"
+        "function quoteRedeemPair(address pool, uint256 xIn) view returns (uint256 sIn, uint256 stockOut, uint256 reserveOut, uint256 fee)",
+        "function feeNoticeStatus(address factory, address pool) view returns (uint8 status, uint8 fee, uint8 staker, uint64 effectiveAt, uint64 expiresAt)"
       ]
     },
     {
@@ -242,7 +245,8 @@
       ],
       "read": [
         "function coin() view returns (address)",
-        "function launchStake() view returns (uint256)",
+        "function stakeFor(address stock) view returns (uint256)",
+        "function takeOverStake(address pool) view returns (uint256)",
         "function closeNotice() view returns (uint256)",
         "function brokenNotice() view returns (uint256)",
         "function inactiveValueUsd() view returns (uint256)",
@@ -307,7 +311,8 @@
       "read": [
         "function factory() view returns (address)",
         "function brandingOf(address pool) view returns (((string name, string logo, string banner, string description, string strategy, string[] links, uint8 risk) branding, address author, uint64 updatedAt, uint32 version, bool current, bool hidden))",
-        "function brandingsOf(address[] pools) view returns (((string name, string logo, string banner, string description, string strategy, string[] links, uint8 risk) branding, address author, uint64 updatedAt, uint32 version, bool current, bool hidden)[])"
+        "function brandingsOf(address[] pools) view returns (((string name, string logo, string banner, string description, string strategy, string[] links, uint8 risk) branding, address author, uint64 updatedAt, uint32 version, bool current, bool hidden)[])",
+        "function validate((string name, string logo, string banner, string description, string strategy, string[] links, uint8 risk) branding) pure"
       ]
     },
     {
