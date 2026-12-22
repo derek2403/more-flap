@@ -1,5 +1,7 @@
 # MORE
 
+**[Founder review before testnet](docs/founders/README.md)** — launch decisions, creator controls and a $10,000 trade breakdown.
+
 MORE is a leveraged-stock product on [Flap](https://flap.sh), the token launchpad on BNB Smart Chain. Each
 market takes a whitelisted tokenized stock (a "bStock", for example NVDAB) and splits it into two tokens:
 **sUSD**, a stock-backed dollar that is staked in the market's StabilityPool, and **xSTOCK**, the leveraged
