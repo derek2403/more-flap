@@ -75,6 +75,24 @@ Publish after a preview; fields are checked with the rules of `validate()` plus 
 `brandingsOf` is read for the markets on the visible page only. The state e2e serves IPFS images from a mock
 route (a CID containing `broken` answers 404) and texts from the fixture world; uploads are recorded, never sent.
 
+Creator profiles and rankings (`ICreatorDirectory`, root `more-directory`, placeholder `0x…0a000a`; the generator reads
+the interface artifact). `/creator/<address>` shows the wallet's picture, username, badge and text next to its full
+address, its live figures, its reported figures, the markets it runs now (with branding, Trade and Stake) and the markets
+it opened that others run now. Each market shows who opened it (reported) and who runs it now (live) separately.
+`/creators` ranks every wallet in the directory list (at most the first 400) plus the factory creator of every loaded
+market, settled ones included; it sorts by any column, best first or reversed, and unavailable values always sort last.
+`/profile` edits the connected wallet's own profile: the username is checked with the contract's rule and against
+`ownerOfUsername` and `isReserved` before the wallet opens, the picture uploads with `sdk.uploadImage` on Upload and the
+text with `sdk.uploadText` on Save (an unchanged text keeps its CID). There is no badge control: the manifest does not
+allow `setVerified`, so a wallet can never badge itself, and the badge is shown only when `verified` and not `hidden`.
+Live figures come from the chain over every registry page: markets run now (live or closing) and current value locked,
+which is `MarketFactory.closeStatus(pool).valueUsd` (collateral at the current price plus cash, so staked sUSD is never
+added again); a market without a price is left out and counted in a note. Reported figures (markets opened, returns,
+largest fall, volume, traders, survival rate) are labelled "reported by the MORE indexer" with their `asOf` time and show
+as unavailable when `asOf` is 0, older than 48 hours, of a `STATS_VERSION` other than 1, `NO_RETURN`, `NO_DRAWDOWN`, or a
+survival rate with no eligible market. A failed directory read leaves profiles empty and reported figures unavailable;
+markets and live figures still show.
+
 ## Vault UI
 
 ```sh
@@ -102,7 +120,8 @@ missing price, paused mints, inventory used up, wrong network, …) on PC, iPad 
 runs the flows (trade, approval and review, blocked actions, caps, revert messages) on H5, recording every host
 call. A state may also list `steps` (click a preset, move a slider, wait for later list pages); they run on every
 size before the checks. The Mini App fixtures can add markets beyond the first page (`many`) and make one market's
-read hang or fail (`hangPools`, `failPools`). A step may also choose a file (`file: [selector, n, { name, mimeType, size }]`), and a
+read hang or fail (`hangPools`, `failPools`). The creator directory mock holds profiles, creator and market reports,
+the directory list and reserved names, and can fail all its reads (`dirFail`) or only the reports (`statsFail`). A step may also choose a file (`file: [selector, n, { name, mimeType, size }]`), and a
 recorded call may be checked against a struct argument (compared as JSON). It applies the template's layout rules (`scripts/vault-e2e-layout.mjs`) and fails on any console error.
 Nothing is written inside the template. `build-miniapp.sh` and `build-vault.mjs` run it after the template e2e;
 reports and screenshots go to `dist/e2e/more-states/` and `dist/e2e/more-market-states/`.

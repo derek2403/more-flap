@@ -1,6 +1,7 @@
 "use client";
 // MORE Mini App (Flap App v2, MORE v2): markets, opening and closing a market, deposit and withdraw, settlement claims,
-// rewards, the MORE coin sale, my positions, creator pages, optional creator branding of a market, guide.
+// rewards, the MORE coin sale, my positions, creator pages with profiles and reported figures, creator rankings, optional
+// creator branding of a market, guide.
 // Contract signatures are in ./VaultABI, generated from the compiled contracts by flap-ui/scripts/gen-ui-abis.mjs.
 // Every market write goes through MoreGateway; opening, closing and settling go through MarketFactory, claims after a
 // settlement through SettlementVault; the sale goes through the coin launcher and drip/cycle through the coin vault.
@@ -12,9 +13,9 @@ import { erc20Abi, getTxErrorKind, useFlapSdk, useMiniAppRouter, type FlapChainS
 import {
   Alert, Button, Card, CardContent, CardHeader, CardTitle, CopyButton, Countdown, ExternalLink, Input, IpfsImage, IpfsText, StatusBadge,
 } from "@/src/ui";
-import { ChevronDown, ChevronUp, ImageOff, RefreshCw, Upload, Wallet } from "lucide-react";
+import { ChevronDown, ChevronUp, ImageOff, RefreshCw, Upload, UserRound, Wallet } from "lucide-react";
 import {
-  brandingAbi, coinFactoryAbi, coinLauncherAbi, coinVaultAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi,
+  brandingAbi, coinFactoryAbi, coinLauncherAbi, coinVaultAbi, coinVaultFactoryAbi, directoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi,
   revenueAbi, settlementVaultAbi, stabilityPoolAbi, treasuryAbi,
 } from "./VaultABI";
 
@@ -32,6 +33,7 @@ const MARKET_FACTORY = "0x00000000000000000000000000000000000a0006" as const;
 const REVENUE = "0x00000000000000000000000000000000000a0008" as const;
 const SETTLEMENT_VAULT = "0x00000000000000000000000000000000000a0007" as const;
 const BRANDING = "0x00000000000000000000000000000000000a0009" as const;
+const DIRECTORY = "0x00000000000000000000000000000000000a000a" as const;
 
 const WAD = 10n ** 18n;
 const BPS = 10_000n;
@@ -191,6 +193,8 @@ const ERROR_KEYS: Record<string, string> = {
   // MarketBranding (UnknownMarket, NotMarketCreator and MarketSettled share the keys above).
   BadName: "err.badName", BadCid: "err.badCid", BadLink: "err.badLink", TooManyLinks: "err.tooManyLinks", BadRisk: "err.badRisk",
   NothingToClear: "err.nothingToClear",
+  // CreatorDirectory (BadCid shares the key above).
+  BadUsername: "err.badUsername", UsernameTaken: "err.usernameTaken", UsernameIsReserved: "err.usernameReserved", NoProfile: "err.noProfile",
 };
 const ERROR_SELECTORS = new Map<string, string>(
   errorsAbi.map((e) => [toFunctionSelector(`${e.name}(${e.inputs.map((i) => i.type).join(",")})`), e.name]),
@@ -222,7 +226,7 @@ function revertName(error: unknown): string | undefined {
 /** Errors the UI raises itself before or after a transaction. */
 const LOCAL_ERRORS: Record<string, string> = {
   balance: "err.balance", allowance: "err.allowance", reverted: "err.reverted", blocked: "gate.blocked", quote: "err.quote",
-  "not-found": "load.notFound",
+  "not-found": "load.notFound", "name-taken": "err.usernameTaken", "name-reserved": "err.usernameReserved",
 };
 
 function explain(error: unknown, t: T): { rejected: boolean; message: string } {
@@ -258,6 +262,8 @@ function makeApi(sdk: Sdk) {
     sdk.readContract<R>({ address: COIN_VAULT_FACTORY, abi: coinVaultFactoryAbi, functionName, args });
   const branding = <R,>(functionName: string, args: unknown[] = []) =>
     sdk.readContract<R>({ address: BRANDING, abi: brandingAbi, functionName, args });
+  const directory = <R,>(functionName: string, args: unknown[] = []) =>
+    sdk.readContract<R>({ address: DIRECTORY, abi: directoryAbi, functionName, args });
   const at = <R,>(contract: ResolvedContractHandle, abi: Abi, functionName: string, args: unknown[] = []) =>
     sdk.readContract<R>({ contract, abi, functionName, args });
 
@@ -272,7 +278,7 @@ function makeApi(sdk: Sdk) {
     return hit.catch(() => short(token));
   }
 
-  return { registry, lens, gateway, factory, settlement, coinFactory, vaultFactory, branding, at, symbolOf };
+  return { registry, lens, gateway, factory, settlement, coinFactory, vaultFactory, branding, directory, at, symbolOf };
 }
 type Api = ReturnType<typeof makeApi>;
 
@@ -2125,7 +2131,10 @@ function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; 
     {me ? <Membership key={"stake"+me} sdk={sdk} api={api} me={me} t={t} locale={locale} /> : null}
     {me && loaded ? <CreatorFees key={me} sdk={sdk} me={me} rows={rows.map((x) => x.row)} done={markets.done} t={t} /> : null}
     {me ? <Card><CardHeader><CardTitle>{t("me.opened")}</CardTitle></CardHeader><CardContent className="space-y-2">
-      <Button size="sm" variant="outline" onClick={() => push(`/creator/${me}`)}>{t("creator.mine")}</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={() => push(`/creator/${me}`)}>{t("creator.mine")}</Button>
+        <Button size="sm" variant="outline" onClick={() => push("/profile")}>{t("profile.edit")}</Button>
+      </div>
       {loaded ? opened.length ? opened.map((x) => <button type="button" key={x.row.pool} onClick={() => push(`/market/${x.row.pool}`)}
         className="w-full rounded-md border border-white/10 p-3 text-left hover:border-[#D0FF00]/60">
         <div className="flex flex-wrap items-center gap-2">
@@ -2449,31 +2458,303 @@ function BrandEditor({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; 
 }
 
 // ---------------------------------------------------------------------------------------------
-// `/creator/<address>`: the markets a wallet runs now (it is their current factory creator), read over every registry
-// page, with their branding, Trade and Stake. The wallet address is always shown in full.
+// Creator directory (ICreatorDirectory at DIRECTORY): wallet profiles (username, picture, short text), the verified
+// badge, and the figures the MORE indexer reports. A profile is written by the wallet itself and is shown as its own
+// claim, always next to the full wallet address. The badge shows only when `verified` and not `hidden`; the Mini App
+// never offers setVerified, so nobody can badge itself. Reported figures are NOT computed on chain: they carry the
+// label "reported by the MORE indexer" and their `asOf` time, and show as unavailable when never reported (asOf 0),
+// older than STATS_STALE, of another definitions version, a sentinel (NO_RETURN, NO_DRAWDOWN) or a survival rate
+// without an eligible market. Live figures (markets run now, current value locked) come from the registry, the factory
+// and the lens over every registry page (useMarketList). A failed directory read leaves profiles empty and reported
+// figures unavailable; nothing else depends on it. Definitions: "Statistics definitions, version 1" (docs/PROFILES.md).
+// ---------------------------------------------------------------------------------------------
+interface Profile { username: string; avatar: string; bio: string; updatedAt: bigint; verifiedAt: bigint; verified: boolean; hidden: boolean }
+/** ICreatorDirectory.PoolStats: one market's reported figures (returns and drawdown in bps, USD with 18 decimals). */
+interface PoolStats {
+  asOf: bigint; firstSampleAt: bigint; openedAt: bigint; settledAt: bigint; originalCreator: Address; samples: number; traders: number;
+  traders30d: number; maxDrawdownBps: number; return7d: number; return30d: number; return90d: number; return365d: number; returnAll: number;
+  volumeUsd: bigint; volume30dUsd: bigint;
+}
+/** ICreatorDirectory.CreatorStats: one wallet's reported figures, counted only while it ran each market. */
+interface CreatorStats {
+  asOf: bigint; created: number; operated: number; live: number; survivalEligible: number; survived: number; traders: number; traders30d: number;
+  maxDrawdownBps: number; return30d: number; return90d: number; return365d: number; returnAll: number; volumeUsd: bigint; volume30dUsd: bigint;
+}
+type ReturnKey = "return30d" | "return90d" | "return365d" | "returnAll";
+
+/** ICreatorDirectory.NO_RETURN (type(int32).min), NO_DRAWDOWN (type(uint32).max) and the STATS_VERSION this app implements. */
+const NO_RETURN = -2_147_483_648;
+const NO_DRAWDOWN = 4_294_967_295;
+const STATS_VERSION = 1;
+/** A report whose `asOf` is older than this is shown as unavailable (the indexer samples hourly). */
+const STATS_STALE = 2n * DAY;
+/** ICreatorDirectory username rule: 3 to 20 of a-z, 0-9 and _. Any other value from the chain is never shown as a name. */
+const USERNAME = /^[a-z0-9_]{3,20}$/;
+/** UI limit of the profile text in UTF-8 bytes (uploads allow far more; this keeps it readable on a phone). */
+const BIO_BYTES = 1_000;
+/** Return periods of the creator figures: i18n key and CreatorStats field. */
+const RETURN_WINDOWS: readonly (readonly [string, ReturnKey])[] = [
+  ["lead.win.30", "return30d"], ["lead.win.90", "return90d"], ["lead.win.365", "return365d"], ["lead.win.all", "returnAll"],
+];
+
+/** Whether reported figures can be shown: "ok", never reported, too old, another definitions version, or unreadable. */
+type Report = "ok" | "none" | "stale" | "version" | "failed";
+function reportOf(asOf: bigint | undefined, version: number | undefined): Report {
+  if (asOf === undefined || version === undefined) return "failed";
+  if (version !== STATS_VERSION) return "version";
+  if (asOf === 0n) return "none";
+  return nowSec() > asOf + STATS_STALE ? "stale" : "ok";
+}
+/** The line that labels reported figures with their source and time, or says why they are not shown. */
+function reportLine(report: Report, asOf: bigint | undefined, t: T, locale: string) {
+  if (report === "ok" && asOf) return t("stats.reportedBy", undefined, { date: fmtDate(asOf, locale) });
+  if (report === "stale" && asOf) return t("stats.stale", undefined, { date: fmtDate(asOf, locale) });
+  return t(report === "none" ? "stats.none" : report === "version" ? "stats.version" : "stats.failed");
+}
+const retOk = (bps?: number): bps is number => bps !== undefined && bps !== NO_RETURN;
+const ddOk = (bps?: number): bps is number => bps !== undefined && bps !== NO_DRAWDOWN;
+const fmtRet = (bps: number | undefined, t: T) => (retOk(bps) ? `${bps > 0 ? "+" : ""}${fmtBpsPct(bps)}` : t("stats.na"));
+const fmtDd = (bps: number | undefined, t: T) => (ddOk(bps) ? fmtBpsPct(bps) : t("stats.na"));
+/** Survival rate in bps (survived / eligible); undefined while no market is eligible (or the report is inconsistent). */
+function survivalBps(s: CreatorStats) {
+  return s.survivalEligible > 0 && s.survived <= s.survivalEligible ? Math.round((s.survived * 10_000) / s.survivalEligible) : undefined;
+}
+
+/** The username to show: only a valid name of a profile that is not hidden. */
+const shownName = (p?: Profile) => (p && !p.hidden && USERNAME.test(p.username) ? p.username : undefined);
+/** The badge shows only for a verified, visible profile with a name. */
+const hasBadge = (p?: Profile) => Boolean(p?.verified && shownName(p));
+
+/** A wallet's picture (visible profiles only), or a neutral tile. */
+function Avatar({ p, t, className }: { p?: Profile; t: T; className: string }) {
+  if (p && !p.hidden && p.avatar) return <BrandImage cid={p.avatar} alt={t("profile.avatarAlt")} className={`${className} shrink-0 rounded-full`} tile />;
+  return <div data-avatar="none" aria-hidden="true"
+    className={`${className} flex shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/40`}><UserRound className="h-4 w-4" /></div>;
+}
+
+/** The username and badge, or "no profile" / "hidden profile". */
+function ProfileName({ p, t }: { p?: Profile; t: T }) {
+  const name = shownName(p);
+  return <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
+    {name ? <span className="break-all font-semibold" data-username={name}>{name}</span>
+      : <span className="text-sm text-white/55">{t(p?.hidden ? "profile.hidden" : "profile.noName")}</span>}
+    {hasBadge(p) ? <StatusBadge tone="success">{t("profile.verified")}</StatusBadge> : null}
+  </span>;
+}
+
+/** A full wallet address with a copy control (always shown with any profile). */
+function WalletAddress({ address, label }: { address: Address; label?: string }) {
+  return <div className="flex min-w-0 items-center gap-1 text-xs text-white/60">
+    {label ? <span className="shrink-0">{label}</span> : null}
+    <span className="min-w-0 break-all font-mono">{address}</span>
+    <CopyButton value={address} />
+  </div>;
+}
+
+/** Another wallet in a market's roles: its short address opens its creator page; the copy control copies it in full. */
+function AccountChip({ a, push }: { a: Address; push: (path: string) => void }) {
+  return <span className="inline-flex items-center justify-end gap-1">
+    <Button size="sm" variant="ghost" className="font-mono normal-case" onClick={() => push(`/creator/${a}`)}>{short(a)}</Button><CopyButton value={a} />
+  </span>;
+}
+
+/** `read` over `items` in chunks of LIST_LIMIT, keyed by lower-case address. */
+async function readChunks<R>(items: readonly Address[], read: (chunk: Address[]) => Promise<readonly R[]>): Promise<Map<string, R>> {
+  const out = new Map<string, R>();
+  for (let i = 0; i < items.length; i += LIST_LIMIT) {
+    const chunk = items.slice(i, i + LIST_LIMIT);
+    const got = await read(chunk);
+    chunk.forEach((a, k) => { if (got[k]) out.set(a.toLowerCase(), got[k]); });
+  }
+  return out;
+}
+
+/** The directory's accounts in first-seen order (at most LIST_MAX) and how many there are. */
+async function loadDirectoryAccounts(api: Api): Promise<{ accounts: Address[]; count: number }> {
+  const count = Number(await api.directory<bigint>("creatorCount"));
+  const target = Math.min(count, LIST_MAX);
+  const offsets = Array.from({ length: Math.ceil(target / LIST_LIMIT) }, (_, i) => i * LIST_LIMIT);
+  const pages = await Promise.all(offsets.map((o) =>
+    api.directory<readonly Address[]>("creatorsPage", [BigInt(o), BigInt(Math.min(LIST_LIMIT, target - o))])));
+  return { accounts: pages.flat(), count };
+}
+
+/** Profiles and reported figures of `accounts`, the definitions version and the verifier; each part fails on its own. */
+interface CreatorInfo { profiles?: Map<string, Profile>; stats?: Map<string, CreatorStats>; version?: number; verifier?: Address }
+async function loadCreatorInfo(api: Api, accounts: readonly Address[]): Promise<CreatorInfo> {
+  const [profiles, stats, version, verifier] = await Promise.all([
+    readChunks(accounts, (c) => api.directory<readonly Profile[]>("profilesOf", [c])).catch(() => undefined),
+    readChunks(accounts, (c) => api.directory<readonly CreatorStats[]>("creatorStatsOf", [c])).catch(() => undefined),
+    api.directory<number>("STATS_VERSION").then(Number, () => undefined),
+    api.directory<Address>("verifier").catch(() => undefined),
+  ]);
+  return { profiles, stats, version, verifier };
+}
+
+/** One wallet's profile and reported figures, read the same way (never throws). */
+interface ProfileInfo { profile?: Profile; stats?: CreatorStats; version?: number; verifier?: Address }
+async function loadProfileInfo(api: Api, account: Address): Promise<ProfileInfo> {
+  const [profile, stats, version, verifier] = await Promise.all([
+    api.directory<Profile>("profileOf", [account]).catch(() => undefined),
+    api.directory<CreatorStats>("creatorStats", [account]).catch(() => undefined),
+    api.directory<number>("STATS_VERSION").then(Number, () => undefined),
+    api.directory<Address>("verifier").catch(() => undefined),
+  ]);
+  return { profile, stats, version, verifier };
+}
+
+/** Reported figures of markets (poolStatsOf), keyed by lower-case pool address. */
+const loadPoolStats = (api: Api, pools: readonly Address[]) =>
+  readChunks(pools, (c) => api.directory<readonly PoolStats[]>("poolStatsOf", [c]));
+
+/** A market's current value locked: its stock at the current price plus its cash (MarketFactory.closeStatus valueUsd);
+ * staked sUSD is a claim on the same stock and is never added. 0 once settled; undefined without a price or when unreadable. */
+interface LiveItem { value?: bigint }
+/** True while the market's factory creator runs it (live or closing). */
+const runsNow = (row: MarketRow) => row.info.state === MState.Live || row.info.state === MState.Closing;
+async function loadLiveValue(api: Api, row: MarketRow): Promise<LiveItem> {
+  if (row.state === MState.Settled) return { value: 0n };
+  if (!runsNow(row)) return {};
+  const cs = await api.factory<CloseStatus>("closeStatus", [row.pool]).catch(() => undefined);
+  return { value: cs && (cs.valueUsd > 0n || row.view.price > 0n) ? cs.valueUsd : undefined };
+}
+/** Live figures of one wallet over the loaded markets: markets it runs now, their value, and how many have no value. */
+interface LiveFigures { now: number; value: bigint; unpriced: number }
+function liveByCreator(entries: readonly ListEntry<LiveItem>[]): Map<string, LiveFigures> {
+  const out = new Map<string, LiveFigures>();
+  for (const e of entries) {
+    if (e.row.info.state === MState.None) continue;
+    const key = e.row.info.creator.toLowerCase();
+    const f = out.get(key) ?? { now: 0, value: 0n, unpriced: 0 };
+    if (runsNow(e.row)) {
+      f.now += 1;
+      if (e.item.value === undefined) f.unpriced += 1; else f.value += e.item.value;
+    }
+    out.set(key, f);
+  }
+  return out;
+}
+
+/** A wallet's reported figures, each "unavailable" unless the report can be shown. */
+function ReportedFigures({ s, report, t }: { s?: CreatorStats; report: Report; t: T }) {
+  const ok = report === "ok" ? s : undefined;
+  const na = t("stats.na");
+  const surv = ok ? survivalBps(ok) : undefined;
+  const in30 = (what: string) => t("stats.in", undefined, { what: t(what), period: t("lead.win.30") });
+  return <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-reported={report}>
+    <Stat label={t("lead.sort.created")} value={ok ? ok.created : na} />
+    <Stat label={t("stats.operated")} value={ok ? ok.operated : na} />
+    <Stat label={t("lead.sort.survival")} value={surv !== undefined ? fmtBpsPct(surv) : na}
+      sub={ok && surv !== undefined ? t("stats.survivalOf", undefined, { a: ok.survived, b: ok.survivalEligible }) : undefined} />
+    <Stat label={t("lead.sort.drawdown")} value={fmtDd(ok?.maxDrawdownBps, t)} />
+    {RETURN_WINDOWS.map(([k, f]) => <Stat key={f} label={t("stats.in", undefined, { what: t("lead.sort.return"), period: t(k) })} value={fmtRet(ok?.[f], t)} />)}
+    <Stat label={t("lead.sort.volume")} value={ok ? fmtUsd(ok.volumeUsd) : na} />
+    <Stat label={in30("lead.sort.volume")} value={ok ? fmtUsd(ok.volume30dUsd) : na} />
+    <Stat label={t("lead.sort.traders")} value={ok ? ok.traders : na} />
+    <Stat label={in30("lead.sort.traders")} value={ok ? ok.traders30d : na} />
+  </div>;
+}
+
+/** Who opened a market (reported) and who runs it now (live), its live value when known, and its reported figures. */
+function MarketRoles({ row, ps, version, pending, value, t, locale, push }: {
+  row: MarketRow; ps?: PoolStats; version?: number; pending: boolean; value?: bigint; t: T; locale: string; push: (path: string) => void;
+}) {
+  const report = reportOf(ps?.asOf, version);
+  const ok = report === "ok" ? ps : undefined;
+  const opener = ps && ps.asOf > 0n && !isZero(ps.originalCreator) ? ps.originalCreator : undefined;
+  const settled = row.state === MState.Settled;
+  const na = t("stats.na");
+  return <div data-market-roles={row.pool.toLowerCase()} className="min-w-0 space-y-1 rounded-md border border-white/10 p-3">
+    <Line label={t("roles.opened")}>{opener ? <AccountChip a={opener} push={push} /> : pending ? "…" : na}</Line>
+    <Line label={t(settled ? "roles.lastRun" : "roles.runs")}>{row.info.state !== MState.None ? <AccountChip a={row.info.creator} push={push} /> : na}</Line>
+    {!settled && value !== undefined ? <Line label={t("lead.sort.value")}>{fmtUsd(value)}</Line> : null}
+    <p className="pt-1 text-xs text-white/55">{pending ? t("stats.loading") : reportLine(report, ps?.asOf, t, locale)}</p>
+    <Line label={t("stats.in", undefined, { what: t("lead.sort.return"), period: t("lead.win.30") })}>{fmtRet(ok?.return30d, t)}</Line>
+    <Line label={t("lead.sort.drawdown")}>{fmtDd(ok?.maxDrawdownBps, t)}</Line>
+    <Line label={t("lead.sort.volume")}>{ok ? fmtUsd(ok.volumeUsd) : na}</Line>
+    <Line label={t("lead.sort.traders")}>{ok ? ok.traders : na}</Line>
+  </div>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// `/creator/<address>`: a wallet's profile (picture, username, badge, text) next to its full address, its live and
+// reported figures, the markets it runs now (factory creator, every registry page) with branding, Trade and Stake, and
+// the markets it opened that others run now (original creator, from the indexer's report). Every market shows who
+// opened it and who runs it now separately.
 // ---------------------------------------------------------------------------------------------
 function CreatorPage({ sdk, api, t, locale, push, creator }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void; creator: Address }) {
   const [page, setPage] = useState(0);
-  const markets = useMarketList(api, `creator:${creator.toLowerCase()}`, noItem);
-  const all = (markets.list?.entries ?? []).map((e) => e.row).filter((r) => r.info.state !== MState.None && sameAddr(r.info.creator, creator));
+  const runBy = (row: MarketRow) => row.info.state !== MState.None && sameAddr(row.info.creator, creator);
+  // The live value is read only for the markets this wallet runs.
+  const markets = useMarketList(api, `creator:${creator.toLowerCase()}`,
+    (row) => (runBy(row) ? loadLiveValue(api, row) : Promise.resolve<LiveItem>({})));
+  const prof = useLoad(() => loadProfileInfo(api, creator), [creator], LIST_REFRESH_MS);
+  const entries = markets.list?.entries ?? [];
+  const all = entries.map((e) => e.row).filter(runBy);
   const sorted = sortRows(all, "market.order");
   const pages = Math.ceil(sorted.length / LIST_LIMIT);
   const at = Math.min(page, Math.max(pages - 1, 0));
   const rows = sorted.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT);
   const brands = useBrandings(api, rows.map((r) => r.pool));
   const facts = useCardFacts(api, sdk, rows);
+  // Reported figures of every loaded market, read once the list is complete: who opened each one, and its figures.
+  const pools = markets.done ? entries.map((e) => e.row.pool) : [];
+  const pstats = useLoad(async () => (pools.length ? loadPoolStats(api, pools) : new Map<string, PoolStats>()), [pools.join(",")], LIST_REFRESH_MS);
+  const psOf = (row: MarketRow) => pstats.data?.get(row.pool.toLowerCase());
+  const pending = !pstats.data && !pstats.error;
+  const values = new Map(entries.map((e) => [e.row.pool.toLowerCase(), e.item.value]));
+  const opened = entries.map((e) => e.row).filter((row) => !runBy(row) && (psOf(row)?.asOf ?? 0n) > 0n && sameAddr(psOf(row)?.originalCreator, creator));
+  const live = liveByCreator(entries).get(creator.toLowerCase());
   const you = sameAddr(sdk.wallet.address, creator) && sdk.wallet.isConnected;
+  const info = prof.data;
+  const p = info?.profile;
+  const report = reportOf(info?.stats?.asOf, info?.version);
+  const roles = (row: MarketRow) => <MarketRoles row={row} ps={psOf(row)} version={info?.version} pending={pending} t={t} locale={locale} push={push}
+    value={runBy(row) ? values.get(row.pool.toLowerCase()) : undefined} />;
   return <div className="space-y-4">
     <BackLink t={t} push={push} />
     <div className="flex flex-wrap items-center gap-2">
       <h1 className="text-xl font-semibold">{t("creator.title")}</h1>
       {you ? <StatusBadge tone="success">{t("creator.you")}</StatusBadge> : null}
     </div>
-    <div className="flex min-w-0 items-center gap-1 text-sm">
-      <span className="shrink-0 text-white/55">{t("creator.wallet")}</span>
-      <span className="min-w-0 break-all font-mono">{creator}</span>
-      <CopyButton value={creator} />
+    <div className="flex min-w-0 items-center gap-3" data-profile="header">
+      <Avatar p={p} t={t} className="h-14 w-14" />
+      <div className="min-w-0 space-y-1">
+        {info ? <ProfileName p={p} t={t} /> : <span className="text-sm text-white/55">…</span>}
+        <div className="flex min-w-0 items-center gap-1 text-sm">
+          <span className="shrink-0 text-white/55">{t("creator.wallet")}</span>
+          <span className="min-w-0 break-all font-mono">{creator}</span>
+          <CopyButton value={creator} />
+        </div>
+      </div>
     </div>
+    {p?.hidden ? <Alert tone="warning">{t("profile.hiddenNote")}</Alert> : null}
+    {info && !p ? <p className="text-xs text-white/55">{t("profile.readFailed")}</p> : null}
+    {p && !p.hidden && p.bio ? <section data-profile="bio" className="min-w-0 space-y-2 rounded-md border border-dashed border-white/25 bg-white/[0.02] p-4">
+      <StatusBadge tone="neutral">{t("profile.byWallet")}</StatusBadge>
+      <BrandText label={t("profile.bio")} cid={p.bio} t={t} />
+    </section> : null}
+    {hasBadge(p) ? <p className="text-xs text-white/55">{t("profile.badgeAbout")}</p> : null}
+    {info?.verifier !== undefined && isZero(info.verifier) ? <p className="text-xs text-white/55">{t("profile.noVerifier")}</p> : null}
+    {you ? <Button size="sm" variant="outline" onClick={() => push("/profile")}>{t("profile.edit")}</Button> : null}
+
+    <Card><CardHeader><CardTitle>{t("stats.title")}</CardTitle></CardHeader><CardContent className="space-y-3">
+      <div className="text-xs text-white/55">{t("stats.liveTitle")}</div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat label={t("lead.sort.now")} value={markets.done ? live?.now ?? 0 : "…"} />
+        <Stat label={t("lead.sort.value")} value={markets.done ? fmtUsd(live?.value ?? 0n) : "…"}
+          sub={live?.unpriced ? t("stats.unpriced", undefined, { n: live.unpriced }) : undefined} />
+      </div>
+      <p className="text-xs leading-5 text-white/55">{t("stats.valueNote")}</p>
+      <div className="pt-2 text-xs text-white/55">{t("stats.reportedTitle")}</div>
+      {info ? <>
+        <p className="text-sm text-white/70">{reportLine(report, info.stats?.asOf, t, locale)}</p>
+        <ReportedFigures s={info.stats} report={report} t={t} />
+      </> : <Skeleton />}
+      <p className="text-xs leading-5 text-white/55">{t("stats.trust")}</p>
+    </CardContent></Card>
+
+    <h2 className="text-lg font-semibold">{t("creator.runsTitle")}</h2>
     <p className="text-sm text-white/65">{t("creator.about")}</p>
     {markets.error && !all.length ? <LoadError error={markets.error} onRetry={markets.reload} t={t} /> : null}
     {!markets.list && !markets.error ? <Skeleton /> : null}
@@ -2481,10 +2762,302 @@ function CreatorPage({ sdk, api, t, locale, push, creator }: { sdk: Sdk; api: Ap
     {markets.done && !all.length && !markets.error ? <p className="text-sm text-white/55">{t("creator.none")}</p> : null}
     <Pages page={at} pages={pages} select={setPage} t={t} />
     <div className="grid gap-3 md:grid-cols-2">
-      {rows.map((row) => <MarketCard key={row.pool} row={row} t={t} locale={locale} push={push}
-        brand={shownBrand(brands.data?.get(row.pool.toLowerCase()), row)} facts={facts.data?.get(row.pool.toLowerCase())} />)}
+      {rows.map((row) => <div key={row.pool} className="min-w-0 space-y-2">
+        <MarketCard row={row} t={t} locale={locale} push={push}
+          brand={shownBrand(brands.data?.get(row.pool.toLowerCase()), row)} facts={facts.data?.get(row.pool.toLowerCase())} />
+        {roles(row)}
+      </div>)}
     </div>
+
+    {opened.length ? <section className="space-y-3" data-creator="opened">
+      <h2 className="text-lg font-semibold">{t("creator.openedTitle")}</h2>
+      <p className="text-sm text-white/65">{t("creator.openedAbout")}</p>
+      <div className="grid gap-3 md:grid-cols-2">
+        {opened.map((row) => <div key={row.pool} className="min-w-0 space-y-2 rounded-md border border-white/10 bg-black/50 p-4">
+          <button type="button" onClick={() => push(`/market/${row.pool}`)} className="block w-full min-w-0 text-left">
+            <span className="flex flex-wrap items-center gap-2">
+              <span className="break-all font-semibold">{row.symbol}</span><StatusBadge>{bandLabel(row.view)}</StatusBadge><StateChip row={row} t={t} />
+            </span>
+          </button>
+          <PoolAddress pool={row.pool} t={t} />
+          {roles(row)}
+        </div>)}
+      </div>
+    </section> : null}
     <RiskUpgrade t={t} />
+  </div>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// `/creators`: rankings of every wallet that has a profile or reported figures (the directory list, at most LIST_MAX)
+// or runs or last ran a market opened through the factory (every registry page). Sortable by each column, best first
+// (reversible); unavailable values always sort last. Live columns come from the chain, the others from the report.
+// ---------------------------------------------------------------------------------------------
+const LEAD_SORTS = ["lead.sort.value", "lead.sort.now", "lead.sort.created", "lead.sort.return", "lead.sort.drawdown", "lead.sort.volume",
+  "lead.sort.traders", "lead.sort.survival"] as const;
+type LeadSort = (typeof LEAD_SORTS)[number];
+interface LeadRow { account: Address; profile?: Profile; stats?: CreatorStats; report: Report; live?: LiveFigures }
+
+/** The value a row ranks by (higher first; a smaller drawdown ranks higher), or undefined when unavailable. */
+function leadMetric(r: LeadRow, sort: LeadSort, win: ReturnKey): bigint | undefined {
+  if (sort === "lead.sort.value") return r.live?.value ?? 0n;
+  if (sort === "lead.sort.now") return BigInt(r.live?.now ?? 0);
+  const s = r.report === "ok" ? r.stats : undefined;
+  if (!s) return undefined;
+  if (sort === "lead.sort.created") return BigInt(s.created);
+  if (sort === "lead.sort.return") return retOk(s[win]) ? BigInt(s[win]) : undefined;
+  if (sort === "lead.sort.drawdown") return ddOk(s.maxDrawdownBps) ? -BigInt(s.maxDrawdownBps) : undefined;
+  if (sort === "lead.sort.volume") return s.volumeUsd;
+  if (sort === "lead.sort.traders") return BigInt(s.traders);
+  const surv = survivalBps(s);
+  return surv === undefined ? undefined : BigInt(surv);
+}
+function rankRows(rows: readonly LeadRow[], sort: LeadSort, win: ReturnKey, reverse: boolean): LeadRow[] {
+  const byAddr = (a: LeadRow, b: LeadRow) => (a.account.toLowerCase() < b.account.toLowerCase() ? -1 : 1);
+  return rows.map((r) => ({ r, m: leadMetric(r, sort, win) })).sort((a, b) => {
+    if (a.m === undefined || b.m === undefined) return a.m === b.m ? byAddr(a.r, b.r) : a.m === undefined ? 1 : -1;
+    if (a.m !== b.m) return (a.m > b.m ? -1 : 1) * (reverse ? -1 : 1);
+    return byAddr(a.r, b.r);
+  }).map((x) => x.r);
+}
+
+function LeaderCard({ r, rank, win, t, locale, push }: { r: LeadRow; rank: number; win: ReturnKey; t: T; locale: string; push: (path: string) => void }) {
+  const s = r.report === "ok" ? r.stats : undefined;
+  const na = t("stats.na");
+  const surv = s ? survivalBps(s) : undefined;
+  const period = RETURN_WINDOWS.find(([, f]) => f === win)?.[0] ?? "lead.win.30";
+  return <div data-rank={rank} data-creator={r.account.toLowerCase()} className="min-w-0 space-y-3 rounded-md border border-white/10 bg-black/50 p-4">
+    <div className="flex min-w-0 items-center gap-3">
+      <span className="shrink-0 text-sm font-semibold text-white/60">#{rank}</span>
+      <Avatar p={r.profile} t={t} className="h-10 w-10" />
+      <div className="min-w-0 space-y-1"><ProfileName p={r.profile} t={t} /><WalletAddress address={r.account} /></div>
+    </div>
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+      <Stat label={t("lead.sort.now")} value={r.live?.now ?? 0} sub={t("stats.live")} />
+      <Stat label={t("lead.sort.value")} value={fmtUsd(r.live?.value ?? 0n)}
+        sub={r.live?.unpriced ? t("stats.unpriced", undefined, { n: r.live.unpriced }) : t("stats.live")} />
+      <Stat label={t("lead.sort.created")} value={s ? s.created : na} />
+      <Stat label={t("stats.in", undefined, { what: t("lead.sort.return"), period: t(period) })} value={fmtRet(s?.[win], t)} />
+      <Stat label={t("lead.sort.drawdown")} value={fmtDd(s?.maxDrawdownBps, t)} />
+      <Stat label={t("lead.sort.volume")} value={s ? fmtUsd(s.volumeUsd) : na} />
+      <Stat label={t("lead.sort.traders")} value={s ? s.traders : na} />
+      <Stat label={t("lead.sort.survival")} value={surv !== undefined ? fmtBpsPct(surv) : na} />
+    </div>
+    <p className="text-xs text-white/55">{reportLine(r.report, r.stats?.asOf, t, locale)}</p>
+    <Button size="sm" variant="secondary" onClick={() => push(`/creator/${r.account}`)}>{t("lead.view")}</Button>
+  </div>;
+}
+
+function Leaderboard({ api, t, locale, push }: { api: Api; t: T; locale: string; push: (path: string) => void }) {
+  const [page, setPage] = useState(0);
+  const [sort, setSort] = useState<LeadSort>("lead.sort.value");
+  const [win, setWin] = useState<ReturnKey>("return30d");
+  const [reverse, setReverse] = useState(false);
+  const markets = useMarketList(api, "creators", (row) => loadLiveValue(api, row));
+  const dir = useLoad(() => loadDirectoryAccounts(api), [], LIST_REFRESH_MS);
+  const entries = markets.list?.entries ?? [];
+  const live = liveByCreator(entries);
+  // Every wallet once: the directory's list, then the factory creator of every loaded market (settled ones included).
+  const seen = new Set<string>();
+  const accounts: Address[] = [];
+  for (const a of [...(dir.data?.accounts ?? []), ...entries.filter((e) => e.row.info.state !== MState.None).map((e) => e.row.info.creator)]) {
+    const k = a.toLowerCase();
+    if (isZero(a) || seen.has(k)) continue;
+    seen.add(k);
+    accounts.push(a);
+  }
+  // Profiles and reported figures are read once every market page and the directory list have been read.
+  const ready = (markets.done || Boolean(markets.error)) && (dir.data !== undefined || dir.error !== undefined);
+  const key = ready ? `ready:${[...seen].sort().join(",")}` : "pending";
+  const info = useLoad(async () => (ready ? loadCreatorInfo(api, accounts) : undefined), [key], LIST_REFRESH_MS);
+  const x = ready ? info.data : undefined;
+  const rows: LeadRow[] = x ? accounts.map((account) => {
+    const k = account.toLowerCase();
+    const stats = x.stats?.get(k);
+    return { account, profile: x.profiles?.get(k), stats, report: x.stats ? reportOf(stats?.asOf, x.version) : "failed", live: live.get(k) };
+  }) : [];
+  const ranked = rankRows(rows, sort, win, reverse);
+  const pages = Math.ceil(ranked.length / LIST_LIMIT);
+  const at = Math.min(page, Math.max(pages - 1, 0));
+  const shown = ranked.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT);
+  const retry = () => { dir.reload(); info.reload(); };
+  return <div className="space-y-4">
+    <h1 className="text-xl font-semibold">{t("lead.title")}</h1>
+    <p className="text-sm leading-6 text-white/65">{t("lead.about")}</p>
+    {x?.verifier !== undefined && isZero(x.verifier) ? <p className="text-xs text-white/55">{t("profile.noVerifier")}</p> : null}
+    {markets.error && !entries.length ? <LoadError error={markets.error} onRetry={markets.reload} t={t} /> : null}
+    <ListStatus s={markets} t={t} />
+    {dir.data && dir.data.count > dir.data.accounts.length
+      ? <p className="text-xs text-white/55">{t("lead.capped", undefined, { n: dir.data.accounts.length, total: dir.data.count })}</p> : null}
+    {dir.error || (x && accounts.length && (!x.profiles || !x.stats || x.version === undefined)) ? <Alert tone="warning">
+      <div className="flex flex-wrap items-center gap-3">
+        <span>{t(dir.error ? "lead.dirFailed" : "lead.infoFailed")}</span>
+        <Button size="sm" variant="secondary" onClick={retry}><RefreshCw className="h-3 w-3" />{t("load.retry")}</Button>
+      </div>
+    </Alert> : null}
+    {!x && !(markets.error && !entries.length) ? <Skeleton /> : null}
+    {x && !rows.length ? <p className="text-sm text-white/55">{t("lead.empty")}</p> : null}
+    {x && rows.length ? <>
+      <div className="space-y-2">
+        <div className="text-xs text-white/60">{t("lead.sortBy")}</div>
+        <div role="group" aria-label={t("lead.sortBy")} className="flex flex-wrap gap-2">
+          {LEAD_SORTS.map((k) => <Button key={k} size="sm" aria-pressed={sort === k} variant={sort === k ? "secondary" : "outline"}
+            onClick={() => { setSort(k); setPage(0); }}>{t(k)}</Button>)}
+          <Button size="sm" aria-pressed={reverse} variant={reverse ? "secondary" : "ghost"} onClick={() => { setReverse(!reverse); setPage(0); }}>{t("lead.reverse")}</Button>
+        </div>
+        <div className="text-xs text-white/60">{t("lead.window")}</div>
+        <div role="group" aria-label={t("lead.window")} className="flex flex-wrap gap-2">
+          {RETURN_WINDOWS.map(([k, f]) => <Button key={f} size="sm" aria-pressed={win === f} variant={win === f ? "secondary" : "outline"}
+            onClick={() => setWin(f)}>{t(k)}</Button>)}
+        </div>
+      </div>
+      <Pages page={at} pages={pages} select={setPage} t={t} />
+      <div className="grid gap-3 lg:grid-cols-2">
+        {shown.map((r, i) => <LeaderCard key={r.account} r={r} rank={at * LIST_LIMIT + i + 1} win={win} t={t} locale={locale} push={push} />)}
+      </div>
+    </> : null}
+    <RiskUpgrade t={t} />
+  </div>;
+}
+
+// ---------------------------------------------------------------------------------------------
+// `/profile`: the connected wallet edits its own profile (ICreatorDirectory.setProfile, clearProfile). The username is
+// checked with the contract's rule here, and against ownerOfUsername and isReserved before the wallet opens. The
+// picture is uploaded with sdk.uploadImage when the user presses Upload, the text with sdk.uploadText on Save (an
+// unchanged text keeps its CID). There is no badge control: only the verifier grants a badge, never to itself, and a
+// new username removes it.
+// ---------------------------------------------------------------------------------------------
+function ProfileEditor({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: (path: string) => void }) {
+  const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
+  const tx = useTx(sdk, t);
+  const cur = useLoad(async () => (me ? api.directory<Profile>("profileOf", [me]) : undefined), [me]);
+  const [name, setName] = useState("");
+  const [avatar, setAvatar] = useState<ImageDraft>(NO_IMAGE);
+  const [bio, setBio] = useState<TextDraft>(NO_TEXT);
+  const [saving, setSaving] = useState(false);
+  const [uploadErr, setUploadErr] = useState("");
+  const filled = useRef<string | undefined>(undefined);
+  const current = cur.data;
+
+  // Start from the wallet's current profile, once per wallet.
+  useEffect(() => {
+    if (!me || cur.loading || filled.current === me) return;
+    filled.current = me;
+    setName(""); setAvatar(NO_IMAGE); setBio(NO_TEXT);
+    if (!current || !current.username) return;
+    setName(current.username);
+    setAvatar({ ...NO_IMAGE, cid: current.avatar });
+    const cid = current.bio;
+    if (!cid) return;
+    setBio({ ...NO_TEXT, cid, reading: true });
+    sdk.readIpfsText(cid).then(
+      (text) => setBio((prev) => (prev.cid !== cid || prev.touched ? prev : { ...prev, text, base: text, reading: false })),
+      () => setBio((prev) => (prev.cid !== cid ? prev : { ...prev, reading: false, readFailed: true })),
+    );
+  }, [me, cur.loading, current, sdk]);
+
+  const trimmed = name.trim();
+  const nameOk = USERNAME.test(trimmed);
+  const bioText = bio.touched || bio.base !== undefined ? bio.text : "";
+  const bioLong = utf8Bytes(bioText) > BIO_BYTES;
+  const busy = tx.busy || saving || avatar.uploading;
+  const loseBadge = Boolean(current?.verified && current.username && trimmed !== current.username);
+  const sign = canSign(sdk);
+
+  function chooseFile(file?: File) {
+    if (!file) { setAvatar((a) => ({ ...a, file: undefined, error: "" })); return; }
+    const problem = imageFileIssue(file);
+    setAvatar((a) => ({ ...a, file: problem ? undefined : file, error: problem }));
+  }
+  async function upload() {
+    const file = avatar.file;
+    if (!file || avatar.uploading) return;
+    setAvatar((a) => ({ ...a, uploading: true, error: "" }));
+    try {
+      const res = await sdk.uploadImage(file);
+      setAvatar((a) => ({ ...a, cid: res.cid, file: undefined, uploading: false }));
+    } catch (e) {
+      setAvatar((a) => ({ ...a, uploading: false, error: uploadErrorKey(e) }));
+    }
+  }
+  /** The text CID to save: kept when untouched or unchanged, "" when emptied, otherwise a new upload. */
+  async function bioCid(): Promise<string> {
+    if (!bio.touched) return bio.cid;
+    if (!bio.text) return "";
+    if (bio.base !== undefined && bio.text === bio.base) return bio.cid;
+    const res = await sdk.uploadText(bio.text);
+    const text = bio.text;
+    setBio((prev) => (prev.text === text ? { ...prev, cid: res.cid, base: text } : prev));
+    return res.cid;
+  }
+  async function save() {
+    if (!me || busy || !nameOk || bioLong || !cidOk(avatar.cid)) return;
+    const account = me;
+    setUploadErr("");
+    setSaving(true);
+    let text: string;
+    try {
+      text = await bioCid();
+    } catch (e) {
+      setUploadErr(uploadErrorKey(e));
+      return;
+    } finally {
+      setSaving(false);
+    }
+    await tx.run(async () => {
+      if (!current || trimmed !== current.username) {
+        const owner = await api.directory<Address>("ownerOfUsername", [trimmed]);
+        if (!isZero(owner) && !sameAddr(owner, account)) throw new Error("name-taken");
+        if (await api.directory<boolean>("isReserved", [trimmed])) throw new Error("name-reserved");
+      }
+      await tx.send({ address: DIRECTORY, abi: directoryAbi, functionName: "setProfile", args: [trimmed, avatar.cid, text] });
+    }, cur.reload);
+  }
+  async function clear() {
+    await tx.run(() => tx.send({ address: DIRECTORY, abi: directoryAbi, functionName: "clearProfile", args: [] }), () => {
+      setName(""); setAvatar(NO_IMAGE); setBio(NO_TEXT); cur.reload();
+    });
+  }
+
+  return <div className="space-y-4">
+    {me ? <BackLink t={t} push={push} to={`/creator/${me}`} label="creator.mine" /> : <BackLink t={t} push={push} />}
+    <h1 className="text-xl font-semibold">{t("profile.title")}</h1>
+    <p className="text-sm leading-6 text-white/65">{t("profile.intro")}</p>
+    <WalletGate sdk={sdk} t={t} />
+    {me ? <>
+      <WalletAddress address={me} label={t("creator.wallet")} />
+      {cur.error ? <Alert tone="warning">{t("profile.readFailed")}</Alert> : null}
+      {current?.hidden ? <Alert tone="warning">{t("profile.hiddenOwn")}</Alert> : null}
+      {cur.loading && !current && !cur.error ? <Skeleton /> : <Card><CardContent className="space-y-4 pt-5">
+        <Field label={t("profile.username")} hint={t("profile.usernameHint")}>
+          <Input data-profile-field="username" value={name} placeholder={t("profile.usernamePlaceholder")} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        {trimmed && !nameOk ? <p role="alert" className="text-xs text-[#ffb4a8]">{t("profile.nameBad")}</p> : null}
+        {loseBadge ? <Alert tone="warning">{t("profile.badgeLoss")}</Alert> : null}
+        <ImagePicker label={t("profile.avatar")} alt={t("profile.avatarAlt")} img={avatar} wide={false} busy={busy} upKey="profile.uploadAvatar"
+          removeKey="profile.removeAvatar" t={t} onFile={chooseFile} onUpload={() => { void upload(); }} onRemove={() => setAvatar(NO_IMAGE)} />
+        <div className="space-y-1">
+          <Field label={t("profile.bio")} hint={t("brand.bytes", undefined, { n: utf8Bytes(bio.text), max: BIO_BYTES })}>
+            <textarea data-profile-field="bio" rows={4} value={bio.text} placeholder={t("profile.bioPlaceholder")}
+              onChange={(e) => { const text = e.target.value; setBio((prev) => ({ ...prev, text, touched: true })); }}
+              className="block w-full min-w-0 rounded-md border border-white/15 bg-black/40 p-3 text-sm text-white placeholder:text-white/35 focus:border-[#D0FF00]/60 focus:outline-none" />
+          </Field>
+          {bio.reading ? <p className="text-xs text-white/55" role="status">{t("brand.textReading")}</p> : null}
+          {bio.readFailed && !bio.touched ? <p className="text-xs text-white/55">{t("brand.textReadFailed")}</p> : null}
+          {bioLong ? <p role="alert" className="text-xs text-[#ffb4a8]">{t("brand.textLong")}</p> : null}
+        </div>
+        <p className="text-xs leading-5 text-white/55">{t("profile.noSelfBadge")}</p>
+        {saving ? <Alert tone="info">{t("brand.uploading")}</Alert> : null}
+        {uploadErr ? <Alert tone="danger">{t("profile.bioUploadFailed", undefined, { reason: t(uploadErr) })}</Alert> : null}
+        <div className="flex flex-wrap gap-2">
+          <Button loading={tx.busy || saving} disabled={busy || !sign || !nameOk || bioLong || !cidOk(avatar.cid)} onClick={() => { void save(); }}>
+            {t("profile.save")}</Button>
+          {current?.username ? <Button variant="outline" disabled={busy || !sign} onClick={() => { void clear(); }}>{t("profile.clear")}</Button> : null}
+        </div>
+        {current?.username ? <p className="text-xs text-white/55">{t("profile.clearNote")}</p> : null}
+      </CardContent></Card>}
+    </> : null}
+    <TxNote tx={tx.tx} t={t} />
   </div>;
 }
 
@@ -2524,7 +3097,7 @@ function NotFound({ t, push }: { t: T; push: (path: string) => void }) {
 // App shell and routes
 // ---------------------------------------------------------------------------------------------
 const NAV: { path: string; seg: string; key: string }[] = [
-  { path: "/", seg: "", key: "nav.markets" }, { path: "/coin", seg: "coin", key: "nav.coin" },
+  { path: "/", seg: "", key: "nav.markets" }, { path: "/creators", seg: "creators", key: "nav.creators" }, { path: "/coin", seg: "coin", key: "nav.coin" },
   { path: "/me", seg: "me", key: "nav.me" }, { path: "/guide", seg: "guide", key: "nav.guide" },
 ];
 
@@ -2549,7 +3122,9 @@ export default function Component() {
     page = <BrandEditor key={seg[1]} sdk={sdk} api={api} t={t} locale={locale} push={push} pool={seg[1] as Address} />;
   } else if (first === "creator" && seg.length === 2 && isAddress(seg[1])) {
     page = <CreatorPage key={seg[1]} sdk={sdk} api={api} t={t} locale={locale} push={push} creator={seg[1] as Address} />;
-  } else if (first === "create" && seg.length === 1) page = <CreatePage sdk={sdk} api={api} t={t} push={push} />;
+  } else if (first === "creators" && seg.length === 1) page = <Leaderboard api={api} t={t} locale={locale} push={push} />;
+  else if (first === "profile" && seg.length === 1) page = <ProfileEditor sdk={sdk} api={api} t={t} push={push} />;
+  else if (first === "create" && seg.length === 1) page = <CreatePage sdk={sdk} api={api} t={t} push={push} />;
   else if (first === "coin" && seg.length === 1) page = <CoinPage sdk={sdk} api={api} t={t} locale={locale} push={push} />;
   else if (first === "me" && seg.length === 1) page = <MyPositions sdk={sdk} api={api} t={t} locale={locale} push={push} />;
   else if (first === "guide" && seg.length === 1) page = <Guide t={t} />;

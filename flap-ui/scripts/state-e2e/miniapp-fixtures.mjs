@@ -6,7 +6,7 @@
 // World reads are addressed by target: the fixed roots by ABI ("registry", "lens", "gateway", "marketFactory",
 // "settlementVault", "coinFactory", "vaultFactory") and the resolved contracts by resolver handle ("coin-launcher",
 // "coin-vault", "stock", "leverage-token", "dollar-token", "listed-stock", "market-coin", "stability-pool",
-// "revenue-treasury") with the resolver argument, and the branding root ("branding"). IPFS texts come from `w.texts`
+// "revenue-treasury") with the resolver argument, the branding root ("branding") and the creator directory ("directory"). IPFS texts come from `w.texts`
 // (readText); IPFS images are served by the runner (a CID containing "broken" fails). Every read the component makes must be answered here; an unknown
 // read throws, which the component shows as "Could not load" and the check then fails.
 
@@ -51,6 +51,22 @@ const DESC_TEXT = "Steady NVDA exposure between 1.85x and 2.1x.";
 const STRAT_TEXT = "The range is narrow, so the pool trades only on larger moves.";
 export const SAMPLE_BRAND = { name: BRAND_NAME, logo: LOGO_CID, banner: BANNER_CID, description: DESC_CID, strategy: STRAT_CID,
   links: ["https://example.org/steady", "https://example.org/strategy"], risk: 3 };
+// ---- creator directory: an empty profile and never-reported figures (what ICreatorDirectory returns for an unknown wallet) ----
+const NO_RETURN = -2_147_483_648;
+const NO_DRAWDOWN = 4_294_967_295;
+/** The badge verifier the timelock appointed in the default world. */
+export const VERIFIER = addr("e5");
+/** Two wallets that run no market: they are in the directory only because of a profile or a report. */
+export const ALPHA = addr("a5");
+export const BETA = addr("a6");
+export const AVATAR_CID = cidOf("avatar");
+export const BIO_CID = cidOf("bio");
+export const PROFILE_BIO = "I run steady NVDA ranges and explain every change.";
+const EMPTY_PROFILE = { username: "", avatar: "", bio: "", updatedAt: 0n, verifiedAt: 0n, verified: false, hidden: false };
+const EMPTY_CREATOR = { asOf: 0n, created: 0, operated: 0, live: 0, survivalEligible: 0, survived: 0, traders: 0, traders30d: 0, maxDrawdownBps: 0,
+  return30d: 0, return90d: 0, return365d: 0, returnAll: 0, volumeUsd: 0n, volume30dUsd: 0n };
+const EMPTY_POOL = { asOf: 0n, firstSampleAt: 0n, openedAt: 0n, settledAt: 0n, originalCreator: "0x0000000000000000000000000000000000000000", samples: 0,
+  traders: 0, traders30d: 0, maxDrawdownBps: 0, return7d: 0, return30d: 0, return90d: 0, return365d: 0, returnAll: 0, volumeUsd: 0n, volume30dUsd: 0n };
 const EMPTY_RECORD = { branding: { name: "", logo: "", banner: "", description: "", strategy: "", links: [], risk: 0 }, author: NATIVE, updatedAt: 0n,
   version: 0, current: false, hidden: false };
 
@@ -144,9 +160,26 @@ export function makeWorld(nowSeconds) {
     failAll: false,
     // MarketBranding records by pool, IPFS texts by CID, and the CIDs whose text read fails.
     brandings: {},
-    texts: { [DESC_CID]: DESC_TEXT, [STRAT_CID]: STRAT_TEXT },
+    texts: { [DESC_CID]: DESC_TEXT, [STRAT_CID]: STRAT_TEXT, [BIO_CID]: PROFILE_BIO },
     textFail: new Set(),
+    // CreatorDirectory: profiles, reported figures (by wallet and by pool), the directory's list and reserved names.
+    profiles: {},
+    creatorStats: {},
+    poolStats: {},
+    directory: [],
+    reserved: new Set(),
   };
+}
+
+/** What setProfile (args [username, avatar, bio]) or clearProfile (null) leaves in the directory. A new name drops the badge. */
+export function writeProfile(w, account, args) {
+  const key = account.toLowerCase();
+  if (!args) { delete w.profiles[key]; return; }
+  const prev = w.profiles[key] ?? EMPTY_PROFILE;
+  const keep = prev.username === args[0];
+  w.profiles[key] = { username: args[0], avatar: args[1], bio: args[2], updatedAt: w.now, verifiedAt: keep ? prev.verifiedAt : 0n,
+    verified: keep && prev.verified, hidden: prev.hidden };
+  if (!w.directory.some((a) => a.toLowerCase() === key)) w.directory.push(account);
 }
 
 /** sdk.readIpfsText / the runtime reader: the stored text, or a failure. */
@@ -197,6 +230,23 @@ export function read(w, target, key, fn, args = []) {
     if (fn === "factory") return w.brandFactory ?? FACTORY;
     if (fn === "brandingOf") return recordOf(args[0]);
     if (fn === "brandingsOf") return args[0].map(recordOf);
+  }
+  if (target === "directory") {
+    if (w.dirFail) throw new Error("mock: directory read failed");
+    const profileOf = (a) => w.profiles[String(a).toLowerCase()] ?? EMPTY_PROFILE;
+    const creatorOf = (a) => w.creatorStats[String(a).toLowerCase()] ?? EMPTY_CREATOR;
+    if (fn === "STATS_VERSION") return w.statsVersion ?? 1;
+    if (fn === "verifier") return w.verifier ?? VERIFIER;
+    if (fn === "profileOf") return profileOf(args[0]);
+    if (fn === "profilesOf") return args[0].map(profileOf);
+    if (fn === "ownerOfUsername") return Object.entries(w.profiles).find(([, p]) => p.username === args[0])?.[0] ?? NATIVE;
+    if (fn === "isReserved") return w.reserved.has(args[0]);
+    if (fn === "creatorCount") return BigInt(w.directory.length);
+    if (fn === "creatorsPage") return w.directory.slice(Number(args[0]), Number(args[0]) + Number(args[1]));
+    if (w.statsFail) throw new Error("mock: statistics read failed");
+    if (fn === "creatorStats") return creatorOf(args[0]);
+    if (fn === "creatorStatsOf") return args[0].map(creatorOf);
+    if (fn === "poolStatsOf") return args[0].map((p) => w.poolStats[String(p).toLowerCase()] ?? EMPTY_POOL);
   }
   if (target === "registry") {
     if (fn === "tradeFee") return w.fees?.[String(args[0]).toLowerCase()] ?? (w.custom ? [15, 13] : [30, 10]);
@@ -396,6 +446,55 @@ const FILE = 'input[type="file"]';
 const PNG_FILE = { name: "logo.png", mimeType: "image/png", size: 2_000 };
 /** Time for IPFS images (and their gateway fallbacks) to load or fail. */
 const IMAGE_WAIT = { wait: 900 };
+
+// ---- creator directory helpers ----
+const lowerOf = (a) => a.toLowerCase();
+/** Adds a wallet to the directory's list once (a profile or a report puts it there). */
+const listed = (w, account) => { if (!w.directory.some((a) => lowerOf(a) === lowerOf(account))) w.directory.push(account); };
+/** A profile of `account`; `patch` sets its fields (username, avatar, bio, verified, hidden). */
+const profile = (w, account, patch = {}) => {
+  listed(w, account);
+  w.profiles[lowerOf(account)] = { username: "", avatar: "", bio: "", updatedAt: w.now - 3_600n, verifiedAt: 0n, verified: false, hidden: false, ...patch };
+};
+/** A verified profile with a picture and a text. */
+const verified = (w, account, username) => profile(w, account, { username, avatar: AVATAR_CID, bio: BIO_CID, verified: true, verifiedAt: w.now - 1_800n });
+/** Reported creator figures, an hour old: 2 opened, 1 of 2 eligible survived (50%), +3.45% over 30 days, -1.2% over 90 days, no
+ * 1-year history, +22.1% in all, a 12.5% largest fall, 41 traders and $250,000 volume. */
+const reported = (w, account, patch = {}) => {
+  listed(w, account);
+  w.creatorStats[lowerOf(account)] = { asOf: w.now - 3_600n, created: 2, operated: 3, live: 1, survivalEligible: 2, survived: 1, traders: 41, traders30d: 12,
+    maxDrawdownBps: 1_250, return30d: 345, return90d: -120, return365d: NO_RETURN, returnAll: 2_210, volumeUsd: 250_000n * E18, volume30dUsd: 40_000n * E18,
+    ...patch };
+};
+/** Reported figures of market i, an hour old, opened by its current creator unless `patch` says otherwise: +4.1% over 30 days, a 9% fall,
+ * 17 traders, $90,000 volume. */
+const poolReport = (w, i, patch = {}) => {
+  const m = w.markets[i];
+  w.poolStats[lowerOf(m.pool)] = { asOf: w.now - 3_600n, firstSampleAt: w.now - 40n * DAYS, openedAt: w.now - 40n * DAYS, settledAt: 0n,
+    originalCreator: m.info.creator, samples: 960, traders: 17, traders30d: 6, maxDrawdownBps: 900, return7d: 120, return30d: 410, return90d: NO_RETURN,
+    return365d: NO_RETURN, returnAll: 520, volumeUsd: 90_000n * E18, volume30dUsd: 20_000n * E18, ...patch };
+};
+/** A report with no usable history: every return and the drawdown are the contract's sentinels, nothing is eligible for survival. */
+const EMPTY_HISTORY = { survivalEligible: 0, survived: 0, traders: 0, traders30d: 0, maxDrawdownBps: NO_DRAWDOWN, return30d: NO_RETURN, return90d: NO_RETURN,
+  return365d: NO_RETURN, returnAll: NO_RETURN, volumeUsd: 0n, volume30dUsd: 0n };
+/** ALPHA (verified, steady) and BETA (higher return, deeper fall) with reports; neither runs a market. */
+const twoCreators = (w) => {
+  verified(w, ALPHA, "alpha_ranges");
+  reported(w, ALPHA);
+  profile(w, BETA, { username: "beta_runs" });
+  reported(w, BETA, { return30d: 900, maxDrawdownBps: 3_000, returnAll: 1_000, volumeUsd: 500_000n * E18 });
+};
+/** The full rendered address and the short form of a wallet. */
+const shortOf = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const rank = (n, account) => `[data-rank="${n}"][data-creator="${lowerOf(account)}"]`;
+/** Every list page, then the directory reads that follow it. */
+const LIST_AND_INFO = [ALL_PAGES, { wait: 600 }];
+/** Directory reads that follow the market list on a small world. */
+const INFO_WAIT = { wait: 400 };
+const CREATORS = "/creators";
+const PROFILE = "/profile";
+const USERNAME_INPUT = 'input[data-profile-field="username"]';
+const BIO_INPUT = 'textarea[data-profile-field="bio"]';
 
 export const FIXTURES = [
   { name: "home-live", path: "/", wallet: "guest",
@@ -764,6 +863,119 @@ export const FIXTURES = [
   { name: "creator-page-many", path: `/creator/${ME}`, wallet: "guest",
     setup: (w) => { many(w, 118); w.markets[1].info.creator = OTHER; w.markets[DEEP].info.creator = ME; }, steps: [ALL_PAGES],
     expect: { absentTexts: ["creator.none", "list.loading"], raw: { present: [extraAddr("7a", DEEP - 1)], absent: [POOL2] } } },
+
+  // ---- `/creator/<address>`: profile, badge, live and reported figures, who opened and who runs each market ----
+  { name: "creator-profile", path: `/creator/${ME}`, wallet: "connected", setup: (w) => { verified(w, ME, "steady_alpha"); reported(w, ME); poolReport(w, 1); },
+    steps: [INFO_WAIT, IMAGE_WAIT],
+    expect: { texts: ["profile.verified", "profile.badgeAbout", "profile.byWallet", "profile.bio", "stats.title", "stats.liveTitle", "stats.reportedTitle",
+      "stats.reportedBy", "stats.valueNote", "stats.trust", "lead.sort.survival", "stats.survivalOf", "roles.opened", "roles.runs", "creator.runsTitle"],
+    absentTexts: ["profile.hiddenNote", "stats.none", "profile.noVerifier", "creator.openedTitle"], enabled: ["profile.edit"],
+    selectors: ['[data-reported="ok"]', '[data-profile="bio"] [data-flap-ipfs-text-state="ready"]', '[data-profile="header"] [data-brand-image="shown"]',
+      '[data-username="steady_alpha"]'],
+    raw: { present: ["steady_alpha", ME, PROFILE_BIO, "+3.45%", "-1.2%", "+22.1%", "12.5%", "$250,000", "50%", "$180,000", "+4.1%", "9%", "$90,000"] } } },
+  { name: "creator-profile-unverified", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => profile(w, OTHER, { username: "plain_name" }),
+    steps: [INFO_WAIT],
+    expect: { texts: ["creator.wallet", "stats.none"], absentTexts: ["profile.verified", "profile.badgeAbout", "profile.bio", "creator.you"], absent: ["profile.edit"],
+      raw: { present: ["plain_name", OTHER] } } },
+  // A moderator hid the profile: no name, picture, text or badge; only the address.
+  { name: "creator-profile-hidden", path: `/creator/${OTHER}`, wallet: "guest",
+    setup: (w) => profile(w, OTHER, { username: "hidden_name", avatar: AVATAR_CID, bio: BIO_CID, verified: true, hidden: true }), steps: [INFO_WAIT],
+    expect: { texts: ["profile.hiddenNote", "profile.hidden"], absentTexts: ["profile.verified", "profile.bio", "profile.byWallet"],
+      selectors: ['[data-profile="header"] [data-avatar="none"]'], raw: { present: [OTHER], absent: ["hidden_name", PROFILE_BIO] } } },
+  { name: "creator-no-profile", path: `/creator/${OTHER}`, wallet: "guest", steps: [INFO_WAIT],
+    expect: { texts: ["profile.noName", "stats.none", "stats.na", "stats.valueNote"], absentTexts: ["profile.verified", "stats.reportedBy", "load.error"],
+      selectors: ['[data-avatar="none"]', '[data-reported="none"]'], raw: { present: [OTHER, "$180,000"] } } },
+  // Reported, but without enough history: every sentinel shows as unavailable and is never printed as a number.
+  { name: "creator-stats-empty-history", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => reported(w, OTHER, EMPTY_HISTORY), steps: [INFO_WAIT],
+    expect: { texts: ["stats.reportedBy", "stats.na"],
+      raw: { absent: ["21,474,836", "42,949,672", "2147483648", "4294967295"] } } },
+  { name: "creator-stats-stale", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => reported(w, OTHER, { asOf: w.now - 3n * DAYS }), steps: [INFO_WAIT],
+    expect: { texts: ["stats.stale", "stats.na"], absentTexts: ["stats.reportedBy"], selectors: ['[data-reported="stale"]'],
+      raw: { absent: ["+3.45%", "$250,000", "12.5%"] } } },
+  { name: "creator-stats-version", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => { reported(w, OTHER); w.statsVersion = 2; }, steps: [INFO_WAIT],
+    expect: { texts: ["stats.version"], absentTexts: ["stats.reportedBy"], raw: { absent: ["+3.45%"] } } },
+  // The directory cannot be read: the markets and their live figures still show.
+  { name: "creator-dir-failed", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => { w.dirFail = true; }, steps: [INFO_WAIT],
+    expect: { texts: ["profile.readFailed", "stats.failed", "stat.leverageNow", "creator.runsTitle"], absentTexts: ["load.error", "creator.none"],
+      raw: { present: [POOL, "$180,000"] } } },
+  { name: "creator-no-verifier", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => { w.verifier = NATIVE; }, steps: [INFO_WAIT],
+    expect: { texts: ["profile.noVerifier"] } },
+  // After a takeover: the wallet that opened NVDA sees it under "opened", with the new operator; the operator's page names the opener.
+  { name: "creator-takeover-opener", path: `/creator/${ME}`, wallet: "connected", setup: (w) => { poolReport(w, 0, { originalCreator: ME }); }, steps: [INFO_WAIT],
+    expect: { texts: ["creator.openedTitle", "creator.openedAbout", "roles.opened", "roles.runs"],
+      selectors: [`[data-creator="opened"] [data-market-roles="${lowerOf(POOL)}"]`], raw: { present: [POOL, POOL2, shortOf(OTHER)] } } },
+  { name: "creator-takeover-operator", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => { poolReport(w, 0, { originalCreator: ME }); }, steps: [INFO_WAIT],
+    expect: { texts: ["roles.opened", "roles.runs"], absentTexts: ["creator.openedTitle"],
+      selectors: [`[data-market-roles="${lowerOf(POOL)}"]`], raw: { present: [POOL, shortOf(ME), "+4.1%"] } } },
+  // A settled market stays on the page of its last operator, with no live value and its reported figures.
+  { name: "creator-settled", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => { settled(w); poolReport(w, 0, { settledAt: w.now - DAYS }); },
+    steps: [INFO_WAIT],
+    expect: { texts: ["state.settled", "roles.lastRun", "roles.opened"], absentTexts: ["roles.runs", "creator.none"], raw: { present: [POOL, "$0", "+4.1%"] } } },
+  // Live figures cover every registry page: the wallet's only market is on a later page.
+  { name: "creator-many-live", path: `/creator/${ME}`, wallet: "guest",
+    setup: (w) => { many(w, 118); w.markets[1].info.creator = OTHER; w.markets[DEEP].info.creator = ME; reported(w, ME); }, steps: LIST_AND_INFO,
+    expect: { texts: ["stats.reportedBy"], absentTexts: ["list.loading", "creator.none"], raw: { present: ["$180,000", "+3.45%"] } } },
+
+  // ---- `/creators`: rankings over the directory list and every registry page ----
+  { name: "creators", path: CREATORS, wallet: "guest", steps: [INFO_WAIT],
+    expect: { texts: ["lead.title", "lead.about", "lead.sortBy", "lead.window", "stats.none", "lead.sort.value", "stats.live", "lead.sort.survival"],
+      absentTexts: ["lead.empty", "load.error", "lead.dirFailed", "lead.infoFailed", "profile.noVerifier"],
+      enabled: [["lead.view", 0], "lead.sort.drawdown", "lead.reverse", "lead.win.all"],
+      selectors: [rank(1, ME), rank(2, OTHER)], raw: { present: [ME, OTHER, "$180,000"] } } },
+  { name: "creators-reported", path: CREATORS, wallet: "guest", setup: twoCreators, steps: [INFO_WAIT, IMAGE_WAIT],
+    expect: { texts: ["profile.verified", "stats.reportedBy", "stats.none"], selectors: [rank(1, ME), rank(2, OTHER), '[data-username="alpha_ranges"]'],
+      raw: { present: ["alpha_ranges", "beta_runs", ALPHA, BETA, "+3.45%", "+9%", "12.5%", "$500,000"] } } },
+  // Usernames are unique on chain; even if two wallets showed the same name, each row keeps its own full address.
+  { name: "creators-duplicate-names", path: CREATORS, wallet: "guest",
+    setup: (w) => { profile(w, ALPHA, { username: "same_name" }); profile(w, BETA, { username: "same_name", verified: true }); }, steps: [INFO_WAIT],
+    expect: { selectors: [`[data-creator="${lowerOf(ALPHA)}"] [data-username="same_name"]`, `[data-creator="${lowerOf(BETA)}"] [data-username="same_name"]`],
+      raw: { present: [ALPHA, BETA] } } },
+  { name: "creators-hidden", path: CREATORS, wallet: "guest", setup: (w) => { profile(w, ALPHA, { username: "hidden_alpha", verified: true, hidden: true }); },
+    steps: [INFO_WAIT],
+    expect: { texts: ["profile.hidden"], absentTexts: ["profile.verified"], selectors: [`[data-creator="${lowerOf(ALPHA)}"]`],
+      raw: { present: [ALPHA], absent: ["hidden_alpha"] } } },
+  // A wallet whose only market is on a later registry page is ranked once every page is read.
+  { name: "creators-many", path: CREATORS, wallet: "guest", setup: (w) => { many(w, 118); w.markets[DEEP].info.creator = ALPHA; }, steps: LIST_AND_INFO,
+    expect: { absentTexts: ["list.loading", "lead.empty", "load.error"], selectors: [`[data-creator="${lowerOf(ALPHA)}"]`, rank(1, OTHER)],
+      raw: { present: [ALPHA, "$21,240,000"] } } },
+  { name: "creators-loading", path: CREATORS, wallet: "guest", setup: (w) => { many(w, 118); w.hangPools = new Set([w.markets[60].pool.toLowerCase()]); },
+    expect: { texts: ["list.loading"], selectors: ["[aria-busy='true']"], absentTexts: ["lead.empty", "load.error"] } },
+  { name: "creators-empty", path: CREATORS, wallet: "guest", setup: (w) => { w.markets = []; }, steps: [INFO_WAIT],
+    expect: { texts: ["lead.empty"], absentTexts: ["load.error"] } },
+  { name: "creators-dir-failed", path: CREATORS, wallet: "guest", setup: (w) => { w.dirFail = true; }, steps: [INFO_WAIT],
+    expect: { texts: ["lead.dirFailed", "stats.failed"], enabled: ["load.retry"], absentTexts: ["load.error", "lead.empty"],
+      raw: { present: [ME, OTHER, "$180,000"] } } },
+  { name: "creators-stats-failed", path: CREATORS, wallet: "guest", setup: (w) => { twoCreators(w); w.statsFail = true; }, steps: [INFO_WAIT],
+    expect: { texts: ["lead.infoFailed", "stats.failed"], enabled: ["load.retry"], raw: { present: ["alpha_ranges"], absent: ["+3.45%"] } } },
+  // The last operator of a settled market is ranked too, with nothing running now.
+  { name: "creators-settled", path: CREATORS, wallet: "guest", setup: (w) => { settled(w); }, steps: [INFO_WAIT],
+    expect: { selectors: [rank(1, ME), rank(2, OTHER)], raw: { present: [OTHER, "$0"] } } },
+  { name: "creators-stale", path: CREATORS, wallet: "guest", setup: (w) => { reported(w, ALPHA, { asOf: w.now - 3n * DAYS }); }, steps: [INFO_WAIT],
+    expect: { texts: ["stats.stale"], raw: { absent: ["+3.45%"] } } },
+  { name: "creators-over-bound", path: CREATORS, wallet: "guest",
+    setup: (w) => { for (let i = 1; i <= LIST_MAX + 5; i++) w.directory.push(extraAddr("5a", i)); }, steps: [{ wait: 1_200 }],
+    expect: { texts: ["lead.capped"], enabled: ["page.next"], absentTexts: ["load.error"] } },
+
+  // ---- `/profile`: edit your own profile ----
+  { name: "profile-editor", path: PROFILE, wallet: "connected", steps: [INFO_WAIT],
+    expect: { texts: ["profile.title", "profile.intro", "profile.username", "profile.usernameHint", "profile.avatar", "profile.bio", "profile.noSelfBadge",
+      "brand.imageHint", "creator.wallet"], disabled: ["profile.save", "profile.uploadAvatar"], absent: ["profile.clear"],
+    absentTexts: ["profile.readFailed", "profile.badgeLoss"], raw: { present: [ME] } } },
+  { name: "profile-editor-prefilled", path: PROFILE, wallet: "connected", setup: (w) => verified(w, ME, "steady_alpha"), steps: [INFO_WAIT, IMAGE_WAIT],
+    expect: { texts: ["profile.clearNote"], enabled: ["profile.save", "profile.clear", "profile.removeAvatar"], absentTexts: ["profile.badgeLoss"],
+      selectors: [`${USERNAME_INPUT}[value="steady_alpha"]`, '[data-brand-image="shown"]'] } },
+  { name: "profile-editor-guest", path: PROFILE, wallet: "guest", expect: { texts: ["wallet.needed", "profile.title"], absent: ["profile.save"] } },
+  { name: "profile-editor-hidden", path: PROFILE, wallet: "connected", setup: (w) => profile(w, ME, { username: "x_hidden", hidden: true }), steps: [INFO_WAIT],
+    expect: { texts: ["profile.hiddenOwn"], enabled: ["profile.save"] } },
+  { name: "profile-editor-read-failed", path: PROFILE, wallet: "connected", setup: (w) => { w.dirFail = true; }, steps: [INFO_WAIT],
+    expect: { texts: ["profile.readFailed", "profile.username"], absentTexts: ["load.error"] } },
+  { name: "profile-editor-invalid", path: PROFILE, wallet: "connected", steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "Bad Name"] }],
+    expect: { texts: ["profile.nameBad"], disabled: ["profile.save"] } },
+  { name: "profile-editor-badge-loss", path: PROFILE, wallet: "connected", setup: (w) => verified(w, ME, "steady_alpha"),
+    steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "new_name"] }], expect: { texts: ["profile.badgeLoss"], enabled: ["profile.save"] } },
+  { name: "profile-editor-bio-long", path: PROFILE, wallet: "connected",
+    steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "my_name"] }, { fill: [BIO_INPUT, 0, "x".repeat(1_001)] }],
+    expect: { texts: ["brand.textLong"], disabled: ["profile.save"] } },
 ];
 
 // ---------------------------------------------------------------------------------------------
@@ -1145,4 +1357,53 @@ export const FLOWS = [
     calls: [["push", EDITOR]], expect: { texts: ["brand.title"] } },
   { name: "me-creator-link", path: "/me", wallet: "connected", steps: [{ click: "creator.mine" }, { wait: 500 }],
     calls: [["push", `/creator/${ME}`]], expect: { texts: ["creator.you"] } },
+
+  // ---- rankings: sort by a reported column (unavailable last), reverse, change the return period, open a profile ----
+  { name: "creators-sort-return", path: CREATORS, wallet: "guest", setup: twoCreators, steps: [INFO_WAIT, { click: "lead.sort.return" }, { wait: 200 }],
+    expect: { selectors: [rank(1, BETA), rank(2, ALPHA), rank(3, ME), rank(4, OTHER)] } },
+  { name: "creators-sort-drawdown", path: CREATORS, wallet: "guest", setup: twoCreators, steps: [INFO_WAIT, { click: "lead.sort.drawdown" }, { wait: 200 }],
+    expect: { selectors: [rank(1, ALPHA), rank(2, BETA), rank(3, ME)] } },
+  { name: "creators-sort-reverse", path: CREATORS, wallet: "guest", setup: twoCreators,
+    steps: [INFO_WAIT, { click: "lead.sort.drawdown" }, { click: "lead.reverse" }, { wait: 200 }],
+    expect: { selectors: [rank(1, BETA), rank(2, ALPHA), rank(3, ME), rank(4, OTHER)] } },
+  { name: "creators-window-all", path: CREATORS, wallet: "guest", setup: twoCreators,
+    steps: [INFO_WAIT, { click: "lead.win.all" }, { click: "lead.sort.return" }, { wait: 200 }],
+    expect: { selectors: [rank(1, ALPHA), rank(2, BETA)], raw: { present: ["+22.1%", "+10%"] } } },
+  { name: "creators-view", path: CREATORS, wallet: "guest", steps: [INFO_WAIT, { click: ["lead.view", 0] }, { wait: 500 }],
+    calls: [["push", `/creator/${ME}`]], expect: { texts: ["creator.title", "stats.title"] } },
+  { name: "route-creators", path: "/", wallet: "guest", steps: [{ click: "nav.creators" }, { wait: 500 }],
+    calls: [["push", CREATORS]], expect: { texts: ["lead.title"] } },
+  { name: "route-profile", path: `/creator/${ME}`, wallet: "connected", steps: [{ click: "profile.edit" }, { wait: 400 }],
+    calls: [["push", PROFILE]], expect: { texts: ["profile.title"] } },
+  { name: "me-profile-link", path: "/me", wallet: "connected", steps: [{ click: "profile.edit" }, { wait: 400 }],
+    calls: [["push", PROFILE]], expect: { texts: ["profile.title"] } },
+
+  // ---- the profile editor: save (text uploaded on Save, picture on Upload), keep unchanged CIDs, name checks, delete ----
+  { name: "profile-save", path: PROFILE, wallet: "connected",
+    steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "my_name"] }, { fill: [BIO_INPUT, 0, "Hello"] }, { click: "profile.save" }, { wait: 800 }],
+    calls: [["uploadText", null, ["Hello"]], ["simulateContract", "setProfile", ["my_name", "", uploadedTextCid(1)]], ["writeContract", "setProfile"],
+      ["waitForTx"]], noCalls: ["uploadImage"], expect: { texts: ["tx.success"], enabled: ["profile.clear"] } },
+  { name: "profile-avatar", path: PROFILE, wallet: "connected",
+    steps: [INFO_WAIT, { file: [FILE, 0, PNG_FILE] }, { click: "profile.uploadAvatar" }, { wait: 400 }, { fill: [USERNAME_INPUT, 0, "my_name"] },
+      { click: "profile.save" }, { wait: 800 }],
+    calls: [["uploadImage", null, ["image/png", "2000"]], ["simulateContract", "setProfile", ["my_name", UPLOADED_IMAGE, ""]]], noCalls: ["uploadText"],
+    expect: { texts: ["tx.success"], selectors: ['[data-brand-image="shown"]'] } },
+  { name: "profile-unchanged", path: PROFILE, wallet: "connected", setup: (w) => verified(w, ME, "steady_alpha"),
+    steps: [INFO_WAIT, { wait: 300 }, { click: "profile.save" }, { wait: 800 }],
+    calls: [["simulateContract", "setProfile", ["steady_alpha", AVATAR_CID, BIO_CID]]], noCalls: ["uploadText", "uploadImage"] },
+  { name: "profile-name-taken", path: PROFILE, wallet: "connected", setup: (w) => profile(w, OTHER, { username: "taken_name" }),
+    steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "taken_name"] }, { click: "profile.save" }, { wait: 500 }],
+    expect: { texts: ["err.usernameTaken"] }, noCalls: ["simulateContract", "writeContract"] },
+  { name: "profile-name-reserved", path: PROFILE, wallet: "connected", setup: (w) => { w.reserved.add("admin_team"); },
+    steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "admin_team"] }, { click: "profile.save" }, { wait: 500 }],
+    expect: { texts: ["err.usernameReserved"] }, noCalls: ["simulateContract", "writeContract"] },
+  { name: "profile-revert", path: PROFILE, wallet: "connected", setup: (w) => { w.revert = "UsernameTaken"; },
+    steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "my_name"] }, { click: "profile.save" }, { wait: 500 }],
+    expect: { texts: ["err.usernameTaken"], raw: { absent: ["UsernameTaken"] } } },
+  { name: "profile-bio-upload-failed", path: PROFILE, wallet: "connected", setup: (w) => { w.textUploadFail = "UPLOAD_PIN_FAILED"; },
+    steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "my_name"] }, { fill: [BIO_INPUT, 0, "Hello"] }, { click: "profile.save" }, { wait: 500 }],
+    expect: { texts: ["profile.bioUploadFailed"], enabled: ["profile.save"] }, noCalls: ["simulateContract", "writeContract"] },
+  { name: "profile-clear", path: PROFILE, wallet: "connected", setup: (w) => verified(w, ME, "steady_alpha"),
+    steps: [INFO_WAIT, { click: "profile.clear" }, { wait: 500 }],
+    calls: [["simulateContract", "clearProfile"], ["writeContract", "clearProfile"]], expect: { texts: ["tx.success"], absent: ["profile.clear"] } },
 ];

@@ -8,8 +8,8 @@ import messages from "more:i18n";
 import manifest from "more:manifest";
 import { MiniAppContext, MiniAppRoutingContext } from "more:runtime-store";
 import { encodeErrorResult } from "viem";
-import { brandingAbi, coinFactoryAbi, coinVaultFactoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi, revenueAbi, settlementVaultAbi } from "more:abi";
-import { FIXTURES, FLOWS, ME, POOL as FIXTURE_POOL, makeWorld, read, readText, resolve, uploadedTextCid, UPLOADED_IMAGE } from "more:fixtures";
+import { brandingAbi, coinFactoryAbi, coinVaultFactoryAbi, directoryAbi, errorsAbi, gatewayAbi, lensAbi, marketFactoryAbi, registryAbi, revenueAbi, settlementVaultAbi } from "more:abi";
+import { FIXTURES, FLOWS, ME, POOL as FIXTURE_POOL, makeWorld, read, readText, resolve, uploadedTextCid, UPLOADED_IMAGE, writeProfile } from "more:fixtures";
 import { later, makeI18n, makeWallet, never, notify, recorder, rejection } from "./host-common.mjs";
 
 const spec = globalThis.__MORE_CASE__;
@@ -20,7 +20,7 @@ fixture.setup?.(world);
 
 const ROOTS = new Map([
   [revenueAbi, "revenue"], [registryAbi, "registry"], [lensAbi, "lens"], [gatewayAbi, "gateway"], [marketFactoryAbi, "marketFactory"], [settlementVaultAbi, "settlementVault"],
-  [coinFactoryAbi, "coinFactory"], [coinVaultFactoryAbi, "vaultFactory"], [brandingAbi, "branding"],
+  [coinFactoryAbi, "coinFactory"], [coinVaultFactoryAbi, "vaultFactory"], [brandingAbi, "branding"], [directoryAbi, "directory"],
 ]);
 const i18n = makeI18n(messages, spec.locale, manifest.i18n?.[0] ?? "zh");
 const wallet = makeWallet(fixture.wallet, ME, note);
@@ -99,6 +99,9 @@ const sdk = {
         : { name: "", logo: "", banner: "", description: "", strategy: "", links: [], risk: 0 };
       world.brandings[pool] = { branding, author: ME, updatedAt: world.now, version, current: true, hidden: false };
     }
+    // A saved or deleted profile is what the next directory read returns.
+    if (request.functionName === "setProfile") writeProfile(world, ME, request.args);
+    if (request.functionName === "clearProfile") writeProfile(world, ME, null);
     return `0x${"ab".repeat(32)}`;
   },
   async waitForTx(hash) { note("waitForTx", null, [hash]); return later({ status: "success", transactionHash: hash }); },
