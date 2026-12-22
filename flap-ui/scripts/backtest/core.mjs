@@ -9,9 +9,11 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-export const COMPONENT = path.resolve(here, "..", "..", "miniapp", "more", "Component.tsx");
-const NAMES = ["btSimulate", "btHold", "btHistory", "btCandles", "btPoints", "btPages", "btDecimal", "btChoices", "btWeekend", "btEffBand",
-  "btFundingRate", "btDestination", "btSellRate", "btBuyRate", "btLevDown", "btZoneOf"];
+/** The shipped Component.tsx; BACKTEST_COMPONENT=<file> points the tests and the trace at another copy (mutation checks). */
+export const COMPONENT = process.env.BACKTEST_COMPONENT ? path.resolve(process.env.BACKTEST_COMPONENT)
+  : path.resolve(here, "..", "..", "miniapp", "more", "Component.tsx");
+const NAMES = ["btSimulate", "btHold", "btHistory", "btCandles", "btPoints", "btReadBack", "btDecimal", "btChoices", "btWeekend", "btEffBand",
+  "btFundingRate", "btDestination", "btSellRate", "btBuyRate", "btLevDown", "btLevUp", "btZoneOf", "btExit", "btExitMax"];
 
 /** The core region's source text. */
 export function coreSource(file = COMPONENT) {
