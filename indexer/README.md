@@ -15,7 +15,9 @@ Node 22.13 or later (it uses the built-in `node:sqlite`; no native dependency).
 
 1. `cd contracts && forge build` from the repo root, then `node abi.mjs --check` here. The ABI items the indexer
    uses are committed in `abi/`; `npm run abi` refreshes them after a contract change (the tests fail if they drift).
-2. `npm ci --ignore-scripts` and `npm test`.
+2. `npm ci --ignore-scripts` and `npm test`. One test deploys the compiled `CreatorDirectory` on a local `anvil`
+   node (from Foundry; `ANVIL_BIN` overrides the path) and sends real reports to it; it is skipped when anvil or
+   the Forge artifacts are missing.
 3. Export the settings below and run `node run.mjs --once` for one simulated pass, or `npm start` for the loop
    (every `INDEXER_INTERVAL_SECONDS`) under a process supervisor.
 
@@ -36,7 +38,7 @@ Node 22.13 or later (it uses the built-in `node:sqlite`; no native dependency).
 | `INDEXER_REPORTER` | directory `reporter()` | Account the simulation runs as. |
 | `INDEXER_REPORT_SECONDS` | 3600 | Least chain time between two report rounds. |
 | `INDEXER_REFRESH_SECONDS` | 21600 | An unchanged entry is posted again once its stored report is this old, so it never looks stale. |
-| `INDEXER_REPORT_BATCH` | 25 | Entries per transaction. |
+| `INDEXER_REPORT_BATCH` | 25 | Entries per transaction, 1 to 100 (`CreatorDirectory.MAX_BATCH`; a larger batch would revert). Measured on the compiled directory: 25 new entries cost about 2.65M gas (`reportPools`) and 3.15M (`reportCreators`), so above about 60 entries `INDEXER_MAX_GAS` must be raised too. |
 | `INDEXER_LIVE`, `INDEXER_KEY`, `INDEXER_MAX_GAS_WEI`, `INDEXER_MAX_GAS` | off | Sending, see below. |
 
 ## Safety model (same as the keeper)
@@ -74,6 +76,9 @@ Node 22.13 or later (it uses the built-in `node:sqlite`; no native dependency).
 - **Gaps, never invented values.** A read that fails after retries, or a `state()` with price 0 (no readable
   price; the pool then reports NAV 0), is recorded as a gap, not a sample. If every read of a range fails the
   provider is treated as down and the range is retried later. `leaderboard.json` shows `sampleGaps` per pool.
+- **Not indexed.** StabilityPool events (stakes, rewards, campaigns including `CampaignReplaced`) and the registry's
+  `activePools` view: staking and campaigns are not part of the version 1 statistics, and the open/settled state
+  comes from the factory events.
 - **History.** Reads at old blocks need an archive node, or a node that still keeps the state of those blocks.
   Without one, a back-fill records gaps and the affected returns are unavailable. Keeping up with the head needs
   only recent state.
@@ -134,7 +139,7 @@ of the last processed block), `asOfBlock`, the factories and registry, `sampleSe
 - Reporter key: the timelock must appoint `reporter` on the deployed `CreatorDirectory`; until then reports are
   skipped (simulation needs a reporter to simulate as, or `INDEXER_REPORTER`).
 - Start block and addresses per deployment (V2 addresses are placeholders today).
-- The directory's maximum batch size and the UI's staleness threshold: `INDEXER_REPORT_BATCH` must not exceed the
-  former, `INDEXER_REFRESH_SECONDS` plus `INDEXER_REPORT_SECONDS` must stay below the latter.
+- The UI's staleness threshold: `INDEXER_REFRESH_SECONDS` plus `INDEXER_REPORT_SECONDS` must stay below it. (The
+  directory's batch limit, 100, is enforced at startup.)
 - Scale: every pass recomputes from the whole store in memory. That is fine for hundreds of markets; beyond that,
   make the statistics incremental.
