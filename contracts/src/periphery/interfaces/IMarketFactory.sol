@@ -23,6 +23,18 @@ interface IMarketFactory {
         Emergency
     }
 
+    /// @dev State of a creator's fee notice, as `MarketLens.feeNoticeStatus` reports it: `Pending` before its effective
+    ///      time, `Ready` to apply, `Expired` once `FEE_NOTICE_WINDOW` has passed after the effective time, `Invalid`
+    ///      when the market is not live or the platform fee has changed so the noticed rates are no longer allowed
+    ///      (the creator files a new notice).
+    enum NoticeStatus {
+        None,
+        Pending,
+        Ready,
+        Expired,
+        Invalid
+    }
+
     /// @notice What the factory records about one market.
     struct Market {
         address creator;
@@ -105,6 +117,10 @@ interface IMarketFactory {
     error OutOfBounds(bytes32 field);
     error TransferAmountMismatch();
     error Slippage(uint256 out, uint256 min);
+    /// @notice The fee notice was not applied within `FEE_NOTICE_WINDOW` after its effective time.
+    error FeeNoticeExpired();
+    /// @notice A platform fee change made the noticed rates invalid; the creator must file a new notice.
+    error FeeNoticeInvalid();
 
     // ---- opening ----
 
@@ -136,10 +152,13 @@ interface IMarketFactory {
     function openingInfo(address stock) external view returns (uint256 price, uint256 capacity, uint64 ceiling);
     function feeNotice(address pool) external view returns (uint8 next, uint64 at);
     function changeFee(address pool, uint8 fee) external;
+    /// @notice Anyone: applies a fee notice from its effective time until `FEE_NOTICE_WINDOW` after it.
     function applyFee(address pool) external;
+    /// @notice How long after its effective time a fee notice may still be applied (7 days).
+    function FEE_NOTICE_WINDOW() external view returns (uint256);
 
-    /// @notice Opens the market of `(stock, tier)`: locks `launchStake` coin, creates, binds and seeds the pool with
-    ///         the caller's stock. The caller receives the xSTOCK and sUSD. Multiple independent pools can use the same settings.
+    /// @notice Opens the market of `(stock, tier)`: locks `stakeFor(stock)` coin, creates, binds and seeds the pool
+    ///         with the caller's stock. Reverts `IMarketRegistry.NotCloser` once this factory is no longer the closer. The caller receives the xSTOCK and sUSD. Multiple independent pools can use the same settings.
     /// @param stock The listed bStock.
     /// @param tier The leverage setting.
     /// @param leverageStock Stock for the leverage side.
@@ -172,7 +191,8 @@ interface IMarketFactory {
     function emergencyClose(address pool) external;
 
     /// @notice Anyone: replaces the creator of a market closing by the creator or for inactivity, locking the
-    ///         current `launchStake`; the old creator's stake is returned and deposits reopen.
+    ///         current `launchStake` (not the slot-scaled bond: no new slot is taken); the old creator's stake is
+    ///         returned and deposits reopen.
     function takeOver(address pool) external;
 
     /// @notice Anyone, after the notice: settles the market into the SettlementVault with a fresh guarded price and
@@ -190,6 +210,8 @@ interface IMarketFactory {
 
     // ---- settings (timelock) ----
     function setLaunchStake(uint256 value) external;
+    /// @notice Bond increase per unsettled pool of the same stock, in basis points of `launchStake` (0 to 10,000).
+    function setSlotStepBps(uint256 value) external;
     function setCloseNotice(uint256 value) external;
     function setBrokenNotice(uint256 value) external;
     function setInactiveValueUsd(uint256 value) external;
@@ -211,6 +233,10 @@ interface IMarketFactory {
     function riskConfig() external view returns (address);
     function lens() external view returns (address);
     function launchStake() external view returns (uint256);
+    function slotStepBps() external view returns (uint256);
+    /// @notice The bond a new market of `stock` locks now: `launchStake * (10_000 + slotStepBps * n) / 10_000`, where
+    ///         `n` is the number of unsettled pools of `stock` at the registry, whoever created them.
+    function stakeFor(address stock) external view returns (uint256);
     function closeNotice() external view returns (uint256);
     function brokenNotice() external view returns (uint256);
     function inactiveValueUsd() external view returns (uint256);

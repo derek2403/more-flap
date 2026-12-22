@@ -245,16 +245,19 @@ contract MarketFactorySettleTest is MarketFactoryBase {
     }
 
     function test_two_markets_hold_separate_stakes() public {
+        // The second open pool of the stock locks one slot step more (M1).
+        uint256 bond = factory.stakeFor(address(stock));
+        assertEq(bond, STAKE * 5 / 4);
         address p2 = _openTier(bob, Tier.X1_5);
-        assertEq(factory.totalStaked(), 2 * STAKE);
+        assertEq(factory.totalStaked(), STAKE + bond);
         vm.prank(alice);
         factory.requestClose(p);
         vm.prank(guardian);
         factory.emergencyClose(p);
         _fresh();
         factory.settle(p);
-        assertEq(factory.totalStaked(), STAKE, "bob's stake is still locked");
-        assertEq(_info(p2).stake, STAKE);
+        assertEq(factory.totalStaked(), bond, "bob's stake is still locked");
+        assertEq(_info(p2).stake, bond);
         assertEq(uint8(_info(p2).state), uint8(IMarketFactory.State.Live));
         _assertStakeBooks();
     }
@@ -264,6 +267,7 @@ contract MarketFactorySettleTest is MarketFactoryBase {
         MarketFactory f = _deployFactory(address(bc));
         _fundCreatorWith(carol, address(bc), address(f));
         stock.mint(carol, 1000e18);
+        uint256 bond = f.stakeFor(address(stock));
         vm.prank(carol);
         address pc = f.createMarket(address(stock), Tier.X1_5, LEV, 0, 0);
 
@@ -273,27 +277,27 @@ contract MarketFactorySettleTest is MarketFactoryBase {
         skip(7 days);
         _fresh();
         vm.expectEmit(true, false, false, true, address(f));
-        emit IMarketFactory.StakeRefundDeferred(carol, STAKE);
+        emit IMarketFactory.StakeRefundDeferred(carol, bond);
         f.settle(pc);
 
         assertEq(uint8(f.marketInfo(pc).state), uint8(IMarketFactory.State.Settled));
-        assertEq(f.owed(carol), STAKE);
-        assertEq(f.totalOwed(), STAKE);
+        assertEq(f.owed(carol), bond);
+        assertEq(f.totalOwed(), bond);
         assertEq(f.totalStaked(), 0);
-        assertEq(bc.balanceOf(address(f)), STAKE);
+        assertEq(bc.balanceOf(address(f)), bond);
 
         vm.prank(carol);
         vm.expectRevert(SafeTransferLib.TransferFailed.selector);
         f.withdrawOwed();
-        assertEq(f.owed(carol), STAKE, "still owed");
+        assertEq(f.owed(carol), bond, "still owed");
 
         bc.setBlocked(carol, false);
         uint256 before = bc.balanceOf(carol);
         vm.expectEmit(true, false, false, true, address(f));
-        emit IMarketFactory.OwedWithdrawn(carol, STAKE);
+        emit IMarketFactory.OwedWithdrawn(carol, bond);
         vm.prank(carol);
         f.withdrawOwed();
-        assertEq(bc.balanceOf(carol) - before, STAKE);
+        assertEq(bc.balanceOf(carol) - before, bond);
         assertEq(f.owed(carol), 0);
         assertEq(f.totalOwed(), 0);
         assertEq(bc.balanceOf(address(f)), 0);
@@ -309,6 +313,7 @@ contract MarketFactorySettleTest is MarketFactoryBase {
         _fundCreatorWith(carol, address(bc), address(f));
         _fundCreatorWith(dave, address(bc), address(f));
         stock.mint(carol, 1000e18);
+        uint256 bond = f.stakeFor(address(stock));
         vm.prank(carol);
         address pc = f.createMarket(address(stock), Tier.X1_5, LEV, 0, 0);
         vm.prank(carol);
@@ -318,9 +323,9 @@ contract MarketFactorySettleTest is MarketFactoryBase {
         vm.prank(dave);
         f.takeOver(pc);
         assertEq(f.marketInfo(pc).creator, dave);
-        assertEq(f.owed(carol), STAKE);
-        assertEq(f.totalStaked(), STAKE);
-        assertEq(bc.balanceOf(address(f)), 2 * STAKE);
+        assertEq(f.owed(carol), bond);
+        assertEq(f.totalStaked(), STAKE, "a takeover locks the plain launch stake");
+        assertEq(bc.balanceOf(address(f)), bond + STAKE);
     }
 
     // ---------------------------------------------------------------- end to end

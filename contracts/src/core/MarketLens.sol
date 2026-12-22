@@ -9,6 +9,8 @@ import {ITreasury} from "../interfaces/ITreasury.sol";
 import {IMarketRegistry} from "../interfaces/IMarketRegistry.sol";
 import {IStabilityPool} from "../interfaces/IStabilityPool.sol";
 import {LeverageMath} from "../libraries/LeverageMath.sol";
+import {TradingFees} from "../libraries/TradingFees.sol";
+import {IMarketFactory} from "../periphery/interfaces/IMarketFactory.sol";
 
 /// @dev The StabilityPool views the lens reads beyond `IStabilityPool` (same ABI as `StabilityPool`).
 interface IStabilityPoolStreams {
@@ -292,6 +294,37 @@ contract MarketLens {
     ///         lower leverage bound on leverage mints.
     function maxMintLeverage(address pool) external view returns (uint256) {
         return _maxMintLeverage(_ctx(pool));
+    }
+
+    /// @notice Where a creator's fee notice on `pool` stands at `factory`, with the noticed rates and its window.
+    /// @return status `None`, `Pending` (before `effectiveAt`), `Ready` (`applyFee` would pass), `Expired` (after
+    ///         `expiresAt`), or `Invalid` (market not live, or a platform fee change made the rates invalid).
+    /// @return fee The noticed creator fee, bp.
+    /// @return staker The noticed staker share, bp.
+    /// @return effectiveAt First second the notice may be applied.
+    /// @return expiresAt Last second the notice may be applied.
+    function feeNoticeStatus(address factory, address pool)
+        external
+        view
+        returns (IMarketFactory.NoticeStatus status, uint8 fee, uint8 staker, uint64 effectiveAt, uint64 expiresAt)
+    {
+        IMarketFactory f = IMarketFactory(factory);
+        (fee, effectiveAt) = f.feeNotice(pool);
+        if (effectiveAt == 0) return (status, 0, 0, 0, 0);
+        staker = f.pendingStaker(pool);
+        expiresAt = effectiveAt + uint64(f.FEE_NOTICE_WINDOW());
+        if (block.timestamp < effectiveAt) {
+            status = IMarketFactory.NoticeStatus.Pending;
+        } else if (block.timestamp > expiresAt) {
+            status = IMarketFactory.NoticeStatus.Expired;
+        } else if (
+            f.marketInfo(pool).state != IMarketFactory.State.Live
+                || !TradingFees.valid(staker, fee, IMarketRegistry(f.registry()).platformFee(pool))
+        ) {
+            status = IMarketFactory.NoticeStatus.Invalid;
+        } else {
+            status = IMarketFactory.NoticeStatus.Ready;
+        }
     }
 
     /// @notice The whole state of a market for the UI (SPEC-V2 §3.3).

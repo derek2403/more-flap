@@ -108,7 +108,8 @@ contract RegistryClosingTest is CoreFixture {
     // ---- settleMarket ----
 
     function test_settleMarket_closerOnly() public {
-        address[5] memory nots = [alice, multisig, guardian, address(timelock), creator];
+        // The timelock may settle a pool with no recorded closer (M2); see RegistrySlots.t.sol.
+        address[4] memory nots = [alice, multisig, guardian, creator];
         for (uint256 i; i < nots.length; ++i) {
             vm.prank(nots[i]);
             vm.expectRevert(IMarketRegistry.NotCloser.selector);

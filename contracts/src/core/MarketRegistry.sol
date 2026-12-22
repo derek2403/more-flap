@@ -35,11 +35,23 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
     MarketInfo[] internal _markets;
     mapping(address => uint256) public marketIndexPlusOne;
     mapping(address => address[]) internal _stockMarkets;
-    // Only factory pools are admitted here. Never scan historical pools on a mint.
+    // Every unsettled pool of a stock, whoever created it. Never scan historical pools on a mint.
     mapping(address => address[]) private _active;
     uint256 public constant MAX_ACTIVE = 16;
     error TooManyPools();
     mapping(address => uint8) public rebalanceStrength;
+    /// @inheritdoc IMarketRegistry
+    mapping(address => address) public closerOf;
+
+    /// @inheritdoc IMarketRegistry
+    function activePools(address stock) external view returns (address[] memory) {
+        return _active[stock];
+    }
+
+    /// @inheritdoc IMarketRegistry
+    function activeCount(address stock) external view returns (uint256) {
+        return _active[stock].length;
+    }
 
     function latestPool(address stock, Tier tier, address factory) external view returns (address) {
         address[] storage pools = _active[stock];
@@ -56,7 +68,10 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
         return result;
     }
 
-    /// @dev The caller checks its own post-deposit value against the room left by other pools.
+    /// @dev The caller checks its own post-deposit value against the room left by other pools. Other pools are valued
+    ///      at the stock's current feed price. A pool only enforces this cap inside a mint or a seed, after its own
+    ///      guarded read of the same feed in the same block has accepted that price (`PriceGuardLib.guardedPrice`
+    ///      returns the raw feed answer or reverts), so the price used here is always the one the pool uses.
     function stockRoom(address stock, address exclude) external view returns (uint256 room) {
         IRiskConfig rc = IRiskConfig(riskConfig);
         room = rc.maxMarketValueUsd(stock);
@@ -144,9 +159,19 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
         emit MarketFeesSet(pool, staker, creator, platform);
     }
 
+    /// @inheritdoc IMarketRegistry
+    /// @dev Above 40 bp in total the creator fee is cut by the excess; below 20 bp the staker share is raised by the
+    ///      shortfall (it stays at or under 15 bp, so within its 30 bp limit). The staker share is never cut.
     function setPlatformFee(address pool, uint8 platform) external onlyTimelock {
         Rates memory r = _rates[pool];
-        if (r.platform == 0 || marketClosing[pool]) revert BadParam();
+        if (r.platform == 0 || marketClosing[pool] || platform < 5 || platform > 15) revert BadParam();
+        uint256 total = uint256(r.staker) + r.creator + platform;
+        if (total > 40) {
+            if (total - 40 > r.creator) revert NoValidFees();
+            r.creator -= uint8(total - 40);
+        } else if (total < 20) {
+            r.staker += uint8(20 - total);
+        }
         _setRates(pool, r.staker, r.creator, platform);
     }
 
@@ -181,7 +206,9 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
             band.target = target == 0 ? (band.buy + band.sell) / 2 : uint64(target) * 1e16;
             if (band.sell > IRiskConfig(riskConfig).effectiveCeiling(p.stock)) revert BadParam();
         } else {
-            if (buyGap < 5 || buyGap > 15 || sellGap < 5 || sellGap > 10) revert BadParam();
+            if (strength != 0 || target != 0 || buyGap < 5 || buyGap > 15 || sellGap < 5 || sellGap > 10) {
+                revert BadParam();
+            }
             band = LeverageMath.bandFor(p.tier);
             band.buy = band.target - uint64(buyGap) * 1e16;
             band.sell = band.target + uint64(sellGap) * 1e16;
@@ -203,6 +230,8 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
         if (p.capacityUsd == 0 || p.capacityUsd > rc.maxMarketValueUsd(p.stock)) revert BadParam();
         if (p.initialNav < MIN_NAV || p.initialNav > MAX_NAV) revert BadParam();
         _checkLabel(p.label);
+        address[] storage active = _active[p.stock];
+        if (active.length >= MAX_ACTIVE) revert TooManyPools();
 
         m.pool = LibClone.cloneDeterministic(poolImpl, _salt(msg.sender, p.salt, 0));
         m.stabilityPool = LibClone.cloneDeterministic(stabilityPoolImpl, _salt(msg.sender, p.salt, 1));
@@ -250,10 +279,8 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
         marketIndexPlusOne[m.stabilityPool] = index + 1;
         marketIndexPlusOne[m.dollarToken] = index + 1;
         marketIndexPlusOne[m.leverageToken] = index + 1;
-        if (msg.sender == closer) {
-            if (_active[p.stock].length >= MAX_ACTIVE) revert TooManyPools();
-            _active[p.stock].push(m.pool);
-        }
+        active.push(m.pool);
+        if (msg.sender == closer) closerOf[m.pool] = msg.sender;
         _stockMarkets[p.stock].push(m.pool);
         emit MarketCreated(
             index, p.stock, msg.sender, p.tier, m.pool, m.stabilityPool, m.dollarToken, m.leverageToken, p.label
@@ -369,7 +396,8 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
 
     /// @inheritdoc IMarketRegistry
     function settleMarket(address pool, address to, uint256 priceOverride) external {
-        _requireCloser(pool);
+        if (msg.sender == timelock && closerOf[pool] == address(0)) _requirePool(pool);
+        else _requireCloser(pool);
         ILeveragePool(pool).settle(to, priceOverride);
         address[] storage pools = _active[ILeveragePool(pool).stock()];
         for (uint256 i; i < pools.length; ++i) {
@@ -445,8 +473,12 @@ contract MarketRegistry is MoreAuth, IMarketRegistry {
         if (i == 0 || _markets[i - 1].addrs.pool != pool) revert UnknownPool();
     }
 
+    /// @dev The closer recorded at creation keeps its rights over its own pools after `setCloser`; a pool with no
+    ///      recorded closer answers to the current one.
     function _requireCloser(address pool) internal view {
-        if (msg.sender != closer || msg.sender == address(0)) revert NotCloser();
+        address c = closerOf[pool];
+        if (c == address(0)) c = closer;
+        if (msg.sender != c || c == address(0)) revert NotCloser();
         _requirePool(pool);
     }
 

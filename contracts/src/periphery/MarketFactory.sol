@@ -26,7 +26,7 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
     using SafeTransferLib for address;
 
     // Bounds of the settings (SPEC-V2 §8).
-    uint256 public constant MIN_LAUNCH_STAKE = 1e18;
+    uint256 public constant MIN_LAUNCH_STAKE = 100_000e18;
     uint256 public constant MAX_LAUNCH_STAKE = 1e27;
     uint256 public constant MIN_CLOSE_NOTICE = 1 days;
     uint256 public constant MAX_CLOSE_NOTICE = 30 days;
@@ -39,6 +39,8 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
     uint256 public constant MAX_STALE_PERIOD = 90 days;
     uint256 public constant MIN_UNDERBACKED_PERIOD = 1 hours;
     uint256 public constant MAX_UNDERBACKED_PERIOD = 30 days;
+    /// @inheritdoc IMarketFactory
+    uint256 public constant FEE_NOTICE_WINDOW = 7 days;
 
     /// @dev NAV of one xSTOCK at opening, WAD.
     uint256 internal constant OPENING_NAV = 1e18;
@@ -70,6 +72,8 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
     uint256 public staleFeedPeriod = 14 days;
     /// @inheritdoc IMarketFactory
     uint256 public underbackedPeriod = 1 days;
+    /// @inheritdoc IMarketFactory
+    uint256 public slotStepBps = 2500;
 
     /// @inheritdoc IMarketFactory
     uint256 public nonce;
@@ -278,15 +282,19 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         }
     }
 
+    /// @inheritdoc IMarketFactory
     function applyFee(address pool) external nonReentrant {
         Notice memory pending = feeNotice[pool];
         if (_market(pool).state != State.Live || pending.at == 0 || block.timestamp < pending.at) {
             revert InvalidTerms();
         }
+        if (block.timestamp > pending.at + FEE_NOTICE_WINDOW) revert FeeNoticeExpired();
         uint8 staker = pendingStaker[pool];
+        IMarketRegistry reg = IMarketRegistry(registry);
+        if (!TradingFees.valid(staker, pending.next, reg.platformFee(pool))) revert FeeNoticeInvalid();
         delete feeNotice[pool];
         delete pendingStaker[pool];
-        IMarketRegistry(registry).updateMarketFees(pool, pending.next, staker);
+        reg.updateMarketFees(pool, pending.next, staker);
         emit FeeNotice(pool, pending.next, staker, 0);
     }
 
@@ -308,8 +316,10 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
         Options memory opt
     ) internal returns (address pool) {
         if (tier == Tier.Range && opt.buyGap < 105) revert InvalidTerms();
+        // A replaced closer must not open pools it could never close.
+        if (IMarketRegistry(registry).closer() != address(this)) revert IMarketRegistry.NotCloser();
 
-        uint256 stake = launchStake;
+        uint256 stake = stakeFor(stock);
         _pullStake(msg.sender, stake);
         pool = _create(stock, tier, opt);
         _markets[pool] = Market({
@@ -480,6 +490,13 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
     }
 
     /// @inheritdoc IMarketFactory
+    function setSlotStepBps(uint256 value) external onlyTimelock {
+        _bound("slotStepBps", value, 0, 10_000);
+        emit SettingChanged("slotStepBps", slotStepBps, value);
+        slotStepBps = value;
+    }
+
+    /// @inheritdoc IMarketFactory
     function setCloseNotice(uint256 value) external onlyTimelock {
         _bound("closeNotice", value, MIN_CLOSE_NOTICE, MAX_CLOSE_NOTICE);
         emit SettingChanged("closeNotice", closeNotice, value);
@@ -524,6 +541,12 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
     // =====================================================================
     // Views
     // =====================================================================
+
+    /// @inheritdoc IMarketFactory
+    function stakeFor(address stock) public view returns (uint256) {
+        uint256 n = IMarketRegistry(registry).activeCount(stock);
+        return launchStake * (10_000 + slotStepBps * n) / 10_000;
+    }
 
     /// @inheritdoc IMarketFactory
     function marketInfo(address pool) external view returns (Market memory) {

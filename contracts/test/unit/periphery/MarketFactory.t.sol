@@ -258,7 +258,8 @@ contract MarketFactoryTest is MarketFactoryBase {
         address p2 = _openTier(bob, Tier.X1_5);
         assertEq(factory.marketOf(address(stock), Tier.X1_5), p2);
         assertEq(factory.marketOf(address(stock), Tier.X2), other);
-        assertEq(factory.totalStaked(), 3 * STAKE);
+        // Each further open pool of the stock locks one more 25% slot step (M1).
+        assertEq(factory.totalStaked(), STAKE + STAKE * 5 / 4 + STAKE * 3 / 2);
         _assertStakeBooks();
     }
 
@@ -327,12 +328,12 @@ contract MarketFactoryTest is MarketFactoryBase {
 
     function test_createMarket_takes_the_stake_at_the_current_setting() public {
         vm.prank(address(timelock));
-        factory.setLaunchStake(5e18);
+        factory.setLaunchStake(500_000e18);
         uint256 before = stakeCoin.balanceOf(alice);
         address p = _open(alice);
-        assertEq(before - stakeCoin.balanceOf(alice), 5e18);
-        assertEq(_info(p).stake, 5e18);
-        assertEq(factory.totalStaked(), 5e18);
+        assertEq(before - stakeCoin.balanceOf(alice), 500_000e18);
+        assertEq(_info(p).stake, 500_000e18);
+        assertEq(factory.totalStaked(), 500_000e18);
     }
 
     function test_createMarket_rejects_a_taxed_stake_token() public {
@@ -358,8 +359,8 @@ contract MarketFactoryTest is MarketFactoryBase {
     function test_settings_apply_and_emit() public {
         vm.startPrank(address(timelock));
         vm.expectEmit(true, false, false, true, address(factory));
-        emit IMarketFactory.SettingChanged("launchStake", STAKE, 2e18);
-        factory.setLaunchStake(2e18);
+        emit IMarketFactory.SettingChanged("launchStake", STAKE, 200_000e18);
+        factory.setLaunchStake(200_000e18);
         factory.setCloseNotice(3 days);
         factory.setBrokenNotice(2 hours);
         factory.setInactiveValueUsd(5e18);
@@ -367,7 +368,7 @@ contract MarketFactoryTest is MarketFactoryBase {
         factory.setStaleFeedPeriod(4 days);
         factory.setUnderbackedPeriod(3 hours);
         vm.stopPrank();
-        assertEq(factory.launchStake(), 2e18);
+        assertEq(factory.launchStake(), 200_000e18);
         assertEq(factory.closeNotice(), 3 days);
         assertEq(factory.brokenNotice(), 2 hours);
         assertEq(factory.inactiveValueUsd(), 5e18);
@@ -378,7 +379,7 @@ contract MarketFactoryTest is MarketFactoryBase {
 
     function test_settings_accept_both_bounds() public {
         vm.startPrank(address(timelock));
-        factory.setLaunchStake(1e18);
+        factory.setLaunchStake(100_000e18);
         factory.setLaunchStake(1e27);
         factory.setCloseNotice(1 days);
         factory.setCloseNotice(30 days);
@@ -398,7 +399,7 @@ contract MarketFactoryTest is MarketFactoryBase {
 
     function test_settings_reject_values_outside_bounds() public {
         vm.startPrank(address(timelock));
-        _bad(abi.encodeCall(factory.setLaunchStake, (1e18 - 1)), "launchStake");
+        _bad(abi.encodeCall(factory.setLaunchStake, (100_000e18 - 1)), "launchStake");
         _bad(abi.encodeCall(factory.setLaunchStake, (1e27 + 1)), "launchStake");
         _bad(abi.encodeCall(factory.setCloseNotice, (1 days - 1)), "closeNotice");
         _bad(abi.encodeCall(factory.setCloseNotice, (30 days + 1)), "closeNotice");

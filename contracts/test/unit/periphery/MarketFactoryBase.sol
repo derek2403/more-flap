@@ -66,13 +66,14 @@ abstract contract MarketFactoryBase is CoreFixture {
         vm.stopPrank();
     }
 
-    /// @dev Gives `who` two stakes of coin and 1,000 stock, and approves the factory, gateway and vault.
+    /// @dev Gives `who` five launch stakes of coin (the bond grows with each open pool of the stock) and 1,000 stock,
+    ///      and approves the factory, gateway and vault.
     function _fundCreator(address who) internal {
         _fundCreatorWith(who, address(stakeCoin), address(factory));
     }
 
     function _fundCreatorWith(address who, address coin_, address f) internal {
-        MockERC20(coin_).mint(who, 3 * STAKE);
+        MockERC20(coin_).mint(who, 5 * STAKE);
         stock.mint(who, 1000e18);
         vm.startPrank(who);
         MockERC20(coin_).approve(f, type(uint256).max);
