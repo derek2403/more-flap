@@ -19,6 +19,8 @@ const fixture = [...FIXTURES, ...FLOWS].find((f) => f.name === spec.name);
 const note = recorder();
 const world = makeWorld(Math.floor(Date.now() / 1000));
 fixture.setup?.(world);
+// A step { act: name } runs fixture.acts[name](world) mid-flow (for example a takeover between preview and publish).
+globalThis.__MORE_ACT__ = (name) => fixture.acts?.[name]?.(world);
 
 const ROOTS = new Map([
   [revenueAbi, "revenue"], [registryAbi, "registry"], [lensAbi, "lens"], [gatewayAbi, "gateway"], [marketFactoryAbi, "marketFactory"], [settlementVaultAbi, "settlementVault"],
@@ -64,6 +66,10 @@ const sdk = {
     if (target === "lens" && request.functionName === "marketView") {
       if (world.hangPools?.has(lower(request.args?.[0]))) return never();
       if (world.failPools?.has(lower(request.args?.[0]))) throw new Error("mock: market read failed");
+    }
+    // IMarketBranding.validate refusing the draft: revert data, as the node returns it for an eth_call.
+    if (target === "branding" && request.functionName === "validate" && world.validateRevert) {
+      throw Object.assign(new Error("execution reverted"), { shortMessage: "execution reverted", cause: { data: revertData(world.validateRevert) } });
     }
     if (target === "lens") {
       // The amount is the second argument of a quote and the third of depositStatus(pool, dollar, amount).

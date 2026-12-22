@@ -11,7 +11,7 @@
 // (scripts/vault-e2e-layout.mjs) and fails on any console error. Nothing is written inside the template.
 //
 // Usage: node flap-ui/scripts/state-e2e.mjs --target miniapp|vault --work <template checkout with node_modules>
-//          [--source <dir with Component.tsx, VaultABI.ts, i18n.json, manifest.json>] [--out <dir>] [--only <name>]
+//          [--source <dir with Component.tsx, VaultABI.ts, i18n.json, manifest.json>] [--out <dir>] [--only <name>[,<name>...]]
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -203,6 +203,7 @@ async function runOne(browser, ctx, item) {
         await p.locator(selector).nth(n).setInputFiles({ name, mimeType, buffer: Buffer.alloc(size, 1) }, { timeout: 3_000 });
       }
       else if (step.wait) await p.waitForTimeout(step.wait);
+      else if (step.act) await p.evaluate((name) => globalThis.__MORE_ACT__?.(name), step.act);
     }
     if (fixture.steps?.length) await p.waitForTimeout(150);
     failures.push(...await checkExpect(p, fixture.expect, messages));
@@ -234,7 +235,8 @@ async function main(args) {
   const work = path.resolve(arg(args, "--work"));
   const source = path.resolve(arg(args, "--source") ?? TARGETS[target].source);
   const out = path.resolve(arg(args, "--out") ?? path.join(uiRoot, "dist", "e2e", `${target}-states`));
-  const only = arg(args, "--only");
+  // --only takes one name or a comma-separated list.
+  const only = arg(args, "--only") ? new Set(arg(args, "--only").split(",")) : undefined;
   for (const f of ["Component.tsx", "VaultABI.ts", "i18n.json", "manifest.json"]) {
     if (!fs.existsSync(path.join(source, f))) fail(`missing ${path.join(source, f)}`);
   }
@@ -254,11 +256,11 @@ async function main(args) {
   const { FIXTURES, FLOWS } = await import(pathToFileURL(path.join(here, "state-e2e", TARGETS[target].fixtures)).href);
   const runs = [];
   for (const fixture of FIXTURES) {
-    if (only && fixture.name !== only) continue;
+    if (only && !only.has(fixture.name)) continue;
     for (const viewport of VIEWPORTS) runs.push({ kind: "state", fixture, viewport, locale: "zh" });
     runs.push({ kind: "state", fixture, viewport: VIEWPORTS[2], locale: "en" });
   }
-  for (const fixture of FLOWS) if (!only || fixture.name === only) runs.push({ kind: "flow", fixture, viewport: VIEWPORTS[2], locale: "zh" });
+  for (const fixture of FLOWS) if (!only || only.has(fixture.name)) runs.push({ kind: "flow", fixture, viewport: VIEWPORTS[2], locale: "zh" });
   const { chromium } = createRequire(path.join(work, "package.json"))("playwright");
   const browser = await chromium.launch({ channel: process.env.MORE_CHROMIUM_CHANNEL || undefined });
   const checks = [];
