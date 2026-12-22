@@ -123,11 +123,13 @@ const tradeInTenure = (t, x) => (x.block > t.from.block || (x.block === t.from.b
 // One market's contribution to a creator's window return: the chain-linked return over the overlap of the window and
 // the creator's tenures, and the market's time-averaged value over that overlap (the weight). null when there is no
 // overlap with positive duration; { missing: true } when the overlap has no samples at one of its ends.
+// `covers` is true when one of the tenures was already running at the window start (it began at or before it and
+// ended after it) and its value at that start is known: the creator-level counterpart of a market's first-sample rule.
 export function tenureReturn(m, account, window, asOf, maxGap) {
   const s = m.samples
   if (s.length === 0) return { missing: true }
   const wStart = window === 'all' ? s[0].ts : asOf - window
-  let ratio = ONE, area = 0n, duration = 0n, any = false
+  let ratio = ONE, area = 0n, duration = 0n, any = false, covers = false
   for (const t of tenuresOf(m, account)) {
     const endTs = t.to ? t.to.ts : asOf
     // The start of the overlap: the window start inside the tenure, else the tenure's first block.
@@ -147,24 +149,29 @@ export function tenureReturn(m, account, window, asOf, maxGap) {
     if (endTs <= from) continue
     if (a.nav === 0n) return { missing: true }
     any = true
+    if (t.from.ts <= wStart) covers = true
     ratio = ratio * b.nav / a.nav
     const v = valueIntegral(s, from, endTs)
     area += v.area; duration += v.duration
   }
   if (!any || duration === 0n) return null
-  return { r: ratio - ONE, weight: area / duration }
+  return { r: ratio - ONE, weight: area / duration, covers }
 }
 
-// Value-weighted average of the markets' tenure returns, in bps.
+// Value-weighted average of the markets' tenure returns, in bps. A 7/30/90/365-day return is unavailable unless one
+// of the creator's tenures was already running at the window start with a known value there (otherwise a creator
+// whose markets are 4 days old would show the same figure for every window). "All" needs no such tenure: it runs
+// from the creator's first sample.
 export function creatorReturn(markets, account, window, asOf, maxGap) {
-  let num = 0n, den = 0n, missing = 0
+  let num = 0n, den = 0n, missing = 0, covered = window === 'all'
   for (const m of markets) {
     const x = tenureReturn(m, account, window, asOf, maxGap)
     if (!x) continue
     if (x.missing) { missing++; continue }
+    if (x.covers) covered = true
     num += x.r * x.weight; den += x.weight
   }
-  return { bps: den === 0n ? NO_RETURN : clampReturn(num * BPS / (den * ONE)), missing }
+  return { bps: den === 0n || !covered ? NO_RETURN : clampReturn(num * BPS / (den * ONE)), missing }
 }
 
 export function survival(m, asOf) {

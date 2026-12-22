@@ -121,7 +121,7 @@ test('takeover mid-window: tenure attribution, original creator and operator kep
   assert.deepEqual([b.created, b.operated, b.live], [0, 1, 1])
   assert.equal(a.returnAll, 2000) // 1.0 -> 1.2 during alice's tenure
   assert.equal(b.returnAll, -2500) // 1.2 -> 0.9 during bob's
-  assert.equal(a.return30d, 2000) // the overlap of the window with the tenure
+  assert.equal(a.return30d, NO_RETURN) // the window starts before alice's tenure began
   assert.equal(a.return7d, NO_RETURN) // no overlap: alice's tenure ended before the window
   assert.equal(b.return7d, -1891) // 0.9 / 1.11 - 1, truncated
   assert.equal(a.maxDrawdownBps, 0)
