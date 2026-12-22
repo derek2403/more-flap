@@ -129,6 +129,20 @@ export const treasurySigs = {
 } as const;
 export const treasuryAbi = parseAbi([...treasurySigs.read]);
 
+/** MarketBranding (fixed root `more-branding`): optional creator-provided name, images, texts, links and risk level of a market. */
+export const brandingSigs = {
+  allow: [
+    "function setBranding(address pool, (string name, string logo, string banner, string description, string strategy, string[] links, uint8 risk) branding)",
+    "function clearBranding(address pool)",
+  ],
+  read: [
+    "function factory() view returns (address)",
+    "function brandingOf(address pool) view returns (((string name, string logo, string banner, string description, string strategy, string[] links, uint8 risk) branding, address author, uint64 updatedAt, uint32 version, bool current, bool hidden))",
+    "function brandingsOf(address[] pools) view returns (((string name, string logo, string banner, string description, string strategy, string[] links, uint8 risk) branding, address author, uint64 updatedAt, uint32 version, bool current, bool hidden)[])",
+  ],
+} as const;
+export const brandingAbi = parseAbi([...brandingSigs.allow, ...brandingSigs.read]);
+
 /** SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share. */
 export const settlementVaultSigs = {
   allow: [
@@ -219,10 +233,13 @@ export const errorsAbi = parseAbi([
   "error BadAsset()",
   "error BadBps()",
   "error BadBudget()",
+  "error BadCid()",
   "error BadInit()",
   "error BadLabel()",
+  "error BadLink()",
   "error BadLotPrice()",
   "error BadLots()",
+  "error BadName()",
   "error BadOpeningRatio()",
   "error BadParam()",
   "error BadPoolBps()",
@@ -230,6 +247,7 @@ export const errorsAbi = parseAbi([
   "error BadPrice()",
   "error BadRecipient()",
   "error BadRewardDuration()",
+  "error BadRisk()",
   "error BadSalt()",
   "error BadSetting()",
   "error BadStockSymbol()",
@@ -290,6 +308,7 @@ export const errorsAbi = parseAbi([
   "error NotGuardian(address caller)",
   "error NothingOwed()",
   "error NothingToClaim()",
+  "error NothingToClear()",
   "error NothingToFlag()",
   "error NothingToRefund()",
   "error NothingToUnflag()",
@@ -334,6 +353,7 @@ export const errorsAbi = parseAbi([
   "error TokenDockNotConfigured()",
   "error TokenMismatch(address got, address expected)",
   "error TooManyAuthorities()",
+  "error TooManyLinks()",
   "error TooManyMarkets()",
   "error TooManyPools()",
   "error TransferAmountMismatch()",

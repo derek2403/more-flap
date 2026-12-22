@@ -47,6 +47,9 @@ const SETTLEMENT_VAULT = [art("SettlementVault")];
 // v2 (Mini App): commissions, rebates and MORE membership, and the Treasury that switches them on.
 const REVENUE = [art("RevenueDistributor")];
 const TREASURY = [art("Treasury")];
+// v2 (Mini App): creator-provided market names, images, texts and links. The interface artifact is used: the deployed
+// MarketBranding has exactly this ABI.
+const BRANDING = [art("IMarketBranding")];
 
 /** Items of `type` from several artifacts, first definition of each canonical signature kept. */
 function merged(sources, type) {
@@ -121,6 +124,9 @@ const MINIAPP = [
         doc: "Treasury of the revenue distributor, reached through the `revenue-treasury` resolver (`treasury()`).",
         read: ["revenueDistributor"] },
     ] },
+  { id: "more-branding", name: "branding", src: BRANDING,
+    doc: "MarketBranding (fixed root `more-branding`): optional creator-provided name, images, texts, links and risk level of a market.",
+    allow: ["setBranding", "clearBranding"], read: ["factory", "brandingOf", "brandingsOf"] },
   { id: "more-settlement-vault", name: "settlementVault", src: SETTLEMENT_VAULT,
     doc: "SettlementVault (fixed root `more-settlement-vault`): holds the collateral of settled markets; holders claim their share.",
     allow: ["claim"], read: ["settlementOf", "quoteClaim"] },
@@ -146,7 +152,7 @@ const MINIAPP = [
 ];
 /** Every contract the Mini App reaches; their errors are decoded from revert data. */
 const MINIAPP_ERROR_SOURCES = [...GATEWAY, ...POOL, ...STABILITY, ...REGISTRY, ...COIN_FACTORY, ...COIN_LAUNCHER, ...COIN_VAULT,
-  ...MARKET_FACTORY, ...SETTLEMENT_VAULT, ...REVENUE];
+  ...MARKET_FACTORY, ...SETTLEMENT_VAULT, ...REVENUE, ...BRANDING];
 
 /** Resolves the signature lists of one Mini App entry (root or resolved contract). */
 function miniappEntry(entry, parentSrc) {

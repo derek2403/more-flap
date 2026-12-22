@@ -283,6 +283,20 @@
           ]
         }
       ]
+    },
+    {
+      "id": "more-branding",
+      "chainId": 97,
+      "address": "0x00000000000000000000000000000000000a0009",
+      "allow": [
+        "function setBranding(address pool, (string name, string logo, string banner, string description, string strategy, string[] links, uint8 risk) branding)",
+        "function clearBranding(address pool)"
+      ],
+      "read": [
+        "function factory() view returns (address)",
+        "function brandingOf(address pool) view returns (((string name, string logo, string banner, string description, string strategy, string[] links, uint8 risk) branding, address author, uint64 updatedAt, uint32 version, bool current, bool hidden))",
+        "function brandingsOf(address[] pools) view returns (((string name, string logo, string banner, string description, string strategy, string[] links, uint8 risk) branding, address author, uint64 updatedAt, uint32 version, bool current, bool hidden)[])"
+      ]
     }
   ]
 }
