@@ -32,8 +32,11 @@ const USDT = addr("a9");
 export const LAUNCHER = addr("a1");
 export const VAULT = addr("a2");
 export const MAX_AGE = (1n << 256n) - 1n;
-/** The coin stake a new market needs (MarketFactory.launchStake). */
+/** The plain coin stake (MarketFactory.launchStake); the bond adds SLOT_STEP_BPS per other open market of the stock. */
 export const STAKE = 1_000_000n * E18;
+const SLOT_STEP_BPS = 2_500n;
+/** MarketRegistry.MAX_ACTIVE. */
+export const MAX_ACTIVE = 16;
 const OTHER = addr("e7");
 export { OTHER };
 
@@ -231,6 +234,23 @@ export function readText(w, cid) {
 }
 
 const marketAt = (w, pool) => w.markets.find((m) => m.pool.toLowerCase() === String(pool).toLowerCase());
+/** MarketRegistry.activeCount: the unsettled markets of `stock`, plus `w.activeExtra[stock]` more (markets not in the list). */
+export const activeOf = (w, stock) => w.markets.filter((m) => m.stock.toLowerCase() === String(stock).toLowerCase() && (m.info.state === 1 || m.info.state === 2)).length
+  + (w.activeExtra?.[String(stock).toLowerCase()] ?? 0);
+/** MarketFactory._bond: launchStake x (1 + 25% per open market of the stock other than `own` of them). */
+export const bondOf = (w, stock, own = 0) => {
+  const n = Math.max(activeOf(w, stock) - own, 0);
+  return (w.settings.launchStake * (10_000n + SLOT_STEP_BPS * BigInt(n))) / 10_000n;
+};
+const NOTICE_WINDOW = 7n * 86_400n;
+/** MarketLens.feeNoticeStatus from the world's notice: [status, fee, staker, effectiveAt, expiresAt]. */
+function noticeStatusOf(w) {
+  const [fee, at] = w.notice ?? [0, 0n];
+  if (at === 0n) return [0, 0, 0, 0n, 0n];
+  const expires = at + NOTICE_WINDOW;
+  const status = w.now > expires ? 3 : w.noticeInvalid ? 4 : w.now < at ? 1 : 2;
+  return [status, fee, w.pendingStaker ?? 0, at, expires];
+}
 
 const DOLLAR_MINT_FEE_BPS = 10n;
 /** Lens quote results (without the gate and age fields) for a market and amount. */
@@ -282,6 +302,9 @@ export function read(w, target, key, fn, args = []) {
     if (w.brandFail) throw new Error("mock: branding read failed");
     const recordOf = (pool) => w.brandings[String(pool).toLowerCase()] ?? EMPTY_RECORD;
     if (fn === "factory") return w.brandFactory ?? FACTORY;
+    // validate(): the entry turns w.validateRevert into revert data before this read.
+    if (fn === "validate") return undefined;
+    if (w.brandRecFail) throw new Error("mock: branding record read failed");
     if (fn === "brandingOf") return recordOf(args[0]);
     if (fn === "brandingsOf") return args[0].map(recordOf);
   }
@@ -305,9 +328,15 @@ export function read(w, target, key, fn, args = []) {
   if (target === "registry") {
     if (fn === "tradeFee") return w.fees?.[String(args[0]).toLowerCase()] ?? (w.custom ? [15, 13] : [30, 10]);
     if (fn === "creatorFee") return w.custom ? [true, 3] : [false, 0];
-    if (fn === "marketCount") return BigInt(w.markets.length);
+    if (fn === "marketCount") { if (w.countFail) throw new Error("mock: registry read failed"); return BigInt(w.markets.length); }
+    if (fn === "activeCount") { if (w.activeFail) throw new Error("mock: registry read failed"); return BigInt(activeOf(w, args[0])); }
+    if (fn === "MAX_ACTIVE") { if (w.maxActiveFail) throw new Error("mock: registry read failed"); return BigInt(MAX_ACTIVE); }
     if (fn === "poolAt") return w.markets[Number(args[0])].pool;
     if (fn === "poolOf") return marketAt(w, args[0])?.pool ?? NATIVE;
+  }
+  if (target === "lens" && fn === "feeNoticeStatus") {
+    if (w.noticeStatusFail) throw new Error("mock: lens read failed");
+    return noticeStatusOf(w);
   }
   if (target === "lens") {
     const m = marketAt(w, args[0]);
@@ -334,6 +363,8 @@ export function read(w, target, key, fn, args = []) {
   }
   if (target === "marketFactory") {
     if (fn === "coin") return COIN;
+    if (fn === "stakeFor") { if (w.stakeFail) throw new Error("mock: factory read failed"); return bondOf(w, args[0]); }
+    if (fn === "takeOverStake") { if (w.takeOverFail) throw new Error("mock: factory read failed"); return bondOf(w, marketAt(w, args[0]).stock, 1); }
     if (fn in w.settings) return w.settings[fn];
     if (fn === "owed") return w.owed;
     if (fn === "openingInfo") return [180n * E18, w.capacity ?? 1000000n * E18, w.ceiling ?? 21n * E17];
@@ -381,6 +412,7 @@ export function read(w, target, key, fn, args = []) {
 
 /** Address a resolver handle stands for. */
 export function resolve(w, id, args) {
+  if (w.resolveFail?.has(id)) throw new Error(`mock: resolver ${id} failed`);
   if (id === "coin-launcher") return LAUNCHER;
   if (id === "coin-vault") return VAULT;
   if (id === "market-coin") return COIN;
@@ -477,6 +509,12 @@ const many = (w, n, held = false) => {
 };
 /** All pages of a long list have loaded (the mock answers each read after about 15 ms). */
 const ALL_PAGES = { wait: 1_500 };
+/** One more open market of `stock` that the lists do not show (it raises the bond and the open-market count). */
+const moreActive = (w, stock = STOCK, n = 1) => { w.activeExtra = { ...(w.activeExtra ?? {}), [stock.toLowerCase()]: (w.activeExtra?.[stock.toLowerCase()] ?? 0) + n }; };
+/** The bond shown as text (fmt with 2 decimals, whole MORE here). */
+const moreText = (wei) => `${(wei / E18).toLocaleString("en-US")} MORE`;
+/** NVDA's bond in the default world: its own live market is open, so opening another locks 1.25 x the plain stake. */
+const NVDA_BOND = (STAKE * 12_500n) / 10_000n;
 /** A creator with custom fees and an announced change to 0.05% creator / 0.16% staker fees. */
 const notice = (w, at) => { w.custom = true; me(w); w.notice = [5, at]; w.pendingStaker = 16; };
 /** A running creator-funded campaign: 300,000 MORE over 30 days, one day in. */
@@ -697,6 +735,12 @@ export const FIXTURES = [
     expect: { texts: ["reason.emergency", "state.closingNote", "close.settleAbout"], absent: ["close.takeOver", "close.request", "close.settle"] } },
   { name: "market-closing-no-coin", path: MARKET, wallet: "connected", setup: (w) => { closing(w); w.balances[COIN.toLowerCase()] = 0n; },
     expect: { texts: ["close.takeOverAbout", "err.balance"], disabled: ["close.takeOver"] } },
+  // Two other open NVDA markets: a takeover locks MarketFactory.takeOverStake = 1.5 x the plain stake.
+  { name: "market-closing-bond", path: MARKET, wallet: "connected", setup: (w) => { closing(w); moreActive(w, STOCK, 2); },
+    expect: { texts: ["close.takeOverAbout", "close.takeOverLock"], enabled: ["close.takeOver"], raw: { present: [moreText((STAKE * 15_000n) / 10_000n)] } } },
+  // The takeover bond cannot be read: no made-up amount, and Take over waits for it.
+  { name: "market-closing-bond-unknown", path: MARKET, wallet: "connected", setup: (w) => { closing(w); w.takeOverFail = true; },
+    expect: { texts: ["close.takeOverAboutUnknown", "stats.na"], disabled: ["close.takeOver"], absentTexts: ["close.takeOverAbout", "load.error"] } },
   { name: "market-closing-withdraw", path: MARKET, wallet: "connected", setup: (w) => closing(w),
     expect: { texts: ["about.unstake"], enabled: [["action.redeemX", 0], ["action.pair", 0], ["action.sell", 0]] } },
 
@@ -732,11 +776,24 @@ export const FIXTURES = [
 
   // ---- `/create`: open a market by locking the coin ----
   { name: "create", path: "/create", wallet: "connected",
+    // The bond is MarketFactory.stakeFor(stock): NVDA already has one open market, so 1.25 x the plain stake, never the plain one.
     expect: { texts: ["create.title", "create.intro", "create.stock", "create.tier", "range.mid", "create.buy", "create.sell", "create.stakeTitle",
-      "create.stakeNeeded", "create.stakeAbout", "close.coinBalance", "create.depositTitle", "create.levStock", "create.dolStock", "create.receive",
-      "create.reviewLock", "create.reviewDeposit", "confirm.spender", "risk.upgrade"],
-    absentTexts: ["create.noStocks", "create.coinShort", "load.error"], enabled: ["range.conservative", "range.balanced", "range.aggressive", "range.advanced"],
-    disabled: ["create.open"], absent: ["wallet.connect"], raw: { present: ["mNVDAB", "mTSLAB", "mAAPLB", "1.4x", "1.5x", "1.6x"], absent: ["mOLDB"] } } },
+      "create.stakeNeeded", "create.stakeAbout", "create.stakeGrows", "create.openCount", "close.coinBalance", "create.depositTitle", "create.levStock",
+      "create.dolStock", "create.receive", "create.reviewLock", "create.reviewDeposit", "confirm.spender", "risk.upgrade"],
+    absentTexts: ["create.noStocks", "create.coinShort", "create.stockFull", "create.stakeUnknown", "load.error"],
+    enabled: ["range.conservative", "range.balanced", "range.aggressive", "range.advanced"],
+    disabled: ["create.open"], absent: ["wallet.connect"],
+    raw: { present: ["mNVDAB", "mTSLAB", "mAAPLB", "1.4x", "1.5x", "1.6x", moreText(NVDA_BOND), "1 / 16"], absent: ["mOLDB", moreText(STAKE)] } } },
+  // A stock without an open market locks the plain stake.
+  { name: "create-free-stock-bond", path: "/create", wallet: "connected", steps: [{ click: "mAAPLB" }],
+    expect: { texts: ["create.stakeNeeded"], raw: { present: [moreText(STAKE), "0 / 16"], absent: [moreText(NVDA_BOND)] } } },
+  // 16 open markets: the stock is full, whatever the deposit.
+  { name: "create-stock-full", path: "/create", wallet: "connected", setup: (w) => moreActive(w, STOCK, 15), steps: [{ fill: ['input[placeholder="0.0"]', 0, "10"] }],
+    expect: { texts: ["create.stockFull"], absentTexts: ["create.full", "create.valueFull", "load.error"], disabled: ["create.open"], raw: { present: ["16 / 16"] } } },
+  // The bond cannot be read: no amount is made up and opening waits.
+  { name: "create-stake-unknown", path: "/create", wallet: "connected", setup: (w) => { w.stakeFail = true; },
+    steps: [{ fill: ['input[placeholder="0.0"]', 0, "10"] }],
+    expect: { texts: ["create.stakeUnknown", "stats.na"], absentTexts: ["create.stakeGrows", "load.error"], disabled: ["create.open"], raw: { absent: [moreText(STAKE)] } } },
   { name: "create-guest", path: "/create", wallet: "guest",
     expect: { texts: ["wallet.needed", "create.title", "create.stakeNeeded"], disabled: ["create.open"], enabled: [["wallet.connect", 0]] } },
   { name: "create-wrong-network", path: "/create", wallet: "wrong-network",
@@ -761,6 +818,9 @@ export const FIXTURES = [
     expect: { texts: ["state.closing", "reason.creator", "state.closingNote", "state.settleAt"], absentTexts: ["state.settled"] } },
   { name: "me-settled", path: "/me", wallet: "connected", setup: (w) => settled(w),
     expect: { texts: ["state.settled", "settle.title", "settle.eachSusd", "settle.claimNow", "settle.unstakeFirst"], enabled: ["settle.unstake", "settle.claim"] } },
+  // The registry cannot be read: "Markets I opened" says so with a retry instead of loading forever.
+  { name: "me-registry-failed", path: "/me", wallet: "connected", setup: (w) => { w.countFail = true; },
+    expect: { texts: ["me.opened"], selectors: ['[data-me="opened"] [data-load-error]'] } },
   { name: "me-settled-nothing-held", path: "/me", wallet: "connected",
     setup: (w) => { settled(w); Object.assign(w.markets[0].acct, { stake: 0n, dollarBalance: 0n, leverageBalance: 0n, pendingReward: 0n, pendingStock: 0n, pendingExtra: 0n }); },
     expect: { absentTexts: ["settle.title"], absent: ["settle.claim"] } },
@@ -806,19 +866,42 @@ export const FIXTURES = [
   { name: "create-low-ceiling", path: "/create", wallet: "connected", setup: (w) => { w.ceiling = 18n * E17; },
     steps: [{ fill: ['input[type="range"]', 0, "170"] }],
     expect: { selectors: ['input[type="range"][max="170"]', 'input[type="range"][max="180"]'], raw: { present: ["1.7x – 1.8x"] } } },
+  // No room with fewer than 16 open markets: the stock's value limit is used up (the count says which cause it is).
   { name: "create-full", path: "/create", wallet: "connected", setup: (w) => { w.capacity = 0n; },
-    expect: { texts: ["create.full"], absentTexts: ["create.capacity", "load.error"], disabled: ["create.open"] } },
+    expect: { texts: ["create.valueFull"], absentTexts: ["create.capacity", "create.full", "create.stockFull", "load.error"], disabled: ["create.open"] } },
+  // Without the count, both causes are named.
+  { name: "create-full-count-unknown", path: "/create", wallet: "connected", setup: (w) => { w.capacity = 0n; w.maxActiveFail = true; },
+    expect: { texts: ["create.full"], absentTexts: ["create.valueFull", "load.error"], disabled: ["create.open"] } },
 
   // ---- market page: an active campaign and an announced fee change ----
+  // The creator may replace a running campaign: the form states the rule (end no earlier, at least the remaining daily amount).
   { name: "market-campaign-active", path: MARKET, wallet: "connected", setup: (w) => { me(w); campaign(w); },
-    expect: { texts: ["campaign.title", "campaign.budget", "campaign.daily", "campaign.end"], absent: ["campaign.start"],
+    expect: { texts: ["campaign.title", "campaign.budget", "campaign.daily", "campaign.end", "campaign.left", "campaign.replaceRule", "campaign.about"],
+      absent: ["campaign.start"], disabled: ["campaign.replace"], selectors: ['[data-campaign-form="replace"]'],
       raw: { present: ["300,000 MORE", "10,000 MORE"] } } },
+  // The old sponsor (not the creator) sees what came back from a replaced campaign, and can claim it.
+  { name: "market-campaign-replaced-sponsor", path: MARKET, wallet: "connected", setup: (w) => { campaign(w, OTHER); w.refund = 290_000n * E18; },
+    expect: { texts: ["campaign.refundAbout", "campaign.refund"], enabled: ["campaign.refund"], absent: ["campaign.start", "campaign.replace"],
+      selectors: ["[data-campaign-refund]"], raw: { present: ["290,000 MORE"] } } },
   { name: "market-campaign-active-guest", path: MARKET, wallet: "guest", setup: (w) => campaign(w, OTHER),
     expect: { texts: ["campaign.title", "campaign.daily", "campaign.end"], absent: ["campaign.start", "campaign.refund"] } },
   { name: "market-fee-notice-pending", path: MARKET, wallet: "connected", setup: (w) => notice(w, w.now + 3n * DAYS),
-    expect: { texts: ["create.pending", "create.commission", "create.notice"], absent: ["create.apply"], raw: { present: ["0.05% / 0.16%"] } } },
+    expect: { texts: ["create.pending", "fee.noticeEnds", "create.commission", "create.notice"], absent: ["create.apply", "fee.refile"],
+      absentTexts: ["fee.noticeExpired", "fee.noticeInvalid", "fee.noticeUnknown"], selectors: ['[data-fee-notice="1"]'], raw: { present: ["0.05% / 0.16%"] } } },
   { name: "market-fee-notice-ready", path: MARKET, wallet: "connected", setup: (w) => notice(w, w.now - 60n),
-    expect: { texts: ["create.pending"], enabled: ["create.apply"] } },
+    expect: { texts: ["create.pending", "fee.noticeEnds"], enabled: ["create.apply"], selectors: ['[data-fee-notice="2"]'] } },
+  // Past the 7-day window (MarketLens.feeNoticeStatus Expired): no Apply; the creator can file it again.
+  { name: "market-fee-notice-expired", path: MARKET, wallet: "connected", setup: (w) => notice(w, w.now - 8n * DAYS),
+    expect: { texts: ["create.pending", "fee.noticeExpired", "fee.refileHint"], absentTexts: ["fee.noticeEnds"], absent: ["create.apply"],
+      enabled: ["fee.refile"], selectors: ['[data-fee-notice="3"]'] } },
+  { name: "market-fee-notice-expired-guest", path: MARKET, wallet: "guest", setup: (w) => { notice(w, w.now - 8n * DAYS); w.markets[0].info.creator = OTHER; },
+    expect: { texts: ["fee.noticeExpired"], absentTexts: ["fee.refileHint"], absent: ["create.apply", "fee.refile"] } },
+  // The platform fee changed so the noticed rates no longer fit (Invalid): no Apply; the creator picks new rates.
+  { name: "market-fee-notice-invalid", path: MARKET, wallet: "connected", setup: (w) => { notice(w, w.now - 60n); w.noticeInvalid = true; },
+    expect: { texts: ["fee.noticeInvalid", "fee.refileHint", "create.save"], absent: ["create.apply", "fee.refile"], selectors: ['[data-fee-notice="4"]'] } },
+  // The lens cannot be read: the factory's notice is shown, said to be unchecked, and Apply relies on the simulation.
+  { name: "market-fee-notice-unknown", path: MARKET, wallet: "connected", setup: (w) => { notice(w, w.now - 60n); w.noticeStatusFail = true; },
+    expect: { texts: ["create.pending", "fee.noticeUnknown"], enabled: ["create.apply"], absentTexts: ["fee.noticeEnds", "load.error"] } },
   { name: "market-fee-notice-guest", path: MARKET, wallet: "guest", setup: (w) => { notice(w, w.now - 60n); w.markets[0].info.creator = OTHER; },
     expect: { texts: ["create.pending"], disabled: ["create.apply"], absent: ["create.save"] } },
 
@@ -833,11 +916,21 @@ export const FIXTURES = [
 
   // ---- market branding on cards: shown only when current, not hidden, by the current creator; facts always shown ----
   { name: "home-branded", path: "/", wallet: "guest", setup: (w) => branded(w), steps: [IMAGE_WAIT],
-    expect: { texts: ["brand.byCreator", "brand.notChecked", "brand.riskCard", "fee.parts", "addr.pool"], enabled: [["brand.trade", 0], ["brand.stake", 0]],
-      selectors: ['[data-brand="card"]', '[data-brand-image="shown"]'], raw: { present: [BRAND_NAME, POOL, "xNVDA · sUSD", "mNVDAB"] } } },
+    expect: { texts: ["brand.byCreator", "brand.notChecked", "brand.riskCard", "fee.partsShort", "addr.pool"], enabled: [["brand.trade", 0], ["brand.stake", 0]],
+      selectors: ['[data-brand="card"]', '[data-brand-image="shown"]', '[data-brand="card"] bdi[data-brand-name]'],
+      raw: { present: [BRAND_NAME, POOL, "xNVDA · sUSD", "mNVDAB"] } } },
+  // A standard market has no own creator rate (creatorFee unconfigured): the card never shows "creator 0%".
   { name: "home-unbranded", path: "/", wallet: "guest",
-    expect: { texts: ["fee.parts", "addr.pool"], absentTexts: ["brand.byCreator"], enabled: [["brand.trade", 0], ["brand.stake", 0]],
+    expect: { texts: ["fee.partsShort", "addr.pool"], absentTexts: ["brand.byCreator", "fee.parts"], enabled: [["brand.trade", 0], ["brand.stake", 0]],
       raw: { present: [POOL, POOL2, "xTSLA · sUSD", "xNVDA · sUSD"], absent: [BRAND_NAME] } } },
+  { name: "home-fee-parts-custom", path: "/", wallet: "guest", setup: (w) => { w.custom = true; },
+    expect: { texts: ["fee.parts"], absentTexts: ["fee.partsShort"] } },
+  // The generated xSTOCK symbol cannot be read: the creator's branding is not shown without it.
+  { name: "home-brand-no-symbol", path: "/", wallet: "guest", setup: (w) => { branded(w); w.resolveFail = new Set(["leverage-token"]); },
+    expect: { texts: ["stat.leverageNow"], absentTexts: ["brand.byCreator", "load.error"], raw: { present: ["mNVDAB", POOL], absent: [BRAND_NAME] } } },
+  // A right-to-left name stays inside its own direction-isolated element.
+  { name: "home-brand-rtl", path: "/", wallet: "guest", setup: (w) => branded(w, 0, { name: "\u05E9\u05DC\u05D5\u05DD Range" }),
+    expect: { texts: ["brand.byCreator"], selectors: ['[data-brand="card"] bdi[data-brand-name]'] } },
   { name: "home-brand-hidden", path: "/", wallet: "guest", setup: (w) => branded(w, 0, {}, { hidden: true }),
     expect: { absentTexts: ["brand.byCreator"], raw: { present: ["mNVDAB", POOL], absent: [BRAND_NAME] } } },
   // After a takeover the old record is not current and the card falls back to the generated label.
@@ -848,17 +941,23 @@ export const FIXTURES = [
   { name: "home-brand-other-factory", path: "/", wallet: "guest", setup: (w) => { branded(w); w.brandFactory = OTHER; },
     expect: { absentTexts: ["brand.byCreator"], raw: { absent: [BRAND_NAME] } } },
   { name: "home-brand-read-failed", path: "/", wallet: "guest", setup: (w) => { branded(w); w.brandFail = true; },
-    expect: { texts: ["stat.leverageNow", "chip.open", "fee.parts"], absentTexts: ["brand.byCreator", "load.error"], raw: { absent: [BRAND_NAME] } } },
+    expect: { texts: ["stat.leverageNow", "chip.open", "fee.partsShort"], absentTexts: ["brand.byCreator", "load.error"], raw: { absent: [BRAND_NAME] } } },
   { name: "home-brand-broken-logo", path: "/", wallet: "guest", setup: (w) => branded(w, 0, { logo: BROKEN_CID }), steps: [IMAGE_WAIT],
     expect: { texts: ["brand.byCreator"], selectors: ['[data-brand-image="failed"]'], raw: { present: [BRAND_NAME] } } },
 
   // ---- market branding on the market page ----
   { name: "market-branded", path: MARKET, wallet: "connected", setup: (w) => branded(w), steps: [IMAGE_WAIT],
-    expect: { texts: ["brand.byCreator", "brand.notChecked", "brand.risk", "brand.description", "brand.strategy", "brand.links", "addr.pool",
+    expect: { texts: ["brand.byCreator", "brand.notChecked", "brand.risk", "brand.description", "brand.strategy", "brand.links", "brand.openLink", "addr.pool",
       "create.effective", "fee.staker", "fee.platform", "stat.leverageNow", "close.creator"],
     enabled: ["brand.trade", "brand.stake", "creator.view"], absent: ["brand.add", "brand.edit"],
-    selectors: ['[data-brand="claims"]', '[data-flap-ipfs-text-state="ready"]', '[data-brand-image="shown"]'],
-    raw: { present: [BRAND_NAME, "Steady NVDA exposure between 1.85x and 2.1x.", "https://example.org/steady", "xNVDA · sUSD", POOL] } } },
+    selectors: ['[data-brand="claims"]', '[data-flap-ipfs-text-state="ready"]', '[data-brand-image="shown"]', '[data-brand="claims"] bdi[data-brand-name]',
+      '[data-brand-link-host]', '[data-brand="claims"] [dir="auto"]'],
+    raw: { present: [BRAND_NAME, "Steady NVDA exposure between 1.85x and 2.1x.", "example.org", "xNVDA · sUSD", POOL], absent: ["https://example.org/steady"] } } },
+  // Links written straight to the contract: a user-info link is not opened, and a long look-alike host is shown in full.
+  { name: "market-brand-hostile-links", path: MARKET, wallet: "connected",
+    setup: (w) => branded(w, 0, { links: ["https://real.example@evil.example", `https://x.com.${"a".repeat(80)}.evil.example/`] }),
+    expect: { texts: ["brand.linkUnsupported", "brand.openLink"], selectors: ['[data-brand-link="unsupported"]', '[data-brand-link-host]'],
+      raw: { present: [`x.com.${"a".repeat(80)}.evil.example`], absent: ["real.example@evil.example"] } } },
   { name: "market-brand-text-failed", path: MARKET, wallet: "connected", setup: (w) => { branded(w); w.textFail.add(DESC_CID); }, steps: [{ wait: 300 }],
     expect: { texts: ["brand.textFallback", "brand.strategy"], selectors: ['[data-flap-ipfs-text-state="error"]'], absentTexts: ["load.error"] } },
   { name: "market-brand-broken-images", path: MARKET, wallet: "connected", setup: (w) => branded(w, 0, { logo: BROKEN_CID, banner: BROKEN_CID }),
@@ -871,6 +970,14 @@ export const FIXTURES = [
   // The new creator after a takeover sees no old branding and may add its own.
   { name: "market-brand-takeover", path: MARKET, wallet: "connected", setup: (w) => { me(w); branded(w, 0, {}, { author: OTHER, current: false }); },
     expect: { absentTexts: ["brand.byCreator"], enabled: ["brand.add"], absent: ["brand.edit"], raw: { absent: [BRAND_NAME] } } },
+  // A branding contract that is not this app's (or cannot be read) offers no editor, so nothing gets uploaded for it.
+  { name: "market-brand-unusable", path: MARKET, wallet: "connected", setup: (w) => { me(w); w.brandFactory = OTHER; },
+    expect: { texts: ["stat.leverageNow"], absent: ["brand.add", "brand.edit"] } },
+  { name: "market-brand-unreadable", path: MARKET, wallet: "connected", setup: (w) => { me(w); w.brandFail = true; },
+    expect: { texts: ["stat.leverageNow"], absent: ["brand.add", "brand.edit"], absentTexts: ["load.error"] } },
+  // After settlement the creator can still reach the editor, to remove the branding.
+  { name: "market-brand-settled-owner", path: MARKET, wallet: "connected", setup: (w) => { me(w); branded(w); settled(w); },
+    expect: { texts: ["state.settled"], enabled: ["brand.edit"] } },
   { name: "market-brand-owner", path: MARKET, wallet: "connected", setup: (w) => { me(w); branded(w); },
     expect: { texts: ["brand.byCreator"], enabled: ["brand.edit"], absent: ["brand.add"] } },
   { name: "market-brand-read-failed", path: MARKET, wallet: "connected", setup: (w) => { branded(w); w.brandFail = true; },
@@ -881,7 +988,7 @@ export const FIXTURES = [
   // ---- the branding editor: who may edit, prefill, notices, invalid input, failed upload, preview ----
   { name: "brand-editor", path: EDITOR, wallet: "connected", setup: me,
     expect: { texts: ["brand.title", "brand.intro", "brand.name", "brand.logo", "brand.banner", "brand.description", "brand.strategy", "brand.links",
-      "brand.risk", "brand.riskHint", "brand.imageHint", "brand.linksHint", "brand.emptyNote", "addr.pool"],
+      "brand.risk", "brand.riskHint", "brand.imageHint", "media.publicNote", "brand.linksHint", "brand.emptyNote", "addr.pool"],
     disabled: ["brand.preview", "brand.uploadLogo", "brand.uploadBanner"], absent: ["brand.clear"], raw: { present: [POOL, "mNVDAB"] } } },
   { name: "brand-editor-prefilled", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); }, steps: [IMAGE_WAIT],
     expect: { enabled: ["brand.preview", "brand.clear", "brand.removeLogo", "brand.removeBanner"], absentTexts: ["brand.emptyNote", "brand.oldNote", "brand.hiddenNote"],
@@ -889,28 +996,41 @@ export const FIXTURES = [
   { name: "brand-editor-not-creator", path: EDITOR, wallet: "connected", expect: { texts: ["brand.onlyCreator"], absent: ["brand.preview"] } },
   { name: "brand-editor-guest", path: EDITOR, wallet: "guest", setup: me, expect: { texts: ["wallet.needed", "brand.onlyCreator"], absent: ["brand.preview"] } },
   { name: "brand-editor-settled", path: EDITOR, wallet: "connected", setup: (w) => { me(w); settled(w); },
-    expect: { texts: ["brand.settled"], absent: ["brand.preview"] } },
+    expect: { texts: ["brand.settled"], absent: ["brand.preview", "brand.clear"] } },
+  // A settled market's branding stays shown; its creator can still remove it.
+  { name: "brand-editor-settled-branded", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); settled(w); },
+    expect: { texts: ["brand.settled"], enabled: ["brand.clear"], absent: ["brand.preview"] } },
   { name: "brand-editor-hidden", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w, 0, {}, { hidden: true }); },
     expect: { texts: ["brand.hiddenNote"], enabled: ["brand.preview"] } },
   { name: "brand-editor-after-takeover", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w, 0, {}, { author: OTHER, current: false }); },
     expect: { texts: ["brand.oldNote", "brand.emptyNote"], disabled: ["brand.preview"], absent: ["brand.clear"] } },
   { name: "brand-editor-text-read-failed", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); w.textFail.add(DESC_CID); },
     steps: [{ wait: 300 }], expect: { texts: ["brand.textReadFailed"], enabled: ["brand.preview"] } },
+  // The branding contract cannot be read at all (placeholder, no code, RPC down): no editor and no uploads, with a retry.
   { name: "brand-editor-read-failed", path: EDITOR, wallet: "connected", setup: (w) => { me(w); w.brandFail = true; },
-    expect: { texts: ["brand.readFailed", "brand.name"], absentTexts: ["load.error"] } },
+    expect: { texts: ["brand.unreadable"], enabled: ["load.retry"], absent: ["brand.preview", "brand.uploadLogo"], absentTexts: ["brand.readFailed", "load.error"] } },
+  // Only the record cannot be read: the contract is ours, so new branding can still be published.
+  { name: "brand-editor-record-failed", path: EDITOR, wallet: "connected", setup: (w) => { me(w); w.brandRecFail = true; },
+    expect: { texts: ["brand.readFailed", "brand.name"], absentTexts: ["brand.unreadable", "load.error"] } },
   { name: "brand-editor-other-factory", path: EDITOR, wallet: "connected", setup: (w) => { me(w); w.brandFactory = OTHER; },
     expect: { texts: ["brand.unavailable"], absent: ["brand.preview"] } },
   { name: "brand-editor-not-found", path: `/market/${addr("99")}/branding`, wallet: "connected", expect: { texts: ["load.notFound"], absent: ["brand.preview"] } },
   { name: "brand-editor-invalid", path: EDITOR, wallet: "connected", setup: me,
     steps: [{ fill: [NAME, 0, "Bad\u202Ename"] }, { fill: [LINK, 0, "http://example.org"] }, { fill: [DESC, 0, "x".repeat(2_001)] }],
     expect: { texts: ["brand.nameChars", "brand.linkBad", "brand.textLong"], disabled: ["brand.preview"] } },
+  // The contract also rejects a soft hyphen (U+00AD) and the other invisible characters of MarketBranding._forbidden.
+  { name: "brand-editor-soft-hyphen", path: EDITOR, wallet: "connected", setup: me, steps: [{ fill: [NAME, 0, "Steady\u00ADRange"] }],
+    expect: { texts: ["brand.nameChars"], disabled: ["brand.preview"] } },
+  { name: "brand-editor-tag-char", path: EDITOR, wallet: "connected", setup: me, steps: [{ fill: [NAME, 0, "Steady\u{E0041}Range"] }],
+    expect: { texts: ["brand.nameChars"], disabled: ["brand.preview"] } },
   { name: "brand-editor-upload-failed", path: EDITOR, wallet: "connected", setup: (w) => { me(w); w.uploadFail = "UPLOAD_RATE_LIMITED"; },
     steps: [{ file: [FILE, 0, PNG_FILE] }, { click: "brand.uploadLogo" }, { wait: 300 }],
     expect: { texts: ["brand.upRate"], enabled: ["brand.uploadLogo"], absent: ["brand.removeLogo"] } },
   { name: "brand-editor-preview", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); },
     steps: [{ wait: 300 }, { click: "brand.preview" }, IMAGE_WAIT],
-    expect: { texts: ["brand.previewTitle", "brand.previewNote", "brand.factsTitle", "brand.byCreator", "brand.description", "brand.strategy"],
-      enabled: ["brand.publish", "brand.backToEdit"], raw: { present: [BRAND_NAME, "Steady NVDA exposure between 1.85x and 2.1x.", POOL] } } },
+    expect: { texts: ["brand.previewTitle", "brand.previewNote", "brand.factsTitle", "brand.byCreator", "brand.description", "brand.strategy",
+      "addr.leverageToken", "fee.partsShort"],
+      enabled: ["brand.publish", "brand.backToEdit"], raw: { present: [BRAND_NAME, "Steady NVDA exposure between 1.85x and 2.1x.", POOL, "xNVDA · sUSD"] } } },
 
   // ---- `/creator/<address>`: the markets a wallet runs now, with their branding ----
   { name: "creator-page", path: `/creator/${ME}`, wallet: "connected", setup: (w) => branded(w, 1, { name: "My TSLA Range" }), steps: [IMAGE_WAIT],
@@ -959,6 +1079,15 @@ export const FIXTURES = [
       raw: { present: [POOL, "$180,000"] } } },
   { name: "creator-no-verifier", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => { w.verifier = NATIVE; }, steps: [INFO_WAIT],
     expect: { texts: ["profile.noVerifier"] } },
+  // The verifier was set to zero (a leaked key) before its grants were revoked: a verified profile shows no badge.
+  { name: "creator-badge-no-verifier", path: `/creator/${ME}`, wallet: "connected", setup: (w) => { verified(w, ME, "steady_alpha"); w.verifier = NATIVE; },
+    steps: [INFO_WAIT], expect: { texts: ["profile.noVerifier"], absentTexts: ["profile.verified", "profile.badgeAbout"], raw: { present: ["steady_alpha"] } } },
+  // A return capped at type(int32).max is shown as "more than" that figure.
+  { name: "creator-stats-capped", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => reported(w, OTHER, { return30d: 2_147_483_647 }), steps: [INFO_WAIT],
+    expect: { texts: ["stats.moreThan", "stats.reportedBy"] } },
+  // The registry cannot be read: live figures are unavailable, never $0.
+  { name: "creator-registry-failed", path: `/creator/${OTHER}`, wallet: "guest", setup: (w) => { w.countFail = true; }, steps: [INFO_WAIT],
+    expect: { texts: ["stats.na", "stats.liveTitle"], selectors: ['[data-live="na"]'], raw: { absent: ["$0"] } } },
   // After a takeover: the wallet that opened NVDA sees it under "opened", with the new operator; the operator's page names the opener.
   { name: "creator-takeover-opener", path: `/creator/${ME}`, wallet: "connected", setup: (w) => { poolReport(w, 0, { originalCreator: ME }); }, steps: [INFO_WAIT],
     expect: { texts: ["creator.openedTitle", "creator.openedAbout", "roles.opened", "roles.runs"],
@@ -1013,12 +1142,33 @@ export const FIXTURES = [
     expect: { texts: ["stats.stale"], raw: { absent: ["+3.45%"] } } },
   { name: "creators-over-bound", path: CREATORS, wallet: "guest",
     setup: (w) => { for (let i = 1; i <= LIST_MAX + 5; i++) w.directory.push(extraAddr("5a", i)); }, steps: [{ wait: 1_200 }],
-    expect: { texts: ["lead.capped"], enabled: ["page.next"], absentTexts: ["load.error"] } },
+    expect: { texts: ["lead.capped", "lead.unranked"], enabled: ["page.next"], absentTexts: ["load.error"] } },
+  // Cheap profile entries before a reported creator do not push it out: it is kept and ranked.
+  { name: "creators-directory-spam", path: CREATORS, wallet: "guest",
+    setup: (w) => { for (let i = 1; i <= LIST_MAX + 5; i++) w.directory.push(extraAddr("5a", i)); reported(w, ALPHA); }, steps: [{ wait: 1_500 }],
+    expect: { texts: ["lead.capped"], selectors: [rank(3, ALPHA)], absentTexts: ["load.error"] } },
+  // A wallet with only a profile is listed unranked, never above real creators, also in reverse order.
+  { name: "creators-profile-only-unranked", path: CREATORS, wallet: "guest", setup: (w) => profile(w, addr("01"), { username: "aaa_spam" }),
+    steps: [INFO_WAIT, { click: "lead.reverse" }, { wait: 200 }],
+    expect: { texts: ["lead.unranked"], selectors: [rank(1, ME), rank(2, OTHER), `[data-rank="none"][data-creator="${addr("01")}"]`],
+      absentTexts: ["load.error"] } },
+  // The registry cannot be read: live columns are unavailable (never $0), and only reported wallets are ranked.
+  { name: "creators-registry-failed", path: CREATORS, wallet: "guest", setup: (w) => { w.countFail = true; reported(w, ALPHA); profile(w, BETA, { username: "beta_runs" }); },
+    steps: [INFO_WAIT],
+    expect: { texts: ["stats.na", "lead.unranked"], selectors: [rank(1, ALPHA), `[data-rank="none"][data-creator="${lowerOf(BETA)}"]`], raw: { absent: ["$0"] } } },
+  // One market cannot be read: the live columns of every wallet are unavailable instead of understated.
+  { name: "creators-list-partial", path: CREATORS, wallet: "guest", setup: (w) => { w.failPools = new Set([POOL.toLowerCase()]); }, steps: [INFO_WAIT],
+    expect: { texts: ["lead.liveIncomplete", "stats.na"], raw: { absent: ["$180,000"] } } },
+  // A wallet that opened a market (per the indexer) and runs nothing now is in the rankings even without a profile.
+  { name: "creators-reported-opener", path: CREATORS, wallet: "guest", setup: (w) => { poolReport(w, 0, { originalCreator: BETA }); reported(w, BETA); w.directory = []; },
+    steps: [LIST_AND_INFO[0], { wait: 800 }], expect: { selectors: [`[data-creator="${lowerOf(BETA)}"]`], raw: { present: [BETA] } } },
+  { name: "creators-badge-no-verifier", path: CREATORS, wallet: "guest", setup: (w) => { verified(w, ALPHA, "alpha_ranges"); w.verifier = NATIVE; }, steps: [INFO_WAIT],
+    expect: { texts: ["profile.noVerifier"], absentTexts: ["profile.verified"], raw: { present: ["alpha_ranges"] } } },
 
   // ---- `/profile`: edit your own profile ----
   { name: "profile-editor", path: PROFILE, wallet: "connected", steps: [INFO_WAIT],
     expect: { texts: ["profile.title", "profile.intro", "profile.username", "profile.usernameHint", "profile.avatar", "profile.bio", "profile.noSelfBadge",
-      "brand.imageHint", "creator.wallet"], disabled: ["profile.save", "profile.uploadAvatar"], absent: ["profile.clear"],
+      "brand.imageHint", "media.publicNote", "creator.wallet"], disabled: ["profile.save", "profile.uploadAvatar"], absent: ["profile.clear"],
     absentTexts: ["profile.readFailed", "profile.badgeLoss"], raw: { present: [ME] } } },
   { name: "profile-editor-prefilled", path: PROFILE, wallet: "connected", setup: (w) => verified(w, ME, "steady_alpha"), steps: [INFO_WAIT, IMAGE_WAIT],
     expect: { texts: ["profile.clearNote"], enabled: ["profile.save", "profile.clear", "profile.removeAvatar"], absentTexts: ["profile.badgeLoss"],
@@ -1026,8 +1176,11 @@ export const FIXTURES = [
   { name: "profile-editor-guest", path: PROFILE, wallet: "guest", expect: { texts: ["wallet.needed", "profile.title"], absent: ["profile.save"] } },
   { name: "profile-editor-hidden", path: PROFILE, wallet: "connected", setup: (w) => profile(w, ME, { username: "x_hidden", hidden: true }), steps: [INFO_WAIT],
     expect: { texts: ["profile.hiddenOwn"], enabled: ["profile.save"] } },
-  { name: "profile-editor-read-failed", path: PROFILE, wallet: "connected", setup: (w) => { w.dirFail = true; }, steps: [INFO_WAIT],
-    expect: { texts: ["profile.readFailed", "profile.username"], absentTexts: ["load.error"] } },
+  // The current profile cannot be read: nothing can be uploaded or saved (it could overwrite it), with a retry.
+  { name: "profile-editor-read-failed", path: PROFILE, wallet: "connected", setup: (w) => { w.dirFail = true; },
+    steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "my_name"] }, { file: [FILE, 0, PNG_FILE] }],
+    expect: { texts: ["profile.readFailed", "profile.readFirst", "profile.username"], enabled: ["load.retry"], disabled: ["profile.save", "profile.uploadAvatar"],
+      absentTexts: ["load.error"] } },
   { name: "profile-editor-invalid", path: PROFILE, wallet: "connected", steps: [INFO_WAIT, { fill: [USERNAME_INPUT, 0, "Bad Name"] }],
     expect: { texts: ["profile.nameBad"], disabled: ["profile.save"] } },
   { name: "profile-editor-badge-loss", path: PROFILE, wallet: "connected", setup: (w) => verified(w, ME, "steady_alpha"),
@@ -1277,7 +1430,8 @@ export const FLOWS = [
     calls: [["simulateContract", "changeFees", [POOL, "5", "16"]], ["writeContract", "changeFees"]] },
   { name: "create-market", path: "/create", wallet: "connected", setup: (w) => { w.allowance = 0n; },
     steps: [{ fill: [AMOUNT, 0, "10"] }, { fill: [AMOUNT, 1, "4"] }, { wait: 300 }, { click: "create.open" }, { wait: 700 }],
-    calls: [["simulateContract", "approve", [FACTORY, STAKE.toString()]], ["simulateContract", "approve", [FACTORY, (14n * E18).toString()]],
+    // The coin approval is exactly MarketFactory.stakeFor(NVDA): 1.25 x the plain stake, as NVDA already has an open market.
+    calls: [["simulateContract", "approve", [FACTORY, NVDA_BOND.toString()]], ["simulateContract", "approve", [FACTORY, (14n * E18).toString()]],
       ["simulateContract", "createRange", [STOCK, TEN, (4n * E18).toString(), MIN_X, "140", "160", "0", "0", "0", "0"]], ["writeContract", "createRange"],
       ["waitForTx"], ["push", `/market/${POOL}`]] },
   { name: "create-market-leverage-only", path: "/create", wallet: "connected",
@@ -1315,6 +1469,15 @@ export const FLOWS = [
     steps: [{ click: "close.takeOver" }, { wait: 600 }],
     calls: [["simulateContract", "approve", [FACTORY, STAKE.toString()]], ["simulateContract", "takeOver", [POOL]], ["writeContract", "takeOver"], ["waitForTx"]],
     expect: { texts: ["tx.success"] } },
+  // Other open markets of the stock: the approval is exactly MarketFactory.takeOverStake(pool), not the plain stake.
+  { name: "close-take-over-bond", path: MARKET, wallet: "connected", setup: (w) => { closing(w); moreActive(w, STOCK, 2); w.allowance = 0n; },
+    steps: [{ click: "close.takeOver" }, { wait: 600 }],
+    calls: [["simulateContract", "approve", [FACTORY, ((STAKE * 15_000n) / 10_000n).toString()]], ["simulateContract", "takeOver", [POOL]], ["writeContract", "takeOver"]],
+    expect: { texts: ["tx.success"] } },
+  // Another market of the stock opens after the page loaded: nothing is approved, and the new amount is named.
+  { name: "close-take-over-stake-changed", path: MARKET, wallet: "connected", setup: (w) => { closing(w); w.allowance = 0n; },
+    acts: { bump: (w) => moreActive(w) }, steps: [{ act: "bump" }, { click: "close.takeOver" }, { wait: 500 }],
+    expect: { texts: ["close.stakeChanged"], raw: { present: [moreText((STAKE * 12_500n) / 10_000n)] } }, noCalls: ["simulateContract", "writeContract"] },
   { name: "close-take-over-allowed", path: MARKET, wallet: "connected", setup: (w) => closing(w),
     steps: [{ click: "close.takeOver" }, { wait: 500 }], calls: [["simulateContract", "takeOver", [POOL]]], noCalls: ["approveErc20"], expect: { texts: ["tx.success"] } },
   { name: "close-settle", path: MARKET, wallet: "connected", setup: (w) => closing(w, 1, true),
@@ -1383,12 +1546,21 @@ export const FLOWS = [
     steps: [{ fill: [AMOUNT, 0, "10"] }, { fill: ['input[type="range"]', 0, "170"] }, { click: "create.open" }, { wait: 650 }],
     calls: [["simulateContract", "createRange", [STOCK, TEN, "0", MIN_X, "170", "180", "0", "0", "0", "0"]]] },
   { name: "create-full-input", path: "/create", wallet: "connected", setup: (w) => { w.capacity = 0n; },
-    steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }], expect: { texts: ["create.full"], disabled: ["create.open"] }, noCalls: ["simulateContract"] },
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }], expect: { texts: ["create.valueFull"], disabled: ["create.open"] }, noCalls: ["simulateContract"] },
 
   // ---- revert reasons named in the user's language ----
   { name: "create-revert-too-many-pools", path: "/create", wallet: "connected", setup: (w) => { w.revert = "TooManyPools"; },
     steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 500 }],
     expect: { texts: ["err.tooManyPools"], absentTexts: ["create.capacity"], raw: { absent: ["TooManyPools"] } } },
+  // The bond changes between the page and Open: nothing is approved and the new amount is named.
+  { name: "create-stake-changed", path: "/create", wallet: "connected", setup: (w) => { w.allowance = 0n; }, acts: { bump: (w) => moreActive(w) },
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { act: "bump" }, { click: "create.open" }, { wait: 500 }],
+    expect: { texts: ["create.stakeChanged"], raw: { present: [moreText((STAKE * 15_000n) / 10_000n)] } }, noCalls: ["simulateContract", "writeContract"] },
+  { name: "create-revert-not-closer", path: "/create", wallet: "connected", setup: (w) => { w.revert = "NotCloser"; },
+    steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 500 }],
+    expect: { texts: ["err.notCloser"], raw: { absent: ["NotCloser"] } } },
+  { name: "coin-launch-window-over", path: "/coin", wallet: "connected", setup: (w) => { soldOut(w); w.revert = "LaunchWindowOver"; },
+    steps: [{ click: "coin.launch" }, { wait: 400 }], expect: { texts: ["err.launchWindowOver"], raw: { absent: ["LaunchWindowOver"] } } },
   { name: "create-revert-bad-param", path: "/create", wallet: "connected", setup: (w) => { w.revert = "BadParam"; },
     steps: [{ fill: [AMOUNT, 0, "10"] }, { wait: 300 }, { click: "create.open" }, { wait: 500 }],
     expect: { texts: ["err.badParam"], raw: { absent: ["BadParam"] } } },
@@ -1409,9 +1581,32 @@ export const FLOWS = [
   { name: "campaign-under-one-more", path: MARKET, wallet: "connected", setup: me,
     steps: [{ fill: ['input[placeholder="300000"]', 0, "0.5"] }, { wait: 100 }], expect: { disabled: ["campaign.start"] }, noCalls: ["simulateContract"] },
 
-  // ---- an announced fee change becomes active ----
+  // ---- an announced fee change becomes active, expires or is filed again ----
   { name: "fee-notice-apply", path: MARKET, wallet: "connected", setup: (w) => notice(w, w.now - 60n),
     steps: [{ click: "create.apply" }, { wait: 400 }], calls: [["simulateContract", "applyFee", [POOL]], ["writeContract", "applyFee"]], expect: { texts: ["tx.success"] } },
+  { name: "fee-notice-refile", path: MARKET, wallet: "connected", setup: (w) => notice(w, w.now - 8n * DAYS),
+    steps: [{ click: "fee.refile" }, { wait: 400 }], calls: [["simulateContract", "changeFees", [POOL, "5", "16"]], ["writeContract", "changeFees"]],
+    expect: { texts: ["tx.success"] } },
+  // Without the lens's status, Apply is offered and an expired notice is refused by the simulation with its own message.
+  { name: "fee-notice-apply-expired-revert", path: MARKET, wallet: "connected",
+    setup: (w) => { notice(w, w.now - 60n); w.noticeStatusFail = true; w.revert = "FeeNoticeExpired"; },
+    steps: [{ click: "create.apply" }, { wait: 400 }], expect: { texts: ["err.feeNoticeExpired"], raw: { absent: ["FeeNoticeExpired"] } } },
+  { name: "fee-notice-apply-invalid-revert", path: MARKET, wallet: "connected",
+    setup: (w) => { notice(w, w.now - 60n); w.noticeStatusFail = true; w.revert = "FeeNoticeInvalid"; },
+    steps: [{ click: "create.apply" }, { wait: 400 }], expect: { texts: ["err.feeNoticeInvalid"], raw: { absent: ["FeeNoticeInvalid"] } } },
+
+  // ---- replacing a running campaign: ends no earlier, pays at least the remaining daily amount (StabilityPool.startCampaign) ----
+  // 300,000 MORE over 30 days, one day in: 290,000 left over 29 days. 30 days need at least 300,000 (rounded up), so 301,000 passes.
+  { name: "campaign-replace", path: MARKET, wallet: "connected", setup: (w) => { me(w); campaign(w); w.allowance = 0n; },
+    steps: [{ fill: ['input[placeholder="300000"]', 0, "301000"] }, { wait: 100 }, { click: "campaign.replace" }, { wait: 650 }],
+    calls: [["simulateContract", "approve", [FACTORY, (301_000n * E18).toString()]], ["simulateContract", "fundCampaign", [POOL, (301_000n * E18).toString(), "2592000"]],
+      ["writeContract", "fundCampaign"]], expect: { texts: ["tx.success"], absentTexts: ["campaign.tooLow", "campaign.tooShort"] } },
+  { name: "campaign-replace-too-low", path: MARKET, wallet: "connected", setup: (w) => { me(w); campaign(w); },
+    steps: [{ fill: ['input[placeholder="300000"]', 0, "100000"] }, { wait: 100 }],
+    expect: { texts: ["campaign.tooLow"], disabled: ["campaign.replace"] }, noCalls: ["simulateContract"] },
+  { name: "campaign-replace-too-short", path: MARKET, wallet: "connected", setup: (w) => { me(w); campaign(w); },
+    steps: [{ fill: ['input[placeholder="300000"]', 0, "301000"] }, { fill: ['input[placeholder="30"]', 0, "10"] }, { wait: 100 }],
+    expect: { texts: ["campaign.tooShort"], absentTexts: ["campaign.tooLow"], disabled: ["campaign.replace"] }, noCalls: ["simulateContract"] },
 
   // ---- membership while rebates are off: unstaking still works, staking is blocked before any approval ----
   { name: "member-stake-inactive", path: "/me", wallet: "connected", setup: (w) => { w.revenueOff = true; w.member = 10_000n * E18; },
@@ -1458,6 +1653,18 @@ export const FLOWS = [
   { name: "brand-clear", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); },
     steps: [{ wait: 300 }, { click: "brand.clear" }, { wait: 500 }],
     calls: [["simulateContract", "clearBranding", [POOL]], ["writeContract", "clearBranding"]], expect: { texts: ["tx.success", "brand.emptyNote"] } },
+  // The contract's validate() refuses the draft: nothing is uploaded and the reason is named.
+  { name: "brand-validate-refused", path: EDITOR, wallet: "connected", setup: (w) => { me(w); w.validateRevert = "BadName"; },
+    steps: [{ fill: [NAME, 0, "X"] }, { fill: [DESC, 0, "Hello"] }, { click: "brand.preview" }, { wait: 200 }, { click: "brand.publish" }, { wait: 500 }],
+    expect: { texts: ["err.badName"], raw: { absent: ["BadName"] } }, noCalls: ["uploadText", "simulateContract"] },
+  // The market is taken over between the preview and Publish: nothing is uploaded and the editor closes.
+  { name: "brand-takeover-before-publish", path: EDITOR, wallet: "connected", setup: me, acts: { takeover: (w) => { w.markets[0].info.creator = OTHER; } },
+    steps: [{ fill: [NAME, 0, "X"] }, { fill: [DESC, 0, "Hello"] }, { click: "brand.preview" }, { wait: 200 }, { act: "takeover" }, { click: "brand.publish" },
+      { wait: 500 }],
+    expect: { texts: ["brand.onlyCreator"] }, noCalls: ["uploadText", "simulateContract"] },
+  { name: "brand-clear-settled", path: EDITOR, wallet: "connected", setup: (w) => { me(w); branded(w); settled(w); },
+    steps: [{ wait: 300 }, { click: "brand.clear" }, { wait: 500 }], calls: [["simulateContract", "clearBranding", [POOL]], ["writeContract", "clearBranding"]],
+    expect: { texts: ["tx.success"] } },
   { name: "brand-back-to-edit", path: EDITOR, wallet: "connected", setup: me,
     steps: [{ fill: [NAME, 0, "X"] }, { click: "brand.preview" }, { wait: 100 }, { click: "brand.backToEdit" }, { wait: 100 }],
     expect: { enabled: ["brand.preview"], absentTexts: ["brand.previewNote"] }, noCalls: ["uploadText", "simulateContract"] },

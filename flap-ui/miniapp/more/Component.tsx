@@ -45,7 +45,9 @@ const SLIPPAGE_BPS = 50n; // 0.5%
 const LIST_LIMIT = 50; // markets read per step and shown per page; also the most stocks read for /create
 const LIST_MAX = 400; // the newest markets read for the lists; older ones are left out with a notice
 const REFRESH_MS = 15_000;
-const LIST_REFRESH_MS = REFRESH_MS * 4; // a full pass over every market page
+/** A full pass over every market page. List rows skip the deposit probes (only the cards on screen are probed), and the
+ * pass repeats every three minutes, to keep the RPC load of up to LIST_MAX markets per screen bounded. */
+const LIST_REFRESH_MS = REFRESH_MS * 12;
 /** Smallest amount used to ask the lens whether deposits are open (a gate check, not a price). */
 const PROBE = 10n ** 15n;
 
@@ -85,7 +87,7 @@ interface CloseStatus {
   dollarSupply: bigint; priceAge: bigint;
 }
 interface FactorySettings {
-  launchStake: bigint; closeNotice: bigint; brokenNotice: bigint; inactiveValueUsd: bigint; inactivePeriod: bigint; staleFeedPeriod: bigint;
+  closeNotice: bigint; brokenNotice: bigint; inactiveValueUsd: bigint; inactivePeriod: bigint; staleFeedPeriod: bigint;
   underbackedPeriod: bigint;
 }
 /** SettlementVault books of one settled market. */
@@ -198,6 +200,22 @@ const ERROR_KEYS: Record<string, string> = {
   NothingToClear: "err.nothingToClear",
   // CreatorDirectory (BadCid shares the key above).
   BadUsername: "err.badUsername", UsernameTaken: "err.usernameTaken", UsernameIsReserved: "err.usernameReserved", NoProfile: "err.noProfile",
+  // MarketFactory and MarketRegistry: fee notices past their window or no longer valid, a platform fee no creator rate fits,
+  // a factory that is no longer the registry's closer or no longer allowed to open markets.
+  FeeNoticeExpired: "err.feeNoticeExpired", FeeNoticeInvalid: "err.feeNoticeInvalid", NoValidFees: "err.noValidFees", NotCloser: "err.notCloser",
+  NotCreator: "err.factoryOff", UnknownPool: "err.unknownMarket", BadLabel: "err.badStockSymbol",
+  // LeveragePool and StabilityPool, reached through the gateway.
+  NotSeeded: "dep.notSeeded", OffsetTooLarge: "err.offsetTooLarge",
+  // A token that arrived short (settlement, MORE membership, the coin vault), and a market settled by someone else first.
+  ShortArrival: "err.taxedTransfer", BadTransfer: "err.taxedTransfer", ReceivedLessThanSent: "err.taxedTransfer", AlreadySettled: "err.marketSettled",
+  // CoinLauncher: launch and fail.
+  SoldOut: "err.soldOut", LaunchWindowOver: "err.launchWindowOver", NotLaunching: "err.launchCheck", TokenMismatch: "err.launchCheck",
+  VaultMismatch: "err.launchCheck", PresaleBalanceMismatch: "err.launchCheck",
+  // CoinVault.drip: the vault or its market list is not ready.
+  NotInitialized: "err.vaultNotReady", BadWeights: "err.vaultMarkets", TooManyMarkets: "err.vaultMarkets", DuplicateMarket: "err.vaultMarkets",
+  SettledMarket: "err.vaultMarkets", WrongRewardToken: "err.vaultMarkets",
+  // Every other error of errorsAbi is reached only by governance, keeper or wiring calls the app never makes; the list and
+  // the reason for each is in flap-ui/scripts/check-miniapp-abi.mjs (UNREACHABLE), which fails on an error in neither list.
 };
 const ERROR_SELECTORS = new Map<string, string>(
   errorsAbi.map((e) => [toFunctionSelector(`${e.name}(${e.inputs.map((i) => i.type).join(",")})`), e.name]),
@@ -232,7 +250,11 @@ const LOCAL_ERRORS: Record<string, string> = {
   "not-found": "load.notFound", "name-taken": "err.usernameTaken", "name-reserved": "err.usernameReserved",
 };
 
+/** A failure the app explains itself with an already translated message (for example a bond that changed before approval). */
+class UserMessage extends Error {}
+
 function explain(error: unknown, t: T): { rejected: boolean; message: string } {
+  if (error instanceof UserMessage) return { rejected: false, message: error.message };
   if (getTxErrorKind(error) === "userRejected") return { rejected: true, message: t("tx.rejected") };
   const local = error instanceof Error ? LOCAL_ERRORS[error.message] : undefined;
   if (local) return { rejected: false, message: t("tx.failed", undefined, { reason: t(local) }) };
@@ -291,6 +313,8 @@ interface MarketRow {
   mintBps: number; mintFee: Rates; pool: Address; view: MarketView; symbol: string; info: FactoryMarket; state: MState; open: boolean;
   /** MarketLens.DepositStatus of the first closed deposit kind (0 when a deposit would pass). */
   reason: number;
+  /** False for a live list row whose deposit status was not probed yet (`open` and `reason` then mean nothing). */
+  probed: boolean;
 }
 
 /** The lens's named reason for a probe deposit of each kind: [sUSD, leverage]. */
@@ -299,23 +323,41 @@ async function depositProbe(api: Api, pool: Address): Promise<[number, number]> 
   return Promise.all([status(true), status(false)]);
 }
 
-async function loadRow(api: Api, pool: Address): Promise<MarketRow> {
+/** A row with its deposit probe applied (a live market is open when either deposit kind would pass). */
+function withProbe(row: MarketRow, probe?: readonly [number, number]): MarketRow {
+  if (!probe || row.state !== MState.Live) return row;
+  const open = probe[0] === DEPOSIT_OPEN || probe[1] === DEPOSIT_OPEN;
+  return { ...row, open, reason: probe[0] !== DEPOSIT_OPEN ? probe[0] : probe[1], probed: true };
+}
+
+/** One market. `probe` false (the lists) skips the two depositStatus reads; useProbes reads them for the cards on screen. */
+async function loadRow(api: Api, pool: Address, probe = true): Promise<MarketRow> {
   const [view, info] = await Promise.all([api.lens<MarketView>("marketView", [pool]), api.factory<FactoryMarket>("marketInfo", [pool])]);
   const state: MState = info.state !== MState.None ? info.state : view.settled ? MState.Settled : MState.Live;
-  const [symbol, mintFee, probe] = await Promise.all([
-    api.symbolOf(view.stock), api.registry<Rates>("tradeFee", [pool,true]),
-    state === MState.Live ? depositProbe(api, pool) : Promise.resolve<[number, number]>([DEPOSIT_OPEN, DEPOSIT_OPEN]),
+  const live = state === MState.Live;
+  const [symbol, mintFee, p] = await Promise.all([
+    api.symbolOf(view.stock), api.registry<Rates>("tradeFee", [pool,true]), live && probe ? depositProbe(api, pool) : Promise.resolve(undefined),
   ]);
-  const open = state === MState.Live && (probe[0] === DEPOSIT_OPEN || probe[1] === DEPOSIT_OPEN);
-  const reason = probe[0] !== DEPOSIT_OPEN ? probe[0] : probe[1];
-  return { mintBps: mintFee[0]+mintFee[1], mintFee, pool, view, symbol, info, state, open, reason };
+  const row: MarketRow = { mintBps: mintFee[0]+mintFee[1], mintFee, pool, view, symbol, info, state, open: false, reason: 0, probed: !live };
+  return withProbe(row, p);
+}
+
+/** Deposit probes of the live markets on screen (the list rows are read without them). */
+async function loadProbes(api: Api, rows: readonly MarketRow[]): Promise<Map<string, readonly [number, number]>> {
+  const live = rows.filter((r) => r.state === MState.Live && !r.probed);
+  return new Map(await Promise.all(live.map(async (r) => [r.pool.toLowerCase(), await depositProbe(api, r.pool)] as const)));
+}
+/** `rows` with their deposit probes applied once read; until then a live row shows no open or closed chip. */
+function useProbes(api: Api, rows: readonly MarketRow[]): MarketRow[] {
+  const probes = useLoad(() => loadProbes(api, rows), [rows.map((r) => r.pool).join(",")], LIST_REFRESH_MS);
+  return rows.map((r) => withProbe(r, probes.data?.get(r.pool.toLowerCase())));
 }
 
 async function loadSettings(api: Api): Promise<FactorySettings> {
-  const [launchStake, closeNotice, brokenNotice, inactiveValueUsd, inactivePeriod, staleFeedPeriod, underbackedPeriod] = await Promise.all(
-    ["launchStake", "closeNotice", "brokenNotice", "inactiveValueUsd", "inactivePeriod", "staleFeedPeriod", "underbackedPeriod"]
+  const [closeNotice, brokenNotice, inactiveValueUsd, inactivePeriod, staleFeedPeriod, underbackedPeriod] = await Promise.all(
+    ["closeNotice", "brokenNotice", "inactiveValueUsd", "inactivePeriod", "staleFeedPeriod", "underbackedPeriod"]
       .map((fn) => api.factory<bigint>(fn)));
-  return { launchStake, closeNotice, brokenNotice, inactiveValueUsd, inactivePeriod, staleFeedPeriod, underbackedPeriod };
+  return { closeNotice, brokenNotice, inactiveValueUsd, inactivePeriod, staleFeedPeriod, underbackedPeriod };
 }
 
 /** The StabilityPool's withdrawal delay for this market and the account's pending request (through the `stability-pool` handle). */
@@ -511,7 +553,7 @@ function useMarketList<R>(api: Api, key: string | undefined, loadItem: (row: Mar
         for (let read = 0; read < target; read += LIST_LIMIT) {
           const indices = Array.from({ length: Math.min(LIST_LIMIT, target - read) }, (_, k) => count - 1 - read - k);
           const results = await Promise.allSettled(indices.map(async (index) => {
-            const row = await loadRow(api, await api.registry<Address>("poolAt", [BigInt(index)]));
+            const row = await loadRow(api, await api.registry<Address>("poolAt", [BigInt(index)]), false);
             return { index, row, item: await itemRef.current(row) };
           }));
           if (!live) return;
@@ -600,7 +642,7 @@ function Bar({ value, total }: { value: bigint; total: bigint }) {
 function LoadError({ error, onRetry, t }: { error: unknown; onRetry: () => void; t: T }) {
   const notFound = error instanceof Error && error.message === "not-found";
   return <Alert tone={notFound ? "warning" : "danger"}>
-    <div className="flex flex-wrap items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3" data-load-error>
       <span>{notFound ? t("load.notFound") : t("load.error")}</span>
       {notFound ? null : <Button size="sm" variant="secondary" onClick={onRetry}><RefreshCw className="h-3 w-3" />{t("load.retry")}</Button>}
     </div>
@@ -748,7 +790,9 @@ async function loadCardFacts(api: Api, sdk: Sdk, rows: readonly MarketRow[]): Pr
   const entries = await Promise.all(rows.map(async (row) => {
     const [xSymbol, creatorBps] = await Promise.all([
       xSymbolOf(api, sdk, row.pool).catch(() => undefined),
-      api.registry<readonly [boolean, number]>("creatorFee", [row.pool]).then((c) => (c[0] ? c[1] : 0), () => undefined),
+      // An unconfigured (standard) market has no own creator rate: its creator share is paid out of the platform part, so the
+      // card shows "platform and creator" together instead of a creator part of 0%.
+      api.registry<readonly [boolean, number]>("creatorFee", [row.pool]).then((c) => (c[0] ? c[1] : undefined), () => undefined),
     ]);
     return [row.pool.toLowerCase(), { xSymbol, creatorBps }] as const;
   }));
@@ -782,19 +826,27 @@ function brandRiskText(risk: number, t: T) {
   return risk > 0 ? t("brand.riskLevel", undefined, { n: risk, max: BRAND.risk }) : t("brand.riskNone");
 }
 
-/** A creator text: a local draft (editor preview) or an IPFS text CID, as escaped plain text in a scrolling box. */
+/** A creator text: a local draft (editor preview) or an IPFS text CID, as escaped plain text in a scrolling box. The box is
+ * direction-isolated (dir="auto"), so right-to-left or override characters in the text cannot reorder anything around it. */
 function BrandText({ label, cid, draft, t }: { label: string; cid: string; draft?: string; t: T }) {
   if (draft === undefined ? !cid : !draft) return null;
   return <div className="space-y-1">
     <div className="text-xs text-white/55">{label}</div>
-    <div className="max-h-60 overflow-y-auto rounded-md border border-white/10 bg-black/30 p-3 text-sm leading-6 text-white/80">
+    <div dir="auto" className="max-h-60 overflow-y-auto rounded-md border border-white/10 bg-black/30 p-3 text-sm leading-6 text-white/80 [unicode-bidi:isolate]">
       {draft !== undefined ? <span className="whitespace-pre-wrap break-words">{draft}</span>
         : <IpfsText cid={cid} fallback={t("brand.textFallback")} />}
     </div>
   </div>;
 }
 
-/** The creator's content in its own dashed box. `drafts` replaces the two texts in the editor's preview. */
+/** The host a creator link leads to (shown in full, never truncated), or undefined for a link the app does not open: not a
+ * plain https URL, or one with a user name or password (`https://trusted.example@other.example` leads to other.example). */
+function linkHost(u: string): string | undefined {
+  return linkOk(u) ? new URL(u).hostname : undefined;
+}
+
+/** The creator's content in its own dashed box. `drafts` replaces the two texts in the editor's preview. The name sits in a
+ * <bdi> (direction-isolated); each link shows its full host above an "Open link" control. */
 function BrandClaims({ b, t, locale, drafts, actions }: {
   b: Branding; t: T; locale: string; drafts?: { description?: string; strategy?: string }; actions?: ReactNode;
 }) {
@@ -803,7 +855,7 @@ function BrandClaims({ b, t, locale, drafts, actions }: {
     {b.banner ? <BrandImage cid={b.banner} alt={t("brand.bannerAlt")} className="aspect-[3/1] w-full rounded-md" tile={false} /> : null}
     <div className="flex min-w-0 items-center gap-3">
       {b.logo ? <BrandImage cid={b.logo} alt={t("brand.logoAlt")} className="h-14 w-14 shrink-0 rounded-md" tile /> : null}
-      {b.name ? <h2 className="min-w-0 break-words text-lg font-semibold">{b.name}</h2> : null}
+      {b.name ? <h2 className="min-w-0 break-words text-lg font-semibold"><bdi data-brand-name>{b.name}</bdi></h2> : null}
     </div>
     <Line label={t("brand.risk")}>{brandRiskText(b.risk, t)}</Line>
     <BrandText label={t("brand.description")} cid={b.description} draft={drafts?.description} t={t} />
@@ -811,7 +863,15 @@ function BrandClaims({ b, t, locale, drafts, actions }: {
     {b.links.length ? <div className="space-y-1">
       <div className="text-xs text-white/55">{t("brand.links")}</div>
       <ul className="space-y-1">
-        {b.links.map((u, i) => <li key={i} className="min-w-0"><ExternalLink url={u} locale={locale} className="max-w-full text-sm">{u}</ExternalLink></li>)}
+        {b.links.map((u, i) => {
+          const host = linkHost(u);
+          return <li key={i} className="min-w-0 space-y-0.5">
+            {host ? <>
+              <div className="break-all font-mono text-xs text-white/70" data-brand-link-host>{host}</div>
+              <ExternalLink url={u} locale={locale} className="text-sm">{t("brand.openLink")}</ExternalLink>
+            </> : <span className="text-xs text-white/45" data-brand-link="unsupported">{t("brand.linkUnsupported")}</span>}
+          </li>;
+        })}
       </ul>
     </div> : null}
     {actions}
@@ -873,10 +933,11 @@ function SaleChip({ state, t }: { state: number; t: T }) {
   return <StatusBadge tone={tone}>{t(key)}</StatusBadge>;
 }
 
-/** Live: whether deposits pass now; closing: the reason; settled: settled. */
+/** Live: whether deposits pass now (no chip until probed, except a pause the lens already reports); closing; settled. */
 function StateChip({ row, t }: { row: MarketRow; t: T }) {
   if (row.state === MState.Settled) return <StatusBadge tone="neutral">{t("state.settled")}</StatusBadge>;
   if (row.state === MState.Closing) return <StatusBadge tone="warning">{t("state.closing")}</StatusBadge>;
+  if (!row.probed) return row.view.mintsPaused ? <StatusBadge tone="warning">{t("chip.paused")}</StatusBadge> : null;
   if (row.reason === 1) return <StatusBadge tone="warning">{t("chip.paused")}</StatusBadge>;
   return row.open ? <StatusBadge tone="success">{t("chip.open")}</StatusBadge> : <StatusBadge tone="warning">{t("chip.closed")}</StatusBadge>;
 }
@@ -914,13 +975,15 @@ function MarketCard({ row, t, locale, push, brand, facts }: {
   const v = row.view;
   const settled = row.state === MState.Settled;
   const open = () => push(`/market/${row.pool}`);
+  // Branding appears only once the generated xSTOCK symbol is known, so it never shows without it.
+  const shown = facts?.xSymbol ? brand : undefined;
   return <div className="min-w-0 space-y-3 rounded-md border border-white/10 bg-black/50 p-4 hover:border-[#D0FF00]/60">
-    {brand ? <div data-brand="card" className="flex min-w-0 items-center gap-3 rounded-md border border-dashed border-white/25 p-2">
-      {brand.logo ? <BrandImage cid={brand.logo} alt={t("brand.logoAlt")} className="h-10 w-10 shrink-0 rounded" tile /> : null}
+    {shown ? <div data-brand="card" className="flex min-w-0 items-center gap-3 rounded-md border border-dashed border-white/25 p-2">
+      {shown.logo ? <BrandImage cid={shown.logo} alt={t("brand.logoAlt")} className="h-10 w-10 shrink-0 rounded" tile /> : null}
       <div className="min-w-0 space-y-1">
-        {brand.name ? <div className="break-words font-semibold">{brand.name}</div> : null}
+        {shown.name ? <div className="break-words font-semibold"><bdi data-brand-name>{shown.name}</bdi></div> : null}
         <ByCreator t={t} />
-        {brand.risk ? <div className="text-xs text-white/60">{t("brand.riskCard", undefined, { level: brandRiskText(brand.risk, t) })}</div> : null}
+        {shown.risk ? <div className="text-xs text-white/60">{t("brand.riskCard", undefined, { level: brandRiskText(shown.risk, t) })}</div> : null}
       </div>
     </div> : null}
     <button type="button" onClick={open} className="block w-full min-w-0 text-left">
@@ -966,8 +1029,8 @@ function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale:
   const sorted = sortRows(all, sort);
   const pages = Math.ceil(sorted.length / LIST_LIMIT);
   const at = Math.min(page, Math.max(pages - 1, 0));
-  const rows = sorted.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT);
-  // Branding and card facts are read for the markets on this page only.
+  // Deposit probes, branding and card facts are read for the markets on this page only.
+  const rows = useProbes(api, sorted.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT));
   const brands = useBrandings(api, rows.map((r) => r.pool));
   const facts = useCardFacts(api, sdk, rows);
   return <div className="space-y-4">
@@ -994,9 +1057,17 @@ function Home({ api, sdk, t, locale, push }: { api: Api; sdk: Sdk; t: T; locale:
 // ---------------------------------------------------------------------------------------------
 // `/market/<pool>`: deposit, withdraw, rewards, closing and settlement
 // ---------------------------------------------------------------------------------------------
+/** MarketLens.feeNoticeStatus: [status (NOTICE), fee, staker, effectiveAt, expiresAt]. */
+type NoticeStatus = readonly [number, number, number, bigint, bigint];
+/** IMarketFactory.NoticeStatus. */
+enum Notice { None = 0, Pending = 1, Ready = 2, Expired = 3, Invalid = 4 }
 interface MarketDetail {
   rebates: bigint[]; pendingStaker: number; campaign: readonly [Address, bigint, bigint, bigint, bigint]; unused: bigint;
   creatorRate: readonly [boolean, number]; notice: readonly [number, bigint]; mint: Rates; redeem: Rates;
+  /** The lens's view of the announced fee change; undefined when it could not be read (the page then falls back to feeNotice). */
+  noticeStatus?: NoticeStatus;
+  /** What a takeover locks now (MarketFactory.takeOverStake), read for closing markets; undefined when unreadable. */
+  takeOverStake?: bigint;
   row: MarketRow; stockBal?: bigint; acct?: AccountView; xToken: Address; xSymbol: string; extraSymbol?: string; cs: CloseStatus;
   set: FactorySettings; delay: Delay; coin: Address; coinSymbol: string; coinBal?: bigint;
 }
@@ -1017,15 +1088,18 @@ async function loadMarket(api: Api, sdk: Sdk, pool: Address, me?: Address): Prom
     loadDelay(api, sdk, pool, me),
   ]);
   const sp = await sdk.resolveContract("stability-pool", [pool]);
-  const [rebates, pendingStaker, campaign, unused, creatorRate, notice, mint, redeem] = await Promise.all([
+  const [rebates, pendingStaker, campaign, unused, creatorRate, notice, mint, redeem, noticeStatus, takeOverStake] = await Promise.all([
     me ? Promise.all([true, false].map((mint) => sdk.readContract<bigint>({ address: REVENUE, abi: revenueAbi, functionName: "rebateRate", args: [me,pool,mint] }).catch(() => 0n))) : [0n,0n],
     api.factory<number>("pendingStaker", [pool]),
     api.at<MarketDetail["campaign"]>(sp, stabilityPoolAbi, "campaign"),
     me ? api.at<bigint>(sp, stabilityPoolAbi, "unusedCampaign", [me]) : 0n,
     api.registry<readonly [boolean, number]>("creatorFee", [pool]), api.factory<readonly [number, bigint]>("feeNotice", [pool]),
     api.registry<Rates>("tradeFee", [pool, true]), api.registry<Rates>("tradeFee", [pool, false]),
+    api.lens<NoticeStatus>("feeNoticeStatus", [MARKET_FACTORY, pool]).catch(() => undefined),
+    row.state === MState.Closing ? api.factory<bigint>("takeOverStake", [pool]).catch(() => undefined) : Promise.resolve(undefined),
   ]);
-  return { rebates, pendingStaker, campaign, unused, creatorRate, notice, mint, redeem, row, stockBal, acct, xToken: xh.address, xSymbol, extraSymbol, cs, set, delay, coin, coinSymbol, coinBal };
+  return { rebates, pendingStaker, campaign, unused, creatorRate, notice, mint, redeem, noticeStatus, takeOverStake, row, stockBal, acct,
+    xToken: xh.address, xSymbol, extraSymbol, cs, set, delay, coin, coinSymbol, coinBal };
 }
 
 type Tab = "deposit" | "withdraw" | "rewards";
@@ -1060,6 +1134,26 @@ interface Quote {
   status?: number; levAfter?: bigint;
 }
 
+/** StabilityPool.startCampaign's rule for replacing the campaign `c` that runs at `now`, with the same arithmetic: the new one
+ * must end no earlier (now + duration >= end) and pay at least the running one's remaining rate
+ * (amount * (end - now) >= (budget - vested) * duration, vested pro rata over [start, end] as the pool releases it). The old
+ * sponsor's unpaid rest `left` then becomes refundable to that sponsor (unusedCampaign / claimUnusedCampaign). */
+function campaignRule(c: MarketDetail["campaign"], now: bigint) {
+  const [, budget, start, end] = c;
+  const vested = now >= end ? budget : now <= start ? 0n : (budget * (now - start)) / (end - start);
+  const left = budget - vested;
+  const rest = end > now ? end - now : 1n;
+  return {
+    left, rest,
+    /** Whole days the new campaign needs at least to end no earlier. */
+    minDays: (rest + DAY - 1n) / DAY,
+    /** The smallest budget the pool accepts for `duration`. */
+    minBudget: (duration: bigint) => (left * duration + rest - 1n) / rest,
+    check: (amount: bigint, duration: bigint): "ok" | "end" | "rate" =>
+      now + duration < end ? "end" : amount * rest < left * duration ? "rate" : "ok",
+  };
+}
+
 /** `start` is the `do` query value: "stake" opens the stake form (the Stake action of a market card). */
 function MarketPage({ sdk, api, t, locale, push, pool, start }: {
   sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void; pool: Address; start?: string;
@@ -1067,8 +1161,10 @@ function MarketPage({ sdk, api, t, locale, push, pool, start }: {
   const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
   const tx = useTx(sdk, t);
   const d = useLoad(() => loadMarket(api, sdk, pool, me), [pool, me], REFRESH_MS);
-  // Branding is read on its own, so a failure there never affects the market data.
+  // Branding is read on its own, so a failure there never affects the market data. The editor is offered only while the
+  // branding contract is known to answer to this app's factory (no uploads for a contract that could never take them).
   const brandRec = useLoad(() => loadBrandRecord(api, pool), [pool], REFRESH_MS * 4);
+  const brandOk = useLoad(() => brandingUsable(api), [], REFRESH_MS * 4);
   const [proposed, setProposed] = useState<number | null>(null);
   const [nextStake, setNextStake] = useState<number | null>(null);
   const [budgetText, setBudgetText] = useState("");
@@ -1147,11 +1243,20 @@ function MarketPage({ sdk, api, t, locale, push, pool, start }: {
   const duration = /^[1-9][0-9]?$/.test(days) && Number(days) <= 90 ? BigInt(days) * 86400n : 0n;
   const active = x.campaign[3] > nowSec();
   const owner = row.state === MState.Live && me && sameAddr(me, row.info.creator);
+  // A running campaign can be replaced by one that ends no earlier and pays at least its remaining rate.
+  const rule = active ? campaignRule(x.campaign, nowSec()) : undefined;
+  const verdict = rule && duration > 0n && budget >= WAD ? rule.check(budget, duration) : "ok";
   const brand = shownBrand(brandRec.data, row);
-  const canBrand = Boolean(me && row.state !== MState.Settled && row.info.state !== MState.None && sameAddr(me, row.info.creator));
+  // A settled market's creator may still remove its branding (clearBranding works in any state).
+  const canBrand = Boolean(me && brandOk.data === true && row.info.state !== MState.None && sameAddr(me, row.info.creator));
+  // The announced fee change as the lens judges it; without that read, the factory's notice (Apply then relies on the simulation).
+  const ns = x.noticeStatus;
+  const nStatus: Notice = ns ? ns[0] : x.notice[1] === 0n ? Notice.None : nowSec() >= x.notice[1] ? Notice.Ready : Notice.Pending;
+  const [nFee, nStaker, nAt, nEnds]: readonly [number, number, bigint, bigint | undefined] = ns ? [ns[1], ns[2], ns[3], ns[4]]
+    : [x.notice[0], x.pendingStaker, x.notice[1], undefined];
   const pick = (a: Action | null) => { setTabPick("deposit"); setActionPick(a); setAmountText(""); tx.reset(); };
   async function fundCampaign() {
-    if (!me || !owner || !duration || budget < WAD || active) return;
+    if (!me || !owner || !duration || budget < WAD || verdict !== "ok") return;
     await tx.run(async () => {
       const token = await sdk.resolveContract("market-coin", []);
       if (!sameAddr(token.address, x.coin)) throw new Error("not-found");
@@ -1258,11 +1363,20 @@ function MarketPage({ sdk, api, t, locale, push, pool, start }: {
         <Line label={t("fee.platform")}>{fmtBpsPct(platform)} / {fmtBpsPct(x.redeem[1] - x.creatorRate[1])}</Line>
         {x.creatorRate[0] ? <>
           <Line label={t("create.commission")}>{fmtBpsPct(x.creatorRate[1])}</Line>
-          {x.notice[1] > 0n ? <>
-            <Line label={t("create.pending")}>{fmtBpsPct(x.notice[0])} / {fmtBpsPct(x.pendingStaker)} · {fmtDate(x.notice[1], locale)}</Line>
-            {nowSec() >= x.notice[1] ? <Button size="sm" disabled={tx.busy || !canSign(sdk)}
+          {nStatus !== Notice.None ? <div className="space-y-2" data-fee-notice={nStatus}>
+            <Line label={t("create.pending")}>{fmtBpsPct(nFee)} / {fmtBpsPct(nStaker)} · {fmtDate(nAt, locale)}</Line>
+            {nEnds !== undefined && (nStatus === Notice.Pending || nStatus === Notice.Ready)
+              ? <Line label={t("fee.noticeEnds")}>{fmtDate(nEnds, locale)}</Line> : null}
+            {!ns ? <p className="text-xs text-white/55">{t("fee.noticeUnknown")}</p> : null}
+            {nStatus === Notice.Ready ? <Button size="sm" disabled={tx.busy || !canSign(sdk)}
               onClick={() => { void tx.run(() => tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "applyFee", args: [pool] }), d.reload); }}>{t("create.apply")}</Button> : null}
-          </> : null}
+            {nStatus === Notice.Expired ? <Alert tone="warning">{t("fee.noticeExpired", undefined, { date: fmtDate(nEnds ?? nAt, locale) })}</Alert> : null}
+            {nStatus === Notice.Invalid ? <Alert tone="warning">{t("fee.noticeInvalid")}</Alert> : null}
+            {owner && (nStatus === Notice.Expired || nStatus === Notice.Invalid) ? <p className="text-xs text-white/60">{t("fee.refileHint")}</p> : null}
+            {owner && nStatus === Notice.Expired ? <Button size="sm" variant="secondary" disabled={tx.busy || !canSign(sdk)}
+              onClick={() => { void tx.run(() => tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "changeFees", args: [pool, nFee, nStaker] }), d.reload); }}>
+              {t("fee.refile")}</Button> : null}
+          </div> : null}
           {row.state === MState.Live && me && sameAddr(me, row.info.creator) ? <>
             <RatePicker label={t("create.edit")} options={FEE_OPTIONS} value={proposed ?? x.creatorRate[1]} onPick={setProposed} format={fmtBpsPct} />
             <RatePicker label={t("fee.staker")} options={STAKE_OPTIONS} value={incentive} onPick={setNextStake} format={fmtBpsPct} />
@@ -1294,24 +1408,35 @@ function MarketPage({ sdk, api, t, locale, push, pool, start }: {
 
     {active || owner || x.unused > 0n ? <Card><CardHeader><CardTitle>{t("campaign.title")}</CardTitle></CardHeader>
       <CardContent className="space-y-3">
-        {active ? <>
+        {active && rule ? <>
           <Line label={t("campaign.budget")}>{fmt(x.campaign[1])} {x.coinSymbol}</Line>
           <Line label={t("campaign.daily")}>{fmt(x.campaign[1] * 86400n / (x.campaign[3] - x.campaign[2]))} {x.coinSymbol}</Line>
+          <Line label={t("campaign.left")}>{fmt(rule.left)} {x.coinSymbol}</Line>
           <Line label={t("campaign.end")}>{fmtDate(x.campaign[3], locale)}</Line>
-        </> : owner ? <>
+        </> : null}
+        {owner ? <div className="space-y-3" data-campaign-form={active ? "replace" : "start"}>
+          {active && rule ? <p className="text-xs text-white/60">{t("campaign.replaceRule", undefined, {
+            date: fmtDate(x.campaign[3], locale), days: rule.minDays.toString(), rate: fmt((rule.left * DAY) / rule.rest), symbol: x.coinSymbol })}</p> : null}
           <Field label={t("campaign.budget")} hint={t("field.balance", undefined, { amount: fmt(x.coinBal), symbol: x.coinSymbol })}>
             <Input inputMode="decimal" placeholder="300000" value={budgetText} onChange={(e) => setBudgetText(e.target.value)} />
           </Field>
           <Field label={t("campaign.days")}><Input inputMode="numeric" placeholder="30" value={days} onChange={(e) => setDays(e.target.value)} /></Field>
           {duration > 0n && budget >= WAD ? <Line label={t("campaign.daily")}>{fmt(budget * 86400n / duration)} {x.coinSymbol}</Line> : null}
+          {rule && verdict === "end" ? <Alert tone="warning">{t("campaign.tooShort", undefined, {
+            date: fmtDate(x.campaign[3], locale), days: rule.minDays.toString() })}</Alert> : null}
+          {rule && verdict === "rate" ? <Alert tone="warning">{t("campaign.tooLow", undefined, {
+            amount: fmt(rule.minBudget(duration)), symbol: x.coinSymbol, days: (duration / DAY).toString() })}</Alert> : null}
           <p className="text-xs text-white/60">{t("campaign.about")}</p>
-          <Button disabled={!canSign(sdk) || tx.busy || !duration || budget < WAD || budget > (x.coinBal ?? 0n)}
-            onClick={() => { void fundCampaign(); }}>{t("campaign.start")}</Button>
-        </> : null}
-        {x.unused > 0n ? <Button disabled={tx.busy || !canSign(sdk)} onClick={() => { void tx.run(async () => {
-          const contract = await sdk.resolveContract("stability-pool", [pool]);
-          await tx.send({ contract, abi: stabilityPoolAbi, functionName: "claimUnusedCampaign", args: [] });
-        }, d.reload); }}>{t("campaign.refund", undefined, { amount: fmt(x.unused) + " " + x.coinSymbol })}</Button> : null}
+          <Button disabled={!canSign(sdk) || tx.busy || !duration || budget < WAD || budget > (x.coinBal ?? 0n) || verdict !== "ok"}
+            onClick={() => { void fundCampaign(); }}>{t(active ? "campaign.replace" : "campaign.start")}</Button>
+        </div> : null}
+        {x.unused > 0n ? <div className="space-y-2" data-campaign-refund>
+          <p className="text-xs text-white/60">{t("campaign.refundAbout")}</p>
+          <Button disabled={tx.busy || !canSign(sdk)} onClick={() => { void tx.run(async () => {
+            const contract = await sdk.resolveContract("stability-pool", [pool]);
+            await tx.send({ contract, abi: stabilityPoolAbi, functionName: "claimUnusedCampaign", args: [] });
+          }, d.reload); }}>{t("campaign.refund", undefined, { amount: fmt(x.unused) + " " + x.coinSymbol })}</Button>
+        </div> : null}
       </CardContent>
     </Card> : null}
 
@@ -1417,7 +1542,9 @@ function ClosePanel({ sdk, api, t, locale, pool, x, me, reload }: {
   const canFlag = live && ((cs.inactiveNow && info.inactiveSince === 0n) || (cs.underbackedNow && info.underbackedSince === 0n));
   const canUnflag = live && ((info.inactiveSince > 0n && !cs.inactiveNow) || (info.underbackedSince > 0n && !cs.underbackedNow));
   const canRequest = live && cs.canRequestClose && isCreator;
-  const shortCoin = x.coinBal !== undefined && x.coinBal < set.launchStake;
+  // A takeover locks MarketFactory.takeOverStake(pool): the stake grows with the other open markets of the stock.
+  const bond = x.takeOverStake;
+  const shortCoin = x.coinBal !== undefined && bond !== undefined && x.coinBal < bond;
   const anything = canRequest || canFlag || canUnflag || cs.inactiveReady || cs.brokenReady || cs.canTakeOver || cs.canSettle;
   const sym = x.coinSymbol;
 
@@ -1426,7 +1553,12 @@ function ClosePanel({ sdk, api, t, locale, pool, x, me, reload }: {
     const account = sdk.wallet.address;
     if (!account) return;
     await tx.run(async () => {
-      const stake = await api.factory<bigint>("launchStake");
+      // Read again right before the approval: another market of the stock may have opened or settled since the page loaded.
+      const stake = await api.factory<bigint>("takeOverStake", [pool]);
+      if (stake !== bond) {
+        reload();
+        throw new UserMessage(t("close.stakeChanged", undefined, { amount: fmt(stake, 18, 2), symbol: sym }));
+      }
       const bal = await sdk.readErc20Balance(x.coin);
       if (bal < stake) throw new Error("balance");
       const h = await sdk.resolveContract("market-coin", []);
@@ -1479,10 +1611,13 @@ function ClosePanel({ sdk, api, t, locale, pool, x, me, reload }: {
     </div> : null}
 
     {cs.canTakeOver ? <div className="space-y-2">
-      <p className="text-xs text-white/55">{t("close.takeOverAbout", undefined, { stake: fmt(set.launchStake, 18, 2), symbol: sym })}</p>
+      <p className="text-xs text-white/55">{bond !== undefined ? t("close.takeOverAbout", undefined, { stake: fmt(bond, 18, 2), symbol: sym })
+        : t("close.takeOverAboutUnknown", undefined, { symbol: sym })}</p>
+      <Line label={t("close.takeOverLock")}>{bond !== undefined ? `${fmt(bond, 18, 2)} ${sym}` : t("stats.na")}</Line>
       <Line label={t("close.coinBalance", undefined, { symbol: sym })}>{fmt(x.coinBal, 18, 2)}</Line>
       {shortCoin ? <Alert tone="warning">{t("err.balance")}</Alert> : null}
-      <Button className="w-full" variant="secondary" loading={tx.busy} disabled={tx.busy || !sign || shortCoin} onClick={() => { void takeOver(); }}>{t("close.takeOver")}</Button>
+      <Button className="w-full" variant="secondary" loading={tx.busy} disabled={tx.busy || !sign || shortCoin || bond === undefined}
+        onClick={() => { void takeOver(); }}>{t("close.takeOver")}</Button>
     </div> : null}
 
     {closing ? <div className="space-y-2">
@@ -2394,9 +2529,14 @@ function Backtest({ api, sdk, t, locale, stock, inputs }: {
 // ---------------------------------------------------------------------------------------------
 // `/create`: open a range market by locking the platform coin (MarketFactory.createRange)
 // ---------------------------------------------------------------------------------------------
-interface StockOption { opening?: readonly [bigint, bigint, bigint]; index: number; stock: Address; symbol: string; balance?: bigint }
+/** A listed stock: `stake` is what opening a market of it locks now (MarketFactory.stakeFor: the launch stake plus a step per
+ * open market of the stock), `active` its unsettled markets (MarketRegistry.activeCount); each undefined when unreadable. */
+interface StockOption {
+  opening?: readonly [bigint, bigint, bigint]; index: number; stock: Address; symbol: string; balance?: bigint; stake?: bigint; active?: number;
+}
 type Rates = readonly [number, number];
-interface CreateData { mint: Rates; redeem: Rates; stocks: StockOption[]; coin: Address; coinSymbol: string; coinBal?: bigint; launchStake: bigint }
+/** `maxActive`: MarketRegistry.MAX_ACTIVE, the most unsettled markets a stock may have (undefined when unreadable). */
+interface CreateData { mint: Rates; redeem: Rates; stocks: StockOption[]; coin: Address; coinSymbol: string; coinBal?: bigint; maxActive?: number }
 
 async function loadCreate(api: Api, sdk: Sdk, me?: Address): Promise<CreateData> {
   const count = Number(await api.gateway<bigint>("stockCount"));
@@ -2405,19 +2545,21 @@ async function loadCreate(api: Api, sdk: Sdk, me?: Address): Promise<CreateData>
   const listed = await Promise.all(addrs.map((a) => api.gateway<boolean>("stockListed", [a])));
   const stocks = await Promise.all(indices.filter((i) => listed[i]).map(async (i): Promise<StockOption> => {
     const stock = addrs[i];
-    const [symbol, balance, opening] = await Promise.all([
+    const [symbol, balance, opening, stake, active] = await Promise.all([
       api.symbolOf(stock),
       me ? sdk.readErc20Balance(stock) : Promise.resolve(undefined),
       api.factory<readonly [bigint, bigint, bigint]>("openingInfo", [stock]).catch(() => undefined),
+      api.factory<bigint>("stakeFor", [stock]).catch(() => undefined),
+      api.registry<bigint>("activeCount", [stock]).then(Number, () => undefined),
     ]);
-    return { index: i, stock, symbol, opening, balance };
+    return { index: i, stock, symbol, opening, balance, stake, active };
   }));
   const coin = await api.factory<Address>("coin");
-  const [coinSymbol, coinBal, launchStake] = await Promise.all([
-    api.symbolOf(coin), me ? sdk.readErc20Balance(coin) : Promise.resolve(undefined), api.factory<bigint>("launchStake"),
+  const [coinSymbol, coinBal, maxActive] = await Promise.all([
+    api.symbolOf(coin), me ? sdk.readErc20Balance(coin) : Promise.resolve(undefined), api.registry<bigint>("MAX_ACTIVE").then(Number, () => undefined),
   ]);
   const [mint, redeem] = await Promise.all([api.registry<Rates>("tradeFee", [zeroAddress, true]), api.registry<Rates>("tradeFee", [zeroAddress, false])]);
-  return { stocks, coin, coinSymbol, coinBal, launchStake, mint, redeem };
+  return { stocks, coin, coinSymbol, coinBal, maxActive, mint, redeem };
 }
 
 const STAKE_OPTIONS = Array.from({ length: 21 }, (_, i) => i + 10);
@@ -2492,25 +2634,43 @@ function CreatePage({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; l
   const total = lev !== null && dol !== null ? lev + dol : undefined;
   const dolErr = dol !== null && dol > maxDol && lev !== null ? t("create.dollarTooBig", undefined, { max: fmt(maxDol, 18, 6) }) : "";
   const stockErr = sel && total !== undefined && sel.balance !== undefined && total > sel.balance ? t("err.balance") : "";
-  const coinErr = x.coinBal !== undefined && x.coinBal < x.launchStake ? t("create.coinShort", undefined, { symbol: x.coinSymbol }) : "";
+  // The bond of the chosen stock (read again right before the approval in open()).
+  const stake = sel?.stake;
+  const coinErr = x.coinBal !== undefined && stake !== undefined && x.coinBal < stake ? t("create.coinShort", undefined, { symbol: x.coinSymbol }) : "";
   const openingValue = (total ?? 0n) * price / WAD;
   const xValue = (lev ?? 0n) * price / WAD;
   const sValue = (dol ?? 0n) * price / WAD;
   const xOut = xValue > 1000n ? xValue - 1000n : 0n;
   const minX = minus(xOut, SLIPPAGE_BPS);
-  // No room at all (openingInfo capacity 0): 16 unsettled markets of this stock, or its value limit is used up.
+  // The stock already has the most unsettled markets (MarketRegistry.MAX_ACTIVE); a new one can open once one settles.
+  const stockFull = sel?.active !== undefined && x.maxActive !== undefined && sel.active >= x.maxActive;
+  // No room at all (openingInfo capacity 0): with the count known, its value limit is used up; otherwise either cause.
   const full = price > 0n && capacity === 0n;
-  const limitErr = !price ? t("create.feed") : full ? t("create.full") : lev && total !== undefined && !dolErr && !stockErr
+  const fullKey = sel?.active !== undefined && x.maxActive !== undefined ? "create.valueFull" : "create.full";
+  const limitErr = stockFull ? t("create.stockFull", undefined, { n: x.maxActive ?? 0 }) : !price ? t("create.feed") : full ? t(fullKey)
+    : lev && total !== undefined && !dolErr && !stockErr
     ? openingValue < 1000n * WAD ? t("create.minimum") : openingValue > capacity ? t("create.capacity") : "" : "";
-  const ready = (!custom || combined <= 40) && !limitErr && minX > 0n && Boolean(sel) && lev !== null && lev > 0n && dol !== null && !dolErr && !stockErr && !coinErr;
+  // Never approve a bond that was not shown: opening waits until the stake of the chosen stock is read.
+  const ready = (!custom || combined <= 40) && !limitErr && minX > 0n && Boolean(sel) && lev !== null && lev > 0n && dol !== null && !dolErr && !stockErr && !coinErr
+    && stake !== undefined;
   const sign = canSign(sdk);
 
   async function open() {
     const account = sdk.wallet.address;
     if (!ready || !account || !sel || lev === null || dol === null) return;
     const chosen = sel;
+    // The bond grows with every open market of the stock: read it right before the approval, approve exactly that, and stop
+    // with a clear message when it differs from the amount shown (another market of the stock opened or settled meanwhile).
+    const freshStake = async () => {
+      const now = await api.factory<bigint>("stakeFor", [chosen.stock]);
+      if (now !== chosen.stake) {
+        d.reload();
+        throw new UserMessage(t("create.stakeChanged", undefined, { amount: fmt(now, 18, 2), symbol: x.coinSymbol }));
+      }
+      return now;
+    };
     await tx.run(async () => {
-      const stake = await api.factory<bigint>("launchStake");
+      const stake = await freshStake();
       if ((await sdk.readErc20Balance(x.coin)) < stake) throw new Error("balance");
       if ((await sdk.readErc20Balance(chosen.stock)) < lev + dol) throw new Error("balance");
       const coinHandle = await sdk.resolveContract("market-coin", []);
@@ -2519,6 +2679,11 @@ function CreatePage({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; l
       if (!sameAddr(stockHandle.address, chosen.stock)) throw new Error("not-found");
       await tx.approveTo(coinHandle, MARKET_FACTORY, stake, account);
       await tx.approveTo(stockHandle, MARKET_FACTORY, lev + dol, account);
+      // Unchanged since the approval, or createRange would pull more than was approved.
+      if ((await api.factory<bigint>("stakeFor", [chosen.stock])) !== stake) {
+        d.reload();
+        throw new UserMessage(t("create.stakeChangedAfter", undefined, { symbol: x.coinSymbol }));
+      }
       await tx.send({ address: MARKET_FACTORY, abi: marketFactoryAbi, functionName: "createRange",
         args: [chosen.stock, lev, dol, minX, buy, sell, custom ? commission : 0, custom ? incentive : 0, advanced ? strength : 0, fixed] });
       opened.current = await api.factory<Address>("lastCreated", [account]);
@@ -2563,9 +2728,12 @@ function CreatePage({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; l
       </CardContent></Card>
 
       <Card><CardHeader><CardTitle>{t("create.stakeTitle")}</CardTitle></CardHeader><CardContent className="space-y-2">
-        <Line label={t("create.stakeNeeded")}>{fmt(x.launchStake, 18, 2)} {x.coinSymbol}</Line>
+        <Line label={t("create.stakeNeeded")}>{stake !== undefined ? `${fmt(stake, 18, 2)} ${x.coinSymbol}` : t("stats.na")}</Line>
+        {sel?.active !== undefined ? <Line label={t("create.openCount", undefined, { symbol: sel.symbol })}>
+          {x.maxActive !== undefined ? `${sel.active} / ${x.maxActive}` : sel.active}</Line> : null}
         <Line label={t("close.coinBalance", undefined, { symbol: x.coinSymbol })}>{fmt(x.coinBal, 18, 2)}</Line>
         <p className="text-xs text-white/55">{t("create.stakeAbout")}</p>
+        <p className="text-xs text-white/55">{t(stake !== undefined ? "create.stakeGrows" : "create.stakeUnknown")}</p>
         {coinErr ? <Alert tone="warning">{coinErr}</Alert> : null}
       </CardContent></Card>
 
@@ -2618,7 +2786,7 @@ function CreatePage({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; l
 
       <Card><CardContent className="space-y-3 pt-5">
         <div className="rounded-md border border-white/10 p-3">
-          <Line label={t("create.reviewLock")}>{fmt(x.launchStake, 18, 2)} {x.coinSymbol}</Line>
+          <Line label={t("create.reviewLock")}>{stake !== undefined ? `${fmt(stake, 18, 2)} ${x.coinSymbol}` : t("stats.na")}</Line>
           <Line label={t("create.reviewDeposit")}>{total !== undefined ? `${fmt(total)} ${sel?.symbol ?? ""}` : "-"}</Line>
           <Line label={t("confirm.spender")}><span className="inline-flex items-center gap-1">{short(MARKET_FACTORY)}<CopyButton value={MARKET_FACTORY} /></span></Line>
         </div>
@@ -2756,8 +2924,13 @@ function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; 
   const markets = useMarketList(api, me ? `me:${me}` : undefined, (row) => loadMyItem(api, sdk, me ?? zeroAddress, row));
   const extra = useLoad(async () => (me ? loadMineExtra(api, sdk, me) : undefined), [me], REFRESH_MS * 2);
   const rows: MyRow[] = (markets.list?.entries ?? []).map((e) => ({ row: e.row, ...e.item }));
-  const held = rows.filter((x) => holds(x.acct));
-  const opened = rows.filter((x) => me && x.row.state !== MState.Settled && x.row.info.state !== MState.None && sameAddr(x.row.info.creator, me));
+  const heldAll = rows.filter((x) => holds(x.acct));
+  const openedAll = rows.filter((x) => me && x.row.state !== MState.Settled && x.row.info.state !== MState.None && sameAddr(x.row.info.creator, me));
+  // Deposit probes only for the markets listed here (their state chips).
+  const probed = useProbes(api, [...heldAll, ...openedAll].map((x) => x.row));
+  const probedRow = (r: MarketRow) => probed.find((p) => p.pool === r.pool) ?? r;
+  const held = heldAll.map((x) => ({ ...x, row: probedRow(x.row) }));
+  const opened = openedAll.map((x) => ({ ...x, row: probedRow(x.row) }));
   const coin = extra.data?.coin;
   const sym = coin?.symbol ?? t("coin.name");
   const stakeSym = extra.data?.stakeSymbol ?? sym;
@@ -2794,7 +2967,7 @@ function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; 
     </> : null}
     {me ? <Membership key={"stake"+me} sdk={sdk} api={api} me={me} t={t} locale={locale} /> : null}
     {me && loaded ? <CreatorFees key={me} sdk={sdk} me={me} rows={rows.map((x) => x.row)} done={markets.done} t={t} /> : null}
-    {me ? <Card><CardHeader><CardTitle>{t("me.opened")}</CardTitle></CardHeader><CardContent className="space-y-2">
+    {me ? <Card data-me="opened"><CardHeader><CardTitle>{t("me.opened")}</CardTitle></CardHeader><CardContent className="space-y-2">
       <div className="flex flex-wrap gap-2">
         <Button size="sm" variant="outline" onClick={() => push(`/creator/${me}`)}>{t("creator.mine")}</Button>
         <Button size="sm" variant="outline" onClick={() => push("/profile")}>{t("profile.edit")}</Button>
@@ -2805,7 +2978,7 @@ function MyPositions({ sdk, api, t, locale, push }: { sdk: Sdk; api: Api; t: T; 
           <span className="font-semibold">{x.row.symbol}</span><StatusBadge>{bandLabel(x.row.view)}</StatusBadge> {short(x.row.pool)} <StateChip row={x.row} t={t} />
         </div>
         <Line label={t("close.locked")}>{fmt(x.row.info.stake, 18, 2)} {stakeSym}</Line>
-      </button>) : none : <Skeleton />}
+      </button>) : none : markets.error ? <LoadError error={markets.error} onRetry={markets.reload} t={t} /> : <Skeleton />}
       {owed > 0n ? <div className="space-y-2 rounded-md border border-white/10 p-3">
         <Line label={t("me.owed")}>{fmt(owed, 18, 2)} {stakeSym}</Line>
         <p className="text-xs text-white/55">{t("me.owedAbout")}</p>
@@ -2850,11 +3023,16 @@ function utf8Bytes(text: string): number {
   for (const ch of text) { const c = ch.codePointAt(0) ?? 0; n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; }
   return n;
 }
-/** A name character IMarketBranding rejects (controls, DEL, direction and invisible marks), or a lone surrogate. */
+/** A name character MarketBranding._forbidden rejects (exactly its list: C0, DEL and C1 controls, soft hyphen, combining
+ * grapheme joiner, Arabic letter mark, Hangul and Mongolian fillers, zero-width, direction and format marks, line and paragraph
+ * separators, interlinear annotation, tag characters), or a lone surrogate (not valid UTF-8). */
 function badNameChar(c: number) {
-  return c < 0x20 || c === 0x7f || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069)
-    || c === 0xfeff || (c >= 0xd800 && c <= 0xdfff);
+  return c < 0x20 || (c >= 0x7f && c <= 0x9f) || c === 0xad || c === 0x34f || c === 0x61c || c === 0x115f || c === 0x1160 || c === 0x180e
+    || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) || (c >= 0x2060 && c <= 0x206f) || c === 0x3164 || c === 0xfeff
+    || c === 0xffa0 || (c >= 0xfff9 && c <= 0xfffb) || (c >= 0xe0000 && c <= 0xe007f) || (c >= 0xd800 && c <= 0xdfff);
 }
+/** Errors of IMarketBranding.validate: a draft the contract refuses (checked before any text is uploaded). */
+const BRAND_REFUSALS = new Set(["BadName", "BadCid", "BadLink", "TooManyLinks", "BadRisk"]);
 const cidOk = (cid: string) => cid === "" || (/^[A-Za-z0-9]+$/.test(cid) && cid.length >= BRAND.cidMin && cid.length <= BRAND.cidMax);
 const LINK_BANNED = "\"'<>\\`";
 /** A link IMarketBranding accepts; stricter in one way: it must parse as an https URL without a user name or password,
@@ -2919,6 +3097,7 @@ function ImagePicker({ label, alt, img, wide, busy, upKey, removeKey, onFile, on
     <input type="file" aria-label={label} accept={BRAND_IMAGE_TYPES.join(",")} onChange={(e) => onFile(e.target.files?.[0])}
       className="block w-full min-w-0 text-xs text-white/70 file:mr-3 file:rounded-md file:border-0 file:bg-white/10 file:px-3 file:py-2 file:text-white" />
     <p className="text-xs text-white/45">{t("brand.imageHint")}</p>
+    <p className="text-xs text-white/45" data-media-note>{t("media.publicNote")}</p>
     {img.error ? <p role="alert" className="text-xs text-[#ffb4a8]">{t(img.error)}</p> : null}
     <div className="flex flex-wrap gap-2">
       <Button size="sm" variant="secondary" loading={img.uploading} disabled={!img.file || img.uploading || busy} onClick={onUpload}>
@@ -2932,13 +3111,16 @@ function ImagePicker({ label, alt, img, wide, busy, upKey, removeKey, onFile, on
 function BrandEditor({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; t: T; locale: string; push: (path: string) => void; pool: Address }) {
   const me = sdk.wallet.isConnected ? sdk.wallet.address : undefined;
   const tx = useTx(sdk, t);
+  // The market, and the protocol facts the preview shows next to the draft (xSTOCK symbol, creator fee part).
   const d = useLoad(async () => {
     const known = await api.registry<Address>("poolOf", [pool]);
     if (!sameAddr(known, pool)) throw new Error("not-found");
-    return loadRow(api, pool);
+    const row = await loadRow(api, pool);
+    return { row, facts: (await loadCardFacts(api, sdk, [row])).get(pool.toLowerCase()) };
   }, [pool], REFRESH_MS * 2);
-  const rec = useLoad(() => loadBrandRecord(api, pool), [pool]);
-  // A branding contract that answers to another market factory is never written to.
+  const rec = useLoad(() => loadBrandRecord(api, pool), [pool], REFRESH_MS * 2);
+  // Nothing is uploaded or written unless the branding contract is known to answer to this app's MarketFactory: a contract
+  // that answers to another factory, or that cannot be read (placeholder, no code, RPC failure), gets no editor.
   const usable = useLoad(() => brandingUsable(api), []);
   const [step, setStep] = useState<"edit" | "preview">("edit");
   const [name, setName] = useState("");
@@ -3009,12 +3191,31 @@ function BrandEditor({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; 
     setTexts((prev) => (prev[k].text === x.text ? { ...prev, [k]: { ...prev[k], cid: res.cid, base: x.text } } : prev));
     return res.cid;
   }
+  /** Checks that must pass before anything is uploaded (uploads are permanent): the wallet still runs the market, which is not
+   * settled, and the contract's validate() accepts the draft (new texts are sent as empty here; their CIDs are checked by the
+   * setBranding simulation). Returns the message to show, or "" to go on. A validate() read that fails without a refusal
+   * does not block: the simulation still runs the same check. */
+  async function precheck(account: Address): Promise<string> {
+    const info = await api.factory<FactoryMarket>("marketInfo", [pool]).catch(() => undefined);
+    if (!info) return t("brand.checkFailed");
+    if (info.state === MState.None || info.state === MState.Settled || !sameAddr(info.creator, account)) {
+      d.reload(); rec.reload();
+      return t("brand.onlyCreator");
+    }
+    const sent = (k: BrandTextKey) => (texts[k].touched ? "" : draft[k]);
+    const refused = await api.branding<undefined>("validate", [{ ...draft, links: [...draft.links], description: sent("description"),
+      strategy: sent("strategy") }]).then(() => undefined, (e: unknown) => revertName(e));
+    return refused && BRAND_REFUSALS.has(refused) ? t("tx.failed", undefined, { reason: t(ERROR_KEYS[refused]) }) : "";
+  }
   async function publish() {
     if (!me || busy || Object.keys(issues).length) return;
     setUploadErr("");
+    tx.reset();
     setUploading(true);
     let description: string, strategy: string;
     try {
+      const stop = await precheck(me);
+      if (stop) { tx.setTx({ phase: "failed", message: stop }); return; }
       description = await ensureText("description");
       strategy = await ensureText("strategy");
     } catch (e) {
@@ -3038,7 +3239,7 @@ function BrandEditor({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; 
 
   if (d.error && !d.data) return <div className="space-y-4">{back}<LoadError error={d.error} onRetry={d.reload} t={t} /></div>;
   if (!d.data) return <div className="space-y-4">{back}<Skeleton /></div>;
-  const row = d.data;
+  const { row, facts } = d.data;
   const isCreator = Boolean(me && row.info.state !== MState.None && sameAddr(me, row.info.creator));
   const settled = row.state === MState.Settled;
   const sign = canSign(sdk);
@@ -3053,8 +3254,19 @@ function BrandEditor({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; 
     <PoolAddress pool={pool} t={t} />
     <p className="text-sm text-white/65">{t("brand.intro")}</p>
     <WalletGate sdk={sdk} t={t} />
-    {!isCreator ? <Alert tone="warning">{t("brand.onlyCreator")}</Alert> : settled ? <Alert tone="warning">{t("brand.settled")}</Alert>
-      : usable.data === false ? <Alert tone="warning">{t("brand.unavailable")}</Alert> : <>
+    {!isCreator ? <Alert tone="warning">{t("brand.onlyCreator")}</Alert>
+      : usable.data === false ? <Alert tone="warning">{t("brand.unavailable")}</Alert>
+      : usable.data === undefined && usable.error ? <Alert tone="warning">
+        <div className="flex flex-wrap items-center gap-3"><span>{t("brand.unreadable")}</span>
+          <Button size="sm" variant="secondary" onClick={usable.reload}><RefreshCw className="h-3 w-3" />{t("load.retry")}</Button></div>
+      </Alert>
+      : usable.data === undefined ? <Skeleton />
+      // After settlement the record stays shown; its creator can no longer edit it but can still remove it.
+      : settled ? <div className="space-y-3">
+        <Alert tone="warning">{t("brand.settled")}</Alert>
+        {mine && r && brandHasContent(r.branding) ? <Button variant="outline" loading={tx.busy} disabled={busy || !sign}
+          onClick={() => { void clear(); }}>{t("brand.clear")}</Button> : null}
+      </div> : <>
       {rec.error ? <Alert tone="warning">{t("brand.readFailed")}</Alert> : null}
       {r?.hidden ? <Alert tone="warning">{t("brand.hiddenNote")}</Alert> : null}
       {r && r.version > 0 && !sameAddr(r.author, me) ? <Alert tone="info">{t("brand.oldNote")}</Alert> : null}
@@ -3105,8 +3317,10 @@ function BrandEditor({ sdk, api, t, locale, push, pool }: { sdk: Sdk; api: Api; 
         <div className="space-y-1 rounded-md border border-white/10 p-3">
           <div className="text-xs text-white/55">{t("brand.factsTitle")}</div>
           <Line label={t("addr.stock")}>{row.symbol}</Line>
+          <Line label={t("addr.leverageToken")}>{facts?.xSymbol ? `${facts.xSymbol} · sUSD` : t("stats.na")}</Line>
           <Line label={t("create.effective")}>{fmtLev(row.view.effBand.buy)} / {fmtLev(row.view.effBand.target)} / {fmtLev(row.view.effBand.sell)}</Line>
-          <Line label={t("market.fee")}>{fmtBpsPct(row.mintBps)}</Line>
+          {row.view.strength > 0 ? <Line label={t("range.strength")}>{row.view.strength}%</Line> : null}
+          <Line label={t("market.fee")}>{fmtBpsPct(row.mintBps)} · {feeParts(row, facts?.creatorBps, t)}</Line>
           <PoolAddress pool={pool} t={t} />
         </div>
         {uploading ? <Alert tone="info">{t("brand.uploadingTexts")}</Alert> : null}
@@ -3175,9 +3389,12 @@ function reportLine(report: Report, asOf: bigint | undefined, t: T, locale: stri
   if (report === "stale" && asOf) return t("stats.stale", undefined, { date: fmtDate(asOf, locale) });
   return t(report === "none" ? "stats.none" : report === "version" ? "stats.version" : "stats.failed");
 }
+/** type(int32).max: the reporter caps a larger return at this value, and it is shown as "more than" it (docs/PROFILES.md). */
+const RETURN_CAP = 2_147_483_647;
 const retOk = (bps?: number): bps is number => bps !== undefined && bps !== NO_RETURN;
 const ddOk = (bps?: number): bps is number => bps !== undefined && bps !== NO_DRAWDOWN;
-const fmtRet = (bps: number | undefined, t: T) => (retOk(bps) ? `${bps > 0 ? "+" : ""}${fmtBpsPct(bps)}` : t("stats.na"));
+const fmtRet = (bps: number | undefined, t: T) => (!retOk(bps) ? t("stats.na")
+  : bps >= RETURN_CAP ? t("stats.moreThan", undefined, { value: `+${fmtBpsPct(RETURN_CAP)}` }) : `${bps > 0 ? "+" : ""}${fmtBpsPct(bps)}`);
 const fmtDd = (bps: number | undefined, t: T) => (ddOk(bps) ? fmtBpsPct(bps) : t("stats.na"));
 /** Survival rate in bps (survived / eligible); undefined while no market is eligible (or the report is inconsistent). */
 function survivalBps(s: CreatorStats) {
@@ -3186,8 +3403,9 @@ function survivalBps(s: CreatorStats) {
 
 /** The username to show: only a valid name of a profile that is not hidden. */
 const shownName = (p?: Profile) => (p && !p.hidden && USERNAME.test(p.username) ? p.username : undefined);
-/** The badge shows only for a verified, visible profile with a name. */
-const hasBadge = (p?: Profile) => Boolean(p?.verified && shownName(p));
+/** The badge shows only for a verified, visible profile with a name, and only while a verifier is appointed: when the verifier
+ * is set to zero (for example after a leaked key, before its grants are revoked one by one) no badge is advertised. */
+const hasBadge = (p?: Profile, verifier?: Address) => Boolean(p?.verified && shownName(p) && verifier && !isZero(verifier));
 
 /** A wallet's picture (visible profiles only), or a neutral tile. */
 function Avatar({ p, t, className }: { p?: Profile; t: T; className: string }) {
@@ -3196,13 +3414,13 @@ function Avatar({ p, t, className }: { p?: Profile; t: T; className: string }) {
     className={`${className} flex shrink-0 items-center justify-center rounded-full border border-white/10 bg-white/5 text-white/40`}><UserRound className="h-4 w-4" /></div>;
 }
 
-/** The username and badge, or "no profile" / "hidden profile". */
-function ProfileName({ p, t }: { p?: Profile; t: T }) {
+/** The username and badge, or "no profile" / "hidden profile". `verifier` is the directory's verifier (no badge without one). */
+function ProfileName({ p, t, verifier }: { p?: Profile; t: T; verifier?: Address }) {
   const name = shownName(p);
   return <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
-    {name ? <span className="break-all font-semibold" data-username={name}>{name}</span>
+    {name ? <bdi className="break-all font-semibold" data-username={name}>{name}</bdi>
       : <span className="text-sm text-white/55">{t(p?.hidden ? "profile.hidden" : "profile.noName")}</span>}
-    {hasBadge(p) ? <StatusBadge tone="success">{t("profile.verified")}</StatusBadge> : null}
+    {hasBadge(p, verifier) ? <StatusBadge tone="success">{t("profile.verified")}</StatusBadge> : null}
   </span>;
 }
 
@@ -3233,14 +3451,24 @@ async function readChunks<R>(items: readonly Address[], read: (chunk: Address[])
   return out;
 }
 
-/** The directory's accounts in first-seen order (at most LIST_MAX) and how many there are. */
+/** How many directory entries are scanned for reported figures. Anyone can add an entry cheaply (a profile), so the list is
+ * not taken in first-seen order: every scanned wallet with reported figures is kept, and profile-only wallets fill the rest. */
+const DIR_SCAN_MAX = 2_000;
+/** The directory accounts the rankings use: every scanned wallet with reported figures (asOf non-zero), then wallets with only
+ * a profile up to LIST_MAX in all (docs/PROFILES.md: cheap entries must not push real creators out). `count` is the directory's
+ * size and `kept` how many are used; a failed figures read keeps the first LIST_MAX in first-seen order. */
 async function loadDirectoryAccounts(api: Api): Promise<{ accounts: Address[]; count: number }> {
   const count = Number(await api.directory<bigint>("creatorCount"));
-  const target = Math.min(count, LIST_MAX);
+  const target = Math.min(count, DIR_SCAN_MAX);
   const offsets = Array.from({ length: Math.ceil(target / LIST_LIMIT) }, (_, i) => i * LIST_LIMIT);
   const pages = await Promise.all(offsets.map((o) =>
     api.directory<readonly Address[]>("creatorsPage", [BigInt(o), BigInt(Math.min(LIST_LIMIT, target - o))])));
-  return { accounts: pages.flat(), count };
+  const scanned = pages.flat();
+  const stats = await readChunks(scanned, (c) => api.directory<readonly CreatorStats[]>("creatorStatsOf", [c])).catch(() => undefined);
+  if (!stats) return { accounts: scanned.slice(0, LIST_MAX), count };
+  const reported = scanned.filter((a) => (stats.get(a.toLowerCase())?.asOf ?? 0n) > 0n);
+  const rest = scanned.filter((a) => (stats.get(a.toLowerCase())?.asOf ?? 0n) === 0n);
+  return { accounts: [...reported, ...rest.slice(0, Math.max(LIST_MAX - reported.length, 0))], count };
 }
 
 /** Profiles and reported figures of `accounts`, the definitions version and the verifier; each part fails on its own. */
@@ -3358,7 +3586,7 @@ function CreatorPage({ sdk, api, t, locale, push, creator }: { sdk: Sdk; api: Ap
   const sorted = sortRows(all, "market.order");
   const pages = Math.ceil(sorted.length / LIST_LIMIT);
   const at = Math.min(page, Math.max(pages - 1, 0));
-  const rows = sorted.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT);
+  const rows = useProbes(api, sorted.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT));
   const brands = useBrandings(api, rows.map((r) => r.pool));
   const facts = useCardFacts(api, sdk, rows);
   // Reported figures of every loaded market, read once the list is complete: who opened each one, and its figures.
@@ -3367,8 +3595,12 @@ function CreatorPage({ sdk, api, t, locale, push, creator }: { sdk: Sdk; api: Ap
   const psOf = (row: MarketRow) => pstats.data?.get(row.pool.toLowerCase());
   const pending = !pstats.data && !pstats.error;
   const values = new Map(entries.map((e) => [e.row.pool.toLowerCase(), e.item.value]));
-  const opened = entries.map((e) => e.row).filter((row) => !runBy(row) && (psOf(row)?.asOf ?? 0n) > 0n && sameAddr(psOf(row)?.originalCreator, creator));
+  const opened = useProbes(api, entries.map((e) => e.row).filter((row) => !runBy(row) && (psOf(row)?.asOf ?? 0n) > 0n
+    && sameAddr(psOf(row)?.originalCreator, creator)));
   const live = liveByCreator(entries).get(creator.toLowerCase());
+  // Live figures only from a complete list: a pass with an unreadable market (or no list at all) would understate them.
+  const na = t("stats.na");
+  const liveText = (value: () => ReactNode) => (!markets.done ? (markets.error ? na : "…") : markets.list?.failed ? na : value());
   const you = sameAddr(sdk.wallet.address, creator) && sdk.wallet.isConnected;
   const info = prof.data;
   const p = info?.profile;
@@ -3384,7 +3616,7 @@ function CreatorPage({ sdk, api, t, locale, push, creator }: { sdk: Sdk; api: Ap
     <div className="flex min-w-0 items-center gap-3" data-profile="header">
       <Avatar p={p} t={t} className="h-14 w-14" />
       <div className="min-w-0 space-y-1">
-        {info ? <ProfileName p={p} t={t} /> : <span className="text-sm text-white/55">…</span>}
+        {info ? <ProfileName p={p} t={t} verifier={info.verifier} /> : <span className="text-sm text-white/55">…</span>}
         <div className="flex min-w-0 items-center gap-1 text-sm">
           <span className="shrink-0 text-white/55">{t("creator.wallet")}</span>
           <span className="min-w-0 break-all font-mono">{creator}</span>
@@ -3398,15 +3630,15 @@ function CreatorPage({ sdk, api, t, locale, push, creator }: { sdk: Sdk; api: Ap
       <StatusBadge tone="neutral">{t("profile.byWallet")}</StatusBadge>
       <BrandText label={t("profile.bio")} cid={p.bio} t={t} />
     </section> : null}
-    {hasBadge(p) ? <p className="text-xs text-white/55">{t("profile.badgeAbout")}</p> : null}
+    {hasBadge(p, info?.verifier) ? <p className="text-xs text-white/55">{t("profile.badgeAbout")}</p> : null}
     {info?.verifier !== undefined && isZero(info.verifier) ? <p className="text-xs text-white/55">{t("profile.noVerifier")}</p> : null}
     {you ? <Button size="sm" variant="outline" onClick={() => push("/profile")}>{t("profile.edit")}</Button> : null}
 
     <Card><CardHeader><CardTitle>{t("stats.title")}</CardTitle></CardHeader><CardContent className="space-y-3">
       <div className="text-xs text-white/55">{t("stats.liveTitle")}</div>
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Stat label={t("lead.sort.now")} value={markets.done ? live?.now ?? 0 : "…"} />
-        <Stat label={t("lead.sort.value")} value={markets.done ? fmtUsd(live?.value ?? 0n) : "…"}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" data-live={!markets.done ? (markets.error ? "na" : "loading") : markets.list?.failed ? "na" : "ok"}>
+        <Stat label={t("lead.sort.now")} value={liveText(() => live?.now ?? 0)} />
+        <Stat label={t("lead.sort.value")} value={liveText(() => fmtUsd(live?.value ?? 0n))}
           sub={live?.unpriced ? t("stats.unpriced", undefined, { n: live.unpriced }) : undefined} />
       </div>
       <p className="text-xs leading-5 text-white/55">{t("stats.valueNote")}</p>
@@ -3453,19 +3685,24 @@ function CreatorPage({ sdk, api, t, locale, push, creator }: { sdk: Sdk; api: Ap
 }
 
 // ---------------------------------------------------------------------------------------------
-// `/creators`: rankings of every wallet that has a profile or reported figures (the directory list, at most LIST_MAX)
-// or runs or last ran a market opened through the factory (every registry page). Sortable by each column, best first
-// (reversible); unavailable values always sort last. Live columns come from the chain, the others from the report.
+// `/creators`: rankings of every wallet that runs or last ran a market opened through the factory (every registry page),
+// opened a market per the indexer's report, or is in the directory (reported wallets first, see loadDirectoryAccounts).
+// Only wallets with a market or reported figures get a rank; wallets with only a profile are listed after them, unranked.
+// Sortable by each column, best first (reversible); unavailable values always sort last. Live columns come from the chain
+// and are unavailable while the market list is incomplete; the others come from the report.
 // ---------------------------------------------------------------------------------------------
 const LEAD_SORTS = ["lead.sort.value", "lead.sort.now", "lead.sort.created", "lead.sort.return", "lead.sort.drawdown", "lead.sort.volume",
   "lead.sort.traders", "lead.sort.survival"] as const;
 type LeadSort = (typeof LEAD_SORTS)[number];
-interface LeadRow { account: Address; profile?: Profile; stats?: CreatorStats; report: Report; live?: LiveFigures }
+/** `live` is undefined while the market list is incomplete; `operator` is true for a wallet that runs or ran a loaded market. */
+interface LeadRow { account: Address; profile?: Profile; stats?: CreatorStats; report: Report; live?: LiveFigures; operator: boolean }
+/** A wallet with a market or reported figures; the others (a profile only) are listed unranked. */
+const rankable = (r: LeadRow) => r.operator || r.report === "ok";
 
 /** The value a row ranks by (higher first; a smaller drawdown ranks higher), or undefined when unavailable. */
 function leadMetric(r: LeadRow, sort: LeadSort, win: ReturnKey): bigint | undefined {
-  if (sort === "lead.sort.value") return r.live?.value ?? 0n;
-  if (sort === "lead.sort.now") return BigInt(r.live?.now ?? 0);
+  if (sort === "lead.sort.value") return r.live?.value;
+  if (sort === "lead.sort.now") return r.live === undefined ? undefined : BigInt(r.live.now);
   const s = r.report === "ok" ? r.stats : undefined;
   if (!s) return undefined;
   if (sort === "lead.sort.created") return BigInt(s.created);
@@ -3485,21 +3722,24 @@ function rankRows(rows: readonly LeadRow[], sort: LeadSort, win: ReturnKey, reve
   }).map((x) => x.r);
 }
 
-function LeaderCard({ r, rank, win, t, locale, push }: { r: LeadRow; rank: number; win: ReturnKey; t: T; locale: string; push: (path: string) => void }) {
+/** `rank` 0: an unranked wallet (only a profile), shown with "–". */
+function LeaderCard({ r, rank, win, verifier, t, locale, push }: {
+  r: LeadRow; rank: number; win: ReturnKey; verifier?: Address; t: T; locale: string; push: (path: string) => void;
+}) {
   const s = r.report === "ok" ? r.stats : undefined;
   const na = t("stats.na");
   const surv = s ? survivalBps(s) : undefined;
   const period = RETURN_WINDOWS.find(([, f]) => f === win)?.[0] ?? "lead.win.30";
-  return <div data-rank={rank} data-creator={r.account.toLowerCase()} className="min-w-0 space-y-3 rounded-md border border-white/10 bg-black/50 p-4">
+  return <div data-rank={rank > 0 ? rank : "none"} data-creator={r.account.toLowerCase()} className="min-w-0 space-y-3 rounded-md border border-white/10 bg-black/50 p-4">
     <div className="flex min-w-0 items-center gap-3">
-      <span className="shrink-0 text-sm font-semibold text-white/60">#{rank}</span>
+      <span className="shrink-0 text-sm font-semibold text-white/60">{rank > 0 ? `#${rank}` : "–"}</span>
       <Avatar p={r.profile} t={t} className="h-10 w-10" />
-      <div className="min-w-0 space-y-1"><ProfileName p={r.profile} t={t} /><WalletAddress address={r.account} /></div>
+      <div className="min-w-0 space-y-1"><ProfileName p={r.profile} t={t} verifier={verifier} /><WalletAddress address={r.account} /></div>
     </div>
     <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-      <Stat label={t("lead.sort.now")} value={r.live?.now ?? 0} sub={t("stats.live")} />
-      <Stat label={t("lead.sort.value")} value={fmtUsd(r.live?.value ?? 0n)}
-        sub={r.live?.unpriced ? t("stats.unpriced", undefined, { n: r.live.unpriced }) : t("stats.live")} />
+      <Stat label={t("lead.sort.now")} value={r.live ? r.live.now : na} sub={r.live ? t("stats.live") : undefined} />
+      <Stat label={t("lead.sort.value")} value={r.live ? fmtUsd(r.live.value) : na}
+        sub={!r.live ? undefined : r.live.unpriced ? t("stats.unpriced", undefined, { n: r.live.unpriced }) : t("stats.live")} />
       <Stat label={t("lead.sort.created")} value={s ? s.created : na} />
       <Stat label={t("stats.in", undefined, { what: t("lead.sort.return"), period: t(period) })} value={fmtRet(s?.[win], t)} />
       <Stat label={t("lead.sort.drawdown")} value={fmtDd(s?.maxDrawdownBps, t)} />
@@ -3521,10 +3761,17 @@ function Leaderboard({ api, t, locale, push }: { api: Api; t: T; locale: string;
   const dir = useLoad(() => loadDirectoryAccounts(api), [], LIST_REFRESH_MS);
   const entries = markets.list?.entries ?? [];
   const live = liveByCreator(entries);
-  // Every wallet once: the directory's list, then the factory creator of every loaded market (settled ones included).
+  // Live figures only from a complete pass; a market that could not be read would understate a wallet.
+  const liveOk = markets.done && !markets.list?.failed;
+  // Who opened each loaded market, per the indexer (a creator after a takeover runs nothing now but keeps its record).
+  const pools = markets.done ? entries.map((e) => e.row.pool) : [];
+  const pstats = useLoad(async () => (pools.length ? loadPoolStats(api, pools) : new Map<string, PoolStats>()), [pools.join(",")], LIST_REFRESH_MS);
+  const openers = [...(pstats.data?.values() ?? [])].filter((ps) => ps.asOf > 0n && !isZero(ps.originalCreator)).map((ps) => ps.originalCreator);
+  // Every wallet once: the factory creator of every loaded market (settled ones included), the reported openers, then the
+  // directory's accounts (reported ones first).
   const seen = new Set<string>();
   const accounts: Address[] = [];
-  for (const a of [...(dir.data?.accounts ?? []), ...entries.filter((e) => e.row.info.state !== MState.None).map((e) => e.row.info.creator)]) {
+  for (const a of [...entries.filter((e) => e.row.info.state !== MState.None).map((e) => e.row.info.creator), ...openers, ...(dir.data?.accounts ?? [])]) {
     const k = a.toLowerCase();
     if (isZero(a) || seen.has(k)) continue;
     seen.add(k);
@@ -3538,12 +3785,17 @@ function Leaderboard({ api, t, locale, push }: { api: Api; t: T; locale: string;
   const rows: LeadRow[] = x ? accounts.map((account) => {
     const k = account.toLowerCase();
     const stats = x.stats?.get(k);
-    return { account, profile: x.profiles?.get(k), stats, report: x.stats ? reportOf(stats?.asOf, x.version) : "failed", live: live.get(k) };
+    const operator = live.has(k);
+    return { account, profile: x.profiles?.get(k), stats, report: x.stats ? reportOf(stats?.asOf, x.version) : "failed", operator,
+      live: liveOk ? live.get(k) ?? { now: 0, value: 0n, unpriced: 0 } : undefined };
   }) : [];
-  const ranked = rankRows(rows, sort, win, reverse);
-  const pages = Math.ceil(ranked.length / LIST_LIMIT);
+  // Ranked wallets first, then the unranked ones (a profile only), which never get a number, whatever the order.
+  const ranked = rankRows(rows.filter(rankable), sort, win, reverse);
+  const unranked = rankRows(rows.filter((r) => !rankable(r)), "lead.sort.created", win, false);
+  const listed = [...ranked, ...unranked];
+  const pages = Math.ceil(listed.length / LIST_LIMIT);
   const at = Math.min(page, Math.max(pages - 1, 0));
-  const shown = ranked.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT);
+  const shown = listed.slice(at * LIST_LIMIT, (at + 1) * LIST_LIMIT);
   const retry = () => { dir.reload(); info.reload(); };
   return <div className="space-y-4">
     <h1 className="text-xl font-semibold">{t("lead.title")}</h1>
@@ -3553,6 +3805,7 @@ function Leaderboard({ api, t, locale, push }: { api: Api; t: T; locale: string;
     <ListStatus s={markets} t={t} />
     {dir.data && dir.data.count > dir.data.accounts.length
       ? <p className="text-xs text-white/55">{t("lead.capped", undefined, { n: dir.data.accounts.length, total: dir.data.count })}</p> : null}
+    {markets.done && markets.list?.failed ? <p className="text-xs text-white/55">{t("lead.liveIncomplete")}</p> : null}
     {dir.error || (x && accounts.length && (!x.profiles || !x.stats || x.version === undefined)) ? <Alert tone="warning">
       <div className="flex flex-wrap items-center gap-3">
         <span>{t(dir.error ? "lead.dirFailed" : "lead.infoFailed")}</span>
@@ -3577,7 +3830,13 @@ function Leaderboard({ api, t, locale, push }: { api: Api; t: T; locale: string;
       </div>
       <Pages page={at} pages={pages} select={setPage} t={t} />
       <div className="grid gap-3 lg:grid-cols-2">
-        {shown.map((r, i) => <LeaderCard key={r.account} r={r} rank={at * LIST_LIMIT + i + 1} win={win} t={t} locale={locale} push={push} />)}
+        {shown.map((r, i) => {
+          const n = at * LIST_LIMIT + i;
+          return <div key={r.account} className="contents">
+            {n === ranked.length ? <h2 className="text-sm font-semibold text-white/70 lg:col-span-2" data-lead="unranked">{t("lead.unranked")}</h2> : null}
+            <LeaderCard r={r} rank={n < ranked.length ? n + 1 : 0} win={win} verifier={x.verifier} t={t} locale={locale} push={push} />
+          </div>;
+        })}
       </div>
     </> : null}
     <RiskUpgrade t={t} />
@@ -3624,7 +3883,9 @@ function ProfileEditor({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: 
   const nameOk = USERNAME.test(trimmed);
   const bioText = bio.touched || bio.base !== undefined ? bio.text : "";
   const bioLong = utf8Bytes(bioText) > BIO_BYTES;
-  const busy = tx.busy || saving || avatar.uploading;
+  // Nothing is uploaded or saved while the current profile cannot be read (uploads are permanent, and Save could overwrite it).
+  const unread = Boolean(cur.error) && !current;
+  const busy = tx.busy || saving || avatar.uploading || unread;
   const loseBadge = Boolean(current?.verified && current.username && trimmed !== current.username);
   const sign = canSign(sdk);
 
@@ -3657,6 +3918,7 @@ function ProfileEditor({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: 
   async function save() {
     if (!me || busy || !nameOk || bioLong || !cidOk(avatar.cid)) return;
     const account = me;
+    tx.reset();
     setUploadErr("");
     setSaving(true);
     let text: string;
@@ -3690,7 +3952,10 @@ function ProfileEditor({ sdk, api, t, push }: { sdk: Sdk; api: Api; t: T; push: 
     <WalletGate sdk={sdk} t={t} />
     {me ? <>
       <WalletAddress address={me} label={t("creator.wallet")} />
-      {cur.error ? <Alert tone="warning">{t("profile.readFailed")}</Alert> : null}
+      {cur.error ? <Alert tone="warning">
+        <div className="flex flex-wrap items-center gap-3"><span>{t("profile.readFailed")}</span>{unread ? <span>{t("profile.readFirst")}</span> : null}
+          <Button size="sm" variant="secondary" onClick={cur.reload}><RefreshCw className="h-3 w-3" />{t("load.retry")}</Button></div>
+      </Alert> : null}
       {current?.hidden ? <Alert tone="warning">{t("profile.hiddenOwn")}</Alert> : null}
       {cur.loading && !current && !cur.error ? <Skeleton /> : <Card><CardContent className="space-y-4 pt-5">
         <Field label={t("profile.username")} hint={t("profile.usernameHint")}>
