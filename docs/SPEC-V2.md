@@ -640,6 +640,39 @@ claims continue as normal until settlement.
   settle, the remaining holders claim, the creator gets the stake back, a new creator opens the same
   slot.
 
+Test files added on this branch for the 2026-12-22 revision (all pass; 1,005 contract tests in 78 suites):
+- Markets: `test/unit/periphery/MarketSlots.t.sol` (growing bond, 16 slots, exact refund),
+  `CloserRotation.t.sol`, `FeeNotices.t.sol`, `RegistryChecks.t.sol`, `MarketsReview.t.sol`.
+- Campaigns and dust: `test/unit/core/StabilityPoolCampaign.t.sol`, `StabilityPoolCampaignReview.t.sol`,
+  `StabilityPoolDust.t.sol`; `test/unit/coin/VaultDust.t.sol`.
+- Revenue: `test/unit/periphery/RevenueFixes.t.sol`, `ReserveDraw.t.sol` (with the helper `RevenueBase.sol`),
+  `test/unit/coin/VaultFounderDisclosure.t.sol`, and the invariant suite `test/invariant/RevenueInvariant.t.sol`
+  with `RevenueHandler.sol`.
+- Price feeds: `test/unit/oracles/OracleRules.t.sol`, `OracleReadModesPool.t.sol`, `OracleSourceChoice.t.sol`,
+  `PythDirectFeed.t.sol`, `ResilientCheckerAge.t.sol`, `OracleGasEstimatePool.t.sol`, `OracleGasLeverPool.t.sol`
+  (mocks in `OracleMocks.sol`).
+- Branding and directory: `test/unit/periphery/MarketBranding.t.sol`, `MarketBrandingReview.t.sol`,
+  `CreatorDirectory.t.sol`, `CreatorDirectoryReview.t.sol`.
+- Deploy scripts: `test/unit/script/DeployRoles.t.sol`, `DeployPeriphery.t.sol`.
+- Mini App backtest: `test/unit/backtest/BacktestTrace.t.sol` replays the simulator's traces
+  (`test/fixtures/backtest-trace.json`) and the opener's redeems against a real Range `LeveragePool`, exact to the wei.
+
+Off-chain and Mini App tests:
+- `keeper/` (`npm test`, 29 tests; new `config.test.mjs`, `loop.test.mjs`, `review.test.mjs`).
+- `indexer/` (`npm test`, 45 tests, including an end-to-end run against the compiled `CreatorDirectory` on anvil).
+- `flap-ui/scripts/backtest/sim.test.mjs` (22 tests of the backtest simulator in Node).
+- The Mini App state tests (`flap-ui/scripts/state-e2e.mjs`, fixtures in
+  `flap-ui/scripts/state-e2e/miniapp-fixtures.mjs`; 1,030 checks). Besides the earlier screens they cover:
+  - the bond shown and approved as exactly `stakeFor(stock)` or `takeOverStake(pool)`, re-read before approval, and
+    a full stock at 16 open pools;
+  - fee notices by `MarketLens.feeNoticeStatus` (pending, ready, expired, invalid, unreadable);
+  - campaign replacement and its pre-check;
+  - the strategy backtest (`docs/BACKTEST.md`);
+  - branding display and editor (section 11, `BRANDING.md`);
+  - creator pages, rankings and the profile editor (section 12, `PROFILES.md`);
+  - an EN and ZH message, or a stated reason it cannot happen, for every decoded contract error
+    (`check-miniapp-abi.mjs`).
+
 ## 10. Fixes from the first review (2026-12-18)
 1. `MoreGateway.pairExit`: accrue the pool (or withdraw from the stake) before sizing the sUSD needed,
    so a user whose sUSD is all staked can always pair-exit. Add a regression test with time passing.
@@ -736,8 +769,8 @@ For each stock its balance must cover
 (exact equality in the tests). No swap or payment to an individual creator runs inside a trade.
 
 - Creators call `claim(stock)` from their own wallet. My Positions groups commissions by stock
-  across the Mini App's displayed markets (50 registry entries per page). The contract also accepts
-  direct claims for stocks outside that list. Prior commissions survive takeover and settlement.
+  across every market the Mini App has loaded (all registry pages, at most the newest 400 markets). The
+  contract also accepts direct claims for stocks outside that list. Prior commissions survive takeover and settlement.
 - The creator's share is credited while the market is Live and while it is closing at its
   creator's own request (close reason `Creator`), until takeover or settlement. While it closes
   for cause (`Inactive`, `Broken` or `Emergency`, including a creator close later tightened to one

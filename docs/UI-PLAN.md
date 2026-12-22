@@ -5,6 +5,16 @@ templates (`research/flap-ui.md`): the **Mini App** (launchpad home), the **Laun
 page) and the **Vault UI** (each market's full-screen trading screen). Every contract function, error
 and status code here is the one in `SPEC-FLAP.md` (Flap side) and `SPEC-CORE.md` (core).
 
+Note (2026-12-22): this plan describes version 1. The V2 Mini App in `flap-ui/miniapp/more/` differs, and
+`flap-ui/README.md` describes it:
+- **Routes.** `/`, `/create`, `/market/<pool>`, `/market/<pool>/branding`, `/me`, `/coin`, `/creator/<address>`,
+  `/creators`, `/profile` and `/guide`. There are no launch pages.
+- **Roots.** `walletChains` is `[97]`, with ten `walletContracts` roots on chain 97: gateway, registry, lens, the
+  two coin factories, market factory, settlement vault, revenue distributor, `MarketBranding` and `CreatorDirectory`.
+- **Endpoint.** One `endpoints` entry: the Binance K-line URL used by the backtest (`docs/BACKTEST.md`).
+- **Links.** The app does link outside: creator links from `MarketBranding` open through `ExternalLink`, with
+  their full host shown. The rule in section 0 no longer holds for V2.
+
 ---
 
 ## 0. Rules for all three UIs

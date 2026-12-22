@@ -44,6 +44,15 @@ without a Flap launch:
 - **Keeper and indexer.** [`keeper/`](keeper/README.md) submits permissionless rebalances, reward drips and tax
   cycles. [`indexer/`](indexer/README.md) computes creator and market statistics and can report them to the
   directory. Both simulate by default.
+- **Mini App.** Besides markets, trading, staking, closing and membership, the [Mini App](flap-ui/README.md) has:
+  - a **strategy backtest** on `/create` that replays the chosen range, presets and fees on past token prices from
+    Binance K-lines, labelled as a simulation ([docs/BACKTEST.md](docs/BACKTEST.md));
+  - **market branding** on cards, the market page and a creator page, with an editor at `/market/<pool>/branding`;
+  - **creator profiles and rankings** at `/creator/<address>`, `/creators` and `/profile`. Figures are live from
+    the chain or labelled as reported by the indexer.
+
+  Opening and takeover approve exactly `stakeFor` and `takeOverStake`. Fee notices follow
+  `MarketLens.feeNoticeStatus`. A running campaign can be replaced from the market page.
 - **Price feeds.** `MedianFeed`, `ResilientFeed` and `PythFeedAdapter` are built and tested but not wired into any
   market ([docs/ORACLES.md](docs/ORACLES.md)).
 
@@ -53,12 +62,16 @@ The design is in [docs/SPEC-V2.md](docs/SPEC-V2.md). The earlier core rules are 
 [docs/SPEC-CORE.md](docs/SPEC-CORE.md).
 
 V2 is under development. Run `forge test --offline --no-match-path 'test/fork/*'` in contracts for local tests,
-and `npm test` in `keeper/` and in `indexer/` (after `npm ci --ignore-scripts`). Results on 2026-12-22: 993
-unit, fuzz and invariant contract tests in 77 suites pass, 17 fork tests in 2 suites pass
-(`Oracles.BSC.fork.t.sol`, `PlatformCoin.fork.t.sol`), and 29 keeper tests and 45 indexer tests pass.
+and `npm test` in `keeper/` and in `indexer/` (after `npm ci --ignore-scripts`). Results on 2026-12-22:
+- 1,005 unit, fuzz and invariant contract tests in 78 suites pass.
+- 17 fork tests in 2 suites pass (`Oracles.BSC.fork.t.sol`, `PlatformCoin.fork.t.sol`).
+- 29 keeper tests and 45 indexer tests pass.
+- The Mini App build passes all 13 steps, including 1,030 of 1,030 state checks on a mock host.
+
 The Mini App, launcher and vault sources target V2 and still use placeholder addresses. The revenue
 extension has local mock-router coverage. Nothing in V2 is deployed. Live integration and an audit are
-pending. The testnet scripts default to dry runs.
+pending. The testnet scripts default to dry runs. What is done, what is open and what the owners must decide:
+[TO DO.md](TO%20DO.md).
 
 **Version 1** (one Flap token per market, two-sided escrow) is on `main` and deployed on BSC testnet; its
 addresses are below. Its source is kept, uncompiled, in `contracts/reference-v1/` and is deleted before this
@@ -100,7 +113,8 @@ keeper (mints need a price under 120 s old).
 | `contracts/src/mocks/` | Testnet mocks: `MockBStock`, `MockFeed`, `MockSwapRouter`. |
 | `contracts/src/flap/` | Flap's base contracts and interfaces, copied unmodified from Flap's official example (commit `29334f6`; `test/unit/Build.t.sol` hash-checks them). Never edit these files. |
 | `contracts/reference-v1/` | Version 1 Flap-side sources (`launch/`), deploy script and tests, kept uncompiled for reference; deleted before this branch merges. |
-| `contracts/test/unit/` | Unit and fuzz tests: `core/`, `coin/`, `periphery/`, `oracles/`, `script/`, and `Build.t.sol`. |
+| `contracts/test/unit/` | Unit and fuzz tests: `core/`, `coin/`, `periphery/`, `oracles/`, `script/`, `backtest/` (replays of the Mini App backtest's traces against `LeveragePool`), and `Build.t.sol`. |
+| `contracts/test/fixtures/` | `backtest-trace.json`, written by `flap-ui/scripts/backtest/make-trace.mjs` (synthetic prices). |
 | `contracts/test/invariant/` | Invariant tests (`CoreInvariant`, `LeverageOpenInvariant`, `RevenueInvariant`) and their handlers. |
 | `contracts/test/fork/` | Fork tests: `PlatformCoin.fork.t.sol` (BSC testnet, live Flap Portal) and `Oracles.BSC.fork.t.sol` (BSC mainnet price sources). |
 | `contracts/test/utils/` | Fixtures, the stub Portal, mock routers and tokens used by the tests. |
@@ -109,10 +123,10 @@ keeper (mints need a price under 120 s old).
 | `keeper/` | Keeper for permissionless rebalances, reward drips and tax cycles (Node). See [keeper/README.md](keeper/README.md). |
 | `indexer/` | Indexer for creator and market statistics, `leaderboard.json` and reports to `CreatorDirectory` (Node). See [indexer/README.md](indexer/README.md). |
 | `deployments/` | Version 1 testnet deployment record (`97.json`). |
-| `flap-ui/miniapp/more/` | Flap Mini App (slug `more`). |
+| `flap-ui/miniapp/more/` | Flap Mini App (slug `more`): markets, trading, staking, closing, membership, the strategy backtest, branding, creator profiles and rankings. |
 | `flap-ui/launcher/` | Launcher UI package `more-launcher/` (shown on a launch's page) and `LauncherABI.json`. |
 | `flap-ui/vault/more-market/` | Vault UI. |
-| `flap-ui/scripts/` | ABI generator (`gen-ui-abis.mjs` with `forge-abi.mjs`), the Mini App consistency check and one build script per UI target. |
+| `flap-ui/scripts/` | ABI generator (`gen-ui-abis.mjs` with `forge-abi.mjs`), the Mini App consistency check, one build script per UI target, the mock-host state tests (`state-e2e.mjs`, `state-e2e/`) and the backtest simulator tests (`backtest/`). |
 | `flap-ui/dist/` | Build output (git-ignored): ZIP packages, e2e and build reports. |
 | `docs/` | Specifications, mechanism review, test plan, UI plan and research. See [docs/README.md](docs/README.md). |
 | `docs/BUILD-NOTES.md` | Each decision the build took where the specification was silent or wrong, one dated line each. |
@@ -120,8 +134,9 @@ keeper (mints need a price under 120 s old).
 ## Requirements
 
 - [Foundry](https://getfoundry.sh) (`forge`, `cast`). Run every contract command in `contracts/`.
-- Node 22 and Yarn 1.22 for the UI builds. Node 22 or later for `keeper/`; Node 22.13 or later for `indexer/`
-  (it uses the built-in `node:sqlite`).
+- Node 22 and Yarn 1.22 for the UI builds; Node 22.18 or later for the backtest simulator tests (they use
+  Node's type stripping). Node 22 or later for `keeper/`; Node 22.13 or later for `indexer/` (it uses the
+  built-in `node:sqlite`).
 - For the UI builds, a checkout of Flap's official template
   [flap-sh/flap-vault-component-template](https://github.com/flap-sh/flap-vault-component-template) on
   `main`, after `yarn install --frozen-lockfile`. The build scripts never edit it. They work in a
@@ -146,7 +161,7 @@ All commands run in `contracts/`.
 | What | Command |
 | --- | --- |
 | Build, with runtime sizes (limit 24,576 bytes) | `forge build --sizes` |
-| Unit, fuzz and invariant tests (993 tests in 77 suites on 2026-12-22) | `forge test --offline --no-match-path 'test/fork/*'` |
+| Unit, fuzz and invariant tests (1,005 tests in 78 suites on 2026-12-22) | `forge test --offline --no-match-path 'test/fork/*'` |
 | Stricter fuzz and invariant runs (5,000 fuzz runs, 256 x 64 invariant) | `FOUNDRY_PROFILE=ci forge test --no-match-path 'test/fork/*'` |
 | Fork tests (17 tests in 2 suites: the platform coin on the live BSC testnet Portal, price sources on BSC mainnet) | `FOUNDRY_PROFILE=fork forge test --match-path 'test/fork/*'` |
 | Deployment dry run (simulation only, nothing is sent) | `forge script script/DeployTestnetV2.s.sol --rpc-url bsc_testnet --sender <address>` |
@@ -185,12 +200,13 @@ of them is missing from the compiled ABI. Every build script below runs `gen-ui-
 | Target | Command | Steps |
 | --- | --- | --- |
 | Launcher UI | `FLAP_TEMPLATE_DIR=<template checkout> node flap-ui/scripts/build-launcher.mjs` | ABI current, manifest reads and actions match the compiled `MarketLauncher`, `launcher:check-source`, lint, typecheck, e2e (`launcher-e2e.mjs`), `launcher:package` |
-| Mini App | `FLAP_WORK_DIR=<scratch dir> FLAP_TEMPLATE_DIR=<template checkout> bash flap-ui/scripts/build-miniapp.sh` | `gen-ui-abis --check`, `check-miniapp-abi.mjs`, `app:check`, typecheck, `app:e2e`, `app:package`, `app:verify-package` |
+| Mini App | `FLAP_WORK_DIR=<scratch dir> FLAP_TEMPLATE_DIR=<template checkout> bash flap-ui/scripts/build-miniapp.sh` | `gen-ui-abis --check`, `check-miniapp-abi.mjs`, backtest simulator tests, `make-trace --check`, `app:check`, typecheck, `app:e2e`, state e2e, `app:package`, `app:verify-package` |
 | Vault UI | `node flap-ui/scripts/build-vault.mjs --work <scratch dir> --cache <template checkout>` | `gen-ui-abis --check`, `vault:register`, `vault:check`, typecheck, `vault:e2e`, `vault:package`, `vault:verify-package` |
 
 - `check-miniapp-abi.mjs` checks that `manifest.json`, `VaultABI.ts`, `Component.tsx` and `i18n.json`
   agree: same signatures, no declared function the component never calls, every fixed address declared,
-  same i18n keys in zh and en.
+  same i18n keys in zh and en, and a message (or a stated reason it cannot happen) for every decoded
+  contract error.
 - After deployment, pass the real addresses: `MORE_LAUNCHER_FACTORY=0x…` for the Launcher UI;
   `--factory`, `--token`, `--bstock` (and optionally `--vault`) for the Vault UI; and, for the Mini App,
   replace the `0x…0a000N` placeholders in both `manifest.json` and `Component.tsx`. A package built with
@@ -203,10 +219,13 @@ of them is missing from the compiled ABI. Every build script below runs `gen-ui-
 | Check | Result |
 | --- | --- |
 | `forge build --offline --sizes` | compiles; every runtime under 24,576 bytes (closest: `LeveragePool` 24,420, `MarketFactory` 24,287) |
-| `forge test --offline --no-match-path 'test/fork/*'` (default profile) | 77 suites, 993 passed, 0 failed, 0 skipped |
+| `forge test --offline --no-match-path 'test/fork/*'` (default profile) | 78 suites, 1,005 passed, 0 failed, 0 skipped |
 | `FOUNDRY_PROFILE=fork forge test --match-path 'test/fork/*'` (public RPCs) | 2 suites, 17 passed, 0 failed, 0 skipped |
 | `keeper/`: `npm test` | 29 passed, 0 failed |
 | `indexer/`: `npm test` | 45 passed, 0 failed, 0 skipped (includes the end-to-end test against the compiled `CreatorDirectory` on a local anvil node) |
+| `gen-ui-abis.mjs --check`, `check-miniapp-abi.mjs` | all four generated files up to date; 0 errors, 1 warning (placeholder addresses); 164 decoded contract errors, 90 with a message and 74 listed as unreachable |
+| `node --test flap-ui/scripts/backtest/sim.test.mjs` | 22 passed, 0 failed |
+| Mini App build (`build-miniapp.sh`) | 13 of 13 steps pass; `app:check` 0 blocking, 16 review warnings (`manual-review/standalone-wallet` 10, `ipfs-content` 4, `external-endpoint` 2); `app:e2e` pass; state e2e 1,030 of 1,030 (221 states on PC, iPad and H5 in zh and H5 in en, plus 146 flows); `more.zip` 120,599 bytes |
 
 ## Version 1 results (2026-12-10, sUSD mint fee and UI verification run)
 

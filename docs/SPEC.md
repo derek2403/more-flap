@@ -14,8 +14,13 @@ dollar side holds MORE's sUSD, staked in the market's StabilityPool.
 | [SPEC-FLAP.md](SPEC-FLAP.md) | Flap-side contracts: MarketLauncherFactory, MarketLauncher, MarketVaultFactory, MarketVault, FlapConfig, MarketRouter; Portal calls; worked numbers; review log (§18) | source of truth for the Flap side |
 | [MECHANISM.md](MECHANISM.md) | Mechanism review for Flap's step 3, Chinese summary first | derived from the two specs |
 | [TEST-PLAN.md](TEST-PLAN.md) | Unit, invariant and fork tests, fixtures, revert matrix, the gate before Flap's payment | derived from the two specs |
-| [UI-PLAN.md](UI-PLAN.md) | Mini App, Launcher UI and Vault UI: screens, calls, wallet allowlist, zh/en/ko copy | derived from the two specs |
+| [UI-PLAN.md](UI-PLAN.md) | Mini App, Launcher UI and Vault UI: screens, calls, wallet allowlist, zh/en/ko copy | derived from the two specs (version 1) |
 | [research/](research/) | Flap Pool Launch and Flap UI research notes | facts the specs cite |
+| [SPEC-V2.md](SPEC-V2.md) | Version 2: one platform coin, markets opened by staking it, growing opening bond, closing and settlement, fees, campaigns, revenue sharing, reserve draws, deploy scripts | source of truth for V2; replaces SPEC-FLAP |
+| [BRANDING.md](BRANDING.md) | `MarketBranding`: creator-published market names, images, links and risk level; validation, moderation, what interfaces must always show | V2 periphery |
+| [PROFILES.md](PROFILES.md) | `CreatorDirectory`: profiles, the verified badge, reported statistics (definitions version 1), trust statement | V2 periphery |
+| [ORACLES.md](ORACLES.md) | `MedianFeed`, `ResilientFeed`, `PythFeedAdapter` (not wired into any market) and the checklist before wiring them | V2 price feeds |
+| [BACKTEST.md](BACKTEST.md) | The Mini App's strategy backtest: data source, model, assumptions, tests | V2 Mini App; no contract change |
 
 When documents disagree, the specs win and the derived document is wrong. A CI test compares the
 shared constants (TEST-PLAN U-X02).
