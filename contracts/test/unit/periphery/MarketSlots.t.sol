@@ -116,17 +116,20 @@ contract MarketSlotsTest is MarketFactoryBase {
         _assertStakeBooks();
     }
 
-    function test_takeover_locks_the_plain_launch_stake() public {
+    function test_takeover_locks_the_current_slot_bond() public {
         (address p1,) = _openFunded(acct(100));
         _openFunded(acct(101));
         vm.prank(acct(100));
         factory.requestClose(p1);
-        stakeCoin.mint(carol, STAKE);
+        // Two pools are open: the slot costs what the second one cost (review fix, see MarketsReview.t.sol).
+        uint256 bond = factory.takeOverStake(p1);
+        assertEq(bond, STAKE * 5 / 4);
+        stakeCoin.mint(carol, bond);
         vm.startPrank(carol);
-        stakeCoin.approve(address(factory), STAKE);
+        stakeCoin.approve(address(factory), bond);
         factory.takeOver(p1);
         vm.stopPrank();
-        assertEq(_info(p1).stake, STAKE);
+        assertEq(_info(p1).stake, bond);
         assertEq(stakeCoin.balanceOf(acct(100)), STAKE, "old creator refunded its own bond");
         _assertStakeBooks();
     }

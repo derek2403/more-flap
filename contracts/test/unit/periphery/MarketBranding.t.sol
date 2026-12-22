@@ -675,8 +675,7 @@ contract MarketBrandingTest is MarketFactoryBase {
         brand.setHidden(q, true, "");
         vm.prank(alice);
         factory.requestClose(p);
-        vm.prank(carol);
-        stakeCoin.mint(carol, STAKE);
+        stakeCoin.mint(carol, factory.takeOverStake(p)); // two pools of the stock are open: the slot's bond
         vm.startPrank(carol);
         stakeCoin.approve(address(factory), type(uint256).max);
         factory.takeOver(p);

@@ -430,7 +430,9 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
 
         address oldCreator = m.creator;
         uint256 oldStake = m.stake;
-        uint256 stake = launchStake;
+        // The slot's current price, not the plain stake: otherwise opening and taking over at once from a second
+        // wallet would hold every slot of a stock for one plain stake each.
+        uint256 stake = _bond(m.stock, 1);
         _pullStake(msg.sender, stake);
 
         m.creator = msg.sender;
@@ -544,7 +546,19 @@ contract MarketFactory is IMarketFactory, MoreAuth, ReentrancyGuardTransient {
 
     /// @inheritdoc IMarketFactory
     function stakeFor(address stock) public view returns (uint256) {
+        return _bond(stock, 0);
+    }
+
+    /// @inheritdoc IMarketFactory
+    function takeOverStake(address pool) external view returns (uint256) {
+        return _bond(_market(pool).stock, 1);
+    }
+
+    /// @dev The growing bond with the unsettled pools of `stock` except `own` of them (1 for a takeover: its pool
+    ///      already holds a slot). Saturates at zero, so a settled pool reads as the plain stake.
+    function _bond(address stock, uint256 own) internal view returns (uint256) {
         uint256 n = IMarketRegistry(registry).activeCount(stock);
+        n = n > own ? n - own : 0;
         return launchStake * (10_000 + slotStepBps * n) / 10_000;
     }
 

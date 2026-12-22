@@ -297,8 +297,9 @@ contract MarketLens {
     }
 
     /// @notice Where a creator's fee notice on `pool` stands at `factory`, with the noticed rates and its window.
-    /// @return status `None`, `Pending` (before `effectiveAt`), `Ready` (`applyFee` would pass), `Expired` (after
-    ///         `expiresAt`), or `Invalid` (market not live, or a platform fee change made the rates invalid).
+    /// @return status `None`, `Expired` (after `expiresAt`), `Invalid` (market not live, or a platform fee change
+    ///         made the rates invalid; shown before `effectiveAt` too, so the creator can file again at once),
+    ///         `Pending` (valid, before `effectiveAt`) or `Ready` (`applyFee` would pass).
     /// @return fee The noticed creator fee, bp.
     /// @return staker The noticed staker share, bp.
     /// @return effectiveAt First second the notice may be applied.
@@ -313,15 +314,15 @@ contract MarketLens {
         if (effectiveAt == 0) return (status, 0, 0, 0, 0);
         staker = f.pendingStaker(pool);
         expiresAt = effectiveAt + uint64(f.FEE_NOTICE_WINDOW());
-        if (block.timestamp < effectiveAt) {
-            status = IMarketFactory.NoticeStatus.Pending;
-        } else if (block.timestamp > expiresAt) {
+        if (block.timestamp > expiresAt) {
             status = IMarketFactory.NoticeStatus.Expired;
         } else if (
             f.marketInfo(pool).state != IMarketFactory.State.Live
                 || !TradingFees.valid(staker, fee, IMarketRegistry(f.registry()).platformFee(pool))
         ) {
             status = IMarketFactory.NoticeStatus.Invalid;
+        } else if (block.timestamp < effectiveAt) {
+            status = IMarketFactory.NoticeStatus.Pending;
         } else {
             status = IMarketFactory.NoticeStatus.Ready;
         }
@@ -362,7 +363,8 @@ contract MarketLens {
         m.stockRewardRate = _streamRate(sp, STREAM_STOCK);
         m.extraRewardRate = _streamRate(sp, STREAM_EXTRA);
         (, uint256 budget, uint64 start, uint64 end,) = IStabilityPool(address(sp)).campaign();
-        if (block.timestamp < end && m.totalStaked > 0) {
+        // Below `DUST_DEPOSITS` the StabilityPool refunds campaign time to the sponsor instead of paying stakers.
+        if (block.timestamp < end && m.totalStaked >= IStabilityPool(address(sp)).DUST_DEPOSITS()) {
             m.extraRewardRate += budget * WAD / (end - start);
         }
     }

@@ -320,12 +320,14 @@ contract MarketFactorySettleTest is MarketFactoryBase {
         f.requestClose(pc);
         bc.setBlocked(carol, true);
 
+        uint256 again = f.takeOverStake(pc);
+        assertEq(again, bond, "a takeover locks what opening this slot costs now");
         vm.prank(dave);
         f.takeOver(pc);
         assertEq(f.marketInfo(pc).creator, dave);
         assertEq(f.owed(carol), bond);
-        assertEq(f.totalStaked(), STAKE, "a takeover locks the plain launch stake");
-        assertEq(bc.balanceOf(address(f)), bond + STAKE);
+        assertEq(f.totalStaked(), again);
+        assertEq(bc.balanceOf(address(f)), bond + again);
     }
 
     // ---------------------------------------------------------------- end to end

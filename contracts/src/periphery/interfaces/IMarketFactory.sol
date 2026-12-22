@@ -190,9 +190,9 @@ interface IMarketFactory {
     /// @notice Timelock or Guardian: closes at once, settleable in the same block.
     function emergencyClose(address pool) external;
 
-    /// @notice Anyone: replaces the creator of a market closing by the creator or for inactivity, locking the
-    ///         current `launchStake` (not the slot-scaled bond: no new slot is taken); the old creator's stake is
-    ///         returned and deposits reopen.
+    /// @notice Anyone: replaces the creator of a market closing by the creator or for inactivity, locking
+    ///         `takeOverStake(pool)` (what opening this slot would cost now, so a takeover cannot shrink the growing
+    ///         bond); the old creator's stake is returned and deposits reopen.
     function takeOver(address pool) external;
 
     /// @notice Anyone, after the notice: settles the market into the SettlementVault with a fresh guarded price and
@@ -237,6 +237,9 @@ interface IMarketFactory {
     /// @notice The bond a new market of `stock` locks now: `launchStake * (10_000 + slotStepBps * n) / 10_000`, where
     ///         `n` is the number of unsettled pools of `stock` at the registry, whoever created them.
     function stakeFor(address stock) external view returns (uint256);
+    /// @notice The bond `takeOver(pool)` locks now: the same formula with `n` = the other unsettled pools of the
+    ///         market's stock (the market's own slot is not counted twice). Reverts `UnknownMarket` for an unknown pool.
+    function takeOverStake(address pool) external view returns (uint256);
     function closeNotice() external view returns (uint256);
     function brokenNotice() external view returns (uint256);
     function inactiveValueUsd() external view returns (uint256);
