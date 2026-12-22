@@ -7,7 +7,9 @@ import {MoreAuth} from "../core/MoreAuth.sol";
 
 /// @notice Time-limited compensation from the operating share, denominated in the underlying stock.
 /// @dev Hard limits, fixed in code: on every eligible trade each founder accrues at most 1/20 (5%) of the allocation
-///      base, which is MORE's eligible platform fee after the creator commission and any membership rebate. Accrual
+///      base, which is never more than MORE's eligible platform fee. In a market with a configured creator fee the
+///      base is that fee less the creator commission and any membership rebate; in a standard market the commission
+///      is embedded in the split, so the base is the fee less only the rebate (scaled by the split). Accrual
 ///      is further limited by the budget the timelock approved for that stock (`remainingEach`, in raw stock units
 ///      per founder) and stops at the approval's expiry, which is at most 90 days after the approval. The timelock
 ///      may renew an approval any number of times: there is no end date for the programme in code.
