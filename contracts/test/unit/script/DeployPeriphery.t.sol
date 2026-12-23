@@ -2,6 +2,7 @@
 pragma solidity 0.8.26;
 
 import {DeployTestnetV2} from "../../../script/DeployTestnetV2.s.sol";
+import {DeployMarketFactory} from "../../../script/DeployMarketFactory.s.sol";
 import {DeployRevenue} from "../../../script/DeployRevenue.s.sol";
 import {RevenueBase} from "../periphery/RevenueBase.sol";
 import {CreatorDirectory} from "../../../src/periphery/CreatorDirectory.sol";
@@ -57,5 +58,32 @@ contract DeployPeripheryTest is RevenueBase {
         assertEq(b.guardian(), treasury.guardian());
         assertEq(b.pauser(), treasury.pauser());
         assertEq(b.moderator(), address(0));
+    }
+
+    function test_factoryScriptChecksChainAndCoinAndWiresRoles() public {
+        DeployMarketFactory script = new DeployMarketFactory();
+        vm.chainId(56);
+        vm.expectRevert("BSC testnet only");
+        script.run();
+        vm.chainId(97);
+        vm.setEnv("MORE_REGISTRY", vm.toString(address(registry)));
+        vm.setEnv("MORE_COIN_VAULT", vm.toString(address(cv)));
+        vm.setEnv("MORE_GATEWAY", vm.toString(address(gateway)));
+        vm.setEnv("MORE_SETTLEMENT_VAULT", vm.toString(address(sv)));
+        vm.setEnv("MORE_LENS", vm.toString(address(lens)));
+        vm.setEnv("MORE_COIN", vm.toString(address(0)));
+        vm.expectRevert("wrong coin");
+        script.run();
+        vm.setEnv("MORE_COIN", vm.toString(address(stakeCoin)));
+        MarketFactory deployed = script.run();
+        assertEq(deployed.coin(), address(stakeCoin));
+        assertEq(deployed.registry(), address(registry));
+        assertEq(deployed.gateway(), address(gateway));
+        assertEq(deployed.settlementVault(), address(sv));
+        assertEq(deployed.lens(), address(lens));
+        assertEq(deployed.riskConfig(), address(risk));
+        assertEq(deployed.timelock(), address(timelock));
+        assertEq(deployed.guardian(), guardian);
+        assertEq(deployed.pauser(), multisig);
     }
 }
