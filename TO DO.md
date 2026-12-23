@@ -10,22 +10,20 @@ exist in code with tests: the strategy backtest (Mini App only, no contract chan
 rankings (`CreatorDirectory`, `indexer/`, Mini App) and market branding (`MarketBranding`, Mini App). The review
 fixes changed `MarketFactory`, `MarketRegistry`, `MarketLens`, `StabilityPool`, `RevenueDistributor` and its
 modules, `CoinVault` (version 1.1.0), the price feeds in `contracts/src/oracles/`, both deploy scripts, the keeper
-and the Mini App. Every local suite passes (counts under "Verification commands"). Nothing is deployed or audited. All V2
+and the Mini App. Every local suite passes (counts under "Verification commands"). The V2 core is deployed on chain 97. The audit is pending. All V2
 addresses in the UIs are placeholders. No screen presents sample returns, creator figures or badges as real:
 reported figures show "unavailable" until an indexer reports, and no badge shows until a verifier is appointed.
 
 ## Deployment status
 
-**Version 2 is not deployed on testnet or anywhere else.** Everything on `main` has run only in local tests.
+**23 December 2026 · V2 core deployed on BSC testnet.** See the [read-only testing guide](deployments/97-v2-test.md)
+and [deployment record](deployments/97-v2-core.json). The earlier `deployments/97.json` belongs to V1.
 
-- BSC testnet (chain 97) holds version 1 only. It was deployed on 2026-12-10 and is recorded in
-  `deployments/97.json`. Version 1 is the old per-market launch design; the Mini App on `main` does not talk to it.
-  Its timelock setup batch was scheduled that day and had not been executed when last checked.
-- `contracts/script/DeployTestnetV2.s.sol` has only been run as a dry run. `DeployRevenue.s.sol` has never been
-  broadcast.
-- The Mini App uses the placeholder addresses `0x…0a0001` to `0x…0a000a`.
+- All 25 core transactions succeeded. Both Flap factories were disabled at the last check.
+- Treat the test administrator as compromised. Use fresh roles and redeploy before requesting trusted approvals.
+- No launch, MarketFactory or revenue deployment yet. The Mini App still uses placeholder addresses.
 
-**To settle before a testnet deployment of version 2 (owners).**
+**Before a fresh deployment, review these settings.**
 
 1. The platform coin's launch settings: name and symbol, supply split, tax, and reward schedule.
 2. `MORE_MULTISIG` and `MORE_FEE_RECIPIENT`. A broadcast refuses to run unless both are set explicitly. In the
@@ -40,10 +38,8 @@ reported figures show "unavailable" until an indexer reports, and no badge shows
    factories.
 2. Flap enables both coin factories. The multisig creates the launch through `Portal.newLauncher`.
 3. The sale fills and anyone calls `launch()`. The coin and its vault now exist.
-4. Deploy `MarketFactory` with the coin's address. **No script does this yet.** Neither deploy script contains it,
-   and `DeployRevenue.s.sol` expects its address in `MORE_MARKET_FACTORY`. Add it to a script, or deploy it by hand,
-   before step 5. Its constructor takes the registry, gateway, coin, settlement vault, risk config, lens, timelock,
-   Guardian and pauser.
+4. Run [DeployMarketFactory.s.sol](contracts/script/DeployMarketFactory.s.sol) after launch. See
+   [the required addresses](docs/SPEC-V2.md#16-deploy-scripts). Use its output as `MORE_MARKET_FACTORY`.
 5. `DeployRevenue.s.sol`, with `MORE_TREASURY`, `MORE_MARKET_FACTORY` and `MORE_COIN_VAULT`: `RevenueDistributor`
    and `MarketBranding`.
 6. Timelock batch, 24 hours' delay: `registry.setCreator(factory, true)`, `registry.setCloser(factory)` and
@@ -59,7 +55,7 @@ reported figures show "unavailable" until an indexer reports, and no badge shows
   live.
 - Appoint the directory's verifier, moderator and reporter and the branding moderator through the timelock, when
   wanted.
-- Run each flow once against the deployed contracts. Nothing has been validated live.
+- Run each flow once against the deployed contracts. So far only core reads and simulated calls have been checked on the public deployment.
 
 ## A. Strategy backtest
 
@@ -127,7 +123,7 @@ reported figures show "unavailable" until an indexer reports, and no badge shows
     manifest.
 
 **How it was checked.**
-- `CreatorDirectory.t.sol` 45 and `CreatorDirectoryReview.t.sol` 6 tests pass. `DeployPeriphery.t.sol` (2)
+- `CreatorDirectory.t.sol` 45 and `CreatorDirectoryReview.t.sol` 6 tests pass. `DeployPeriphery.t.sol` (3)
   covers the deployment.
 - `indexer/`: 45 of 45. This includes hand-computed statistics, reorgs, gap re-reads, the gas cap in simulation,
   and an end-to-end run against the compiled `CreatorDirectory` on a local anvil node.
@@ -330,11 +326,10 @@ Money and trust first. Each line gives the recommendation made, if any.
 
 - **Oracle wiring.** `MedianFeed`, `ResilientFeed` and `PythFeedAdapter` are not wired into any market or deploy
   script. Decision 7 and the checklist in `docs/ORACLES.md` come first.
-- **Deployment.** Nothing from version 2 is deployed; see "Deployment status" above for what is on testnet and
-  what a deployment needs. The deploy scripts refuse `--broadcast` without `MORE_ALLOW_BROADCAST=true`.
+- **Deployment.** Only the core has been deployed. See "Deployment status" above. The deploy scripts refuse `--broadcast` without `MORE_ALLOW_BROADCAST=true`.
   Placeholders `0x…0a0001` to `0x…0a000a` remain in `manifest.json` and `Component.tsx`. The CoinVault upgrade must
   link a new `CoinVaultInfo` library.
-- **Live testnet validation.** No flow has run against deployed contracts. The Mini App tests use a mock host;
+- **Live testnet validation.** Full trading and settlement flows remain pending. The Mini App tests use a mock host;
   the indexer tests use a synthetic chain and a local anvil node. The fork tests were not re-run in this final
   pass. The last run, on 2026-12-22, passed 17 of 17.
 - **Shared Mini App market list.** Each screen still reads its own list. It is a larger refactor with timing risk

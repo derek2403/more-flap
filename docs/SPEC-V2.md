@@ -1,6 +1,6 @@
 # MORE v2: one platform coin on Flap, markets that work like Hylo
 
-Status: specification for branch `v2-platform-coin`, 2026-12-18, revised 2026-12-20 (sections 8 to 10: stake to open a market, closing and settlement, review fixes) and 2026-12-22 (growing opening bond, closer rotation, fee notice expiry, campaign replacement, revenue fixes, sections 11 to 16). Nothing here is deployed or audited.
+Status: specification for branch `v2-platform-coin`, 2026-12-18, revised 2026-12-20 (sections 8 to 10: stake to open a market, closing and settlement, review fixes) and 2026-12-22 (growing opening bond, closer rotation, fee notice expiry, campaign replacement, revenue fixes, sections 11 to 16). The [V2 core](../deployments/97-v2-test.md) was deployed on BSC testnet on 23 December 2026. An audit is pending.
 This document replaces the Flap-side design of `SPEC-FLAP.md` (v1). The core rules in `SPEC-CORE.md`
 still apply except where section 2 changes them. The v1 Flap wrapper is kept, uncompiled, under
 `contracts/reference-v1/` as a template to read; it will be deleted before this branch merges.
@@ -216,7 +216,7 @@ buybacks, coin bought).
    and the two coin factories (`script/DeployTestnetV2.s.sol`, section 16).
 2. Flap enables both coin factories. The creator creates the launch through `Portal.newLauncher`.
 3. The sale fills; anyone calls `launch()`; the coin and its vault exist.
-4. Deploy `MarketFactory` with the coin as its stake and reward token. Run
+4. Run `script/DeployMarketFactory.s.sol` with the launched coin as its stake and reward token. Run
    `script/DeployRevenue.s.sol`, which deploys `RevenueDistributor` and `MarketBranding`
    (section 11). Timelock batch: `registry.setCreator(factory, true)`, `registry.setCloser(factory)`
    and `Treasury.setRevenueDistributor(distributor)`.
@@ -896,7 +896,7 @@ no funds, makes no external calls, and no market path (open, trade, stake, close
 pause) reads it. The statistics are reported, not proven on-chain: the contract checks only that a
 report is in order and internally consistent (`BadReport` otherwise, at most `MAX_BATCH` = 100
 entries per call). Rules, roles, the statistics definitions (version 1) and the trust statement:
-[PROFILES.md](PROFILES.md). Runtime size 14,991 bytes. Not deployed.
+[PROFILES.md](PROFILES.md). Runtime size 14,991 bytes. Deployed on chain 97 for testing.
 
 ## 13. Keeper (`keeper/`)
 
@@ -934,6 +934,11 @@ must be done before wiring them: [ORACLES.md](ORACLES.md).
   explicitly to a non-zero address; it never falls back to the deployer. A dry run without them
   uses the sender as the multisig and the multisig as the fee recipient, and logs a warning for
   each. Naming the deployer explicitly is allowed and logs a warning.
+- `script/DeployMarketFactory.s.sol` runs on chain 97 after launch. Provide `MORE_REGISTRY`, `MORE_GATEWAY`,
+  `MORE_SETTLEMENT_VAULT`, `MORE_LENS`, `MORE_COIN` and the launched proxy `MORE_COIN_VAULT`.
+  It checks the registry connections and coin, derives risk and administrator roles from the registry,
+  then prints `MORE_MARKET_FACTORY` and two registry calls for the timelock. It does not schedule them.
+  Broadcast and resume require `MORE_ALLOW_BROADCAST=true`.
 - `script/DeployRevenue.s.sol` (BSC testnet only, after the coin launch and the `MarketFactory`)
   deploys `RevenueDistributor` and `MarketBranding`, and prints the timelock payload for
   `Treasury.setRevenueDistributor`. It also refuses a broadcast or resumed broadcast unless
@@ -944,3 +949,24 @@ must be done before wiring them: [ORACLES.md](ORACLES.md).
 - `script/standard-input.sh` writes Flap's verification inputs. It covers `CreatorDirectory` and
   `MarketBranding`, and skips `MarketFactory`, `RevenueDistributor` and `MarketBranding` when the run
   file has no address for them; pass a later run file once they exist.
+
+### Optional operator tools for a fresh chain 97 deployment
+
+These tools can send transactions. For testing the existing deployment use the
+[read-only check](../deployments/97-v2-test.md) instead.
+
+From `contracts/`, provide fresh public addresses in the environment or a trusted, ignored
+`.env.testnet.local` file. Set `DEPLOYER_ADDRESS`, `MORE_FOUNDER_A`, `MORE_FOUNDER_B`, `MORE_MULTISIG`
+and `MORE_FEE_RECIPIENT`. Keep signing keys out of the file. Use a clean workspace with Foundry,
+Solidity 0.8.26 and Python 3 installed. Do not reuse the December administrator.
+
+- `bash script/DeployTestnet.command --check` runs a dry run with a 0.1 gwei legacy gas price.
+  Review every transaction in the printed plan. The helper stops above 0.01 tBNB estimated gas cost.
+  For an authorized new deployment, export the reviewed digest as `MORE_REVIEWED_PLAN` and run
+  `bash script/DeployTestnet.command --broadcast`. This repeats the checks, enables broadcasting
+  for the child process and prompts locally for a signer. The helper stops if prior receipts or
+  pending transactions exist. Reconcile those with the chain before doing anything else.
+- Alternatively, after reviewing the dry run, run `node --env-file=.env.testnet.local script/testnet-wallet.mjs`
+  with Node 22 or later. Review the transaction list on `http://127.0.0.1:8797/` and confirm individually
+  with a browser wallet on chain 97. Receipt hashes persist in that browser. Stop the server with Ctrl+C.
+  Use one signing method per deployment. Do not send unrelated transactions from the same account during deployment.

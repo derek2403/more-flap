@@ -1,0 +1,159 @@
+{
+  "chainId": 97,
+  "stage": "V2 core only",
+  "portal": "0x000042108465206185A077Edc3F3fd2b49060000",
+  "gasUsed": "52002721",
+  "costTBNB": "0.0052002721",
+  "contracts": {
+    "CoinVaultInfo": "0xe17c875762f582c6abeaabac37799df0ff4c7292",
+    "PoolSwapLib": "0x9b8b67fed4a8d1d63171d1a340702dee5b25abcd",
+    "LeverageMath": "0xeb3dab4f2945cad4cabf916112884276f7bafc1f",
+    "CoinVaultSchema": "0x7f09f0704b3b7ba990de821fc1e77594e2719a8f",
+    "TimelockController": "0x84d508ece4b5a64ccb9abd117a3545a09ed1ca71",
+    "Treasury": "0x92b27e8b3c14e678c39b965dfd8be387d2f6b51b",
+    "MockBStock": "0xa6790371a1fa8dcfc12af74fbbc8b74dd878dd33",
+    "MockFeed": "0x3e4e8dfb7284c1494370df3a6dbe143bc297a6b5",
+    "MockSwapRouter": "0x2abf94cb5b0ca6e00f85f77cc88a17204f511be7",
+    "RiskConfig": "0xd6a9597139d70570cae85e45413c3ce784a3c767",
+    "LeveragePool": "0xa4ae82c44048fcbe42a6c0f2aea209bcea1d534b",
+    "StabilityPool": "0xc9d836a7efab97935975f38a3e3674942486d8ed",
+    "DollarToken": "0x6c0dd73a59fbd714f32806af4daa62219ae7701d",
+    "LeverageToken": "0xbb84ebda07550e34c03bdc765671641d5666049d",
+    "MarketRegistry": "0xc253d3206d587692a8e4a48b24e8424d9e5a6907",
+    "MarketLens": "0x4173b6a75ef290402234d5aa89b7da48ba96d23a",
+    "MoreGateway": "0x754c910805fd7a59900ea91739ec2743644242a7",
+    "SettlementVault": "0x6f8bee4683ff86576b0c1f81f884468f561b8615",
+    "CreatorDirectory": "0xdbd7d0411be8f0021bc5aded1acdb9666b40ccb8",
+    "CoinVault": "0x98acf42f83ab71c545d147058e8304fa0b605da4",
+    "CoinLauncher": "0xddaeb97ea9c87e5439b091c5060d84a3077f44d0",
+    "CoinVaultFactory": "0xc091cca65f6d7eb842b1610167693f1027f6fe1d",
+    "CoinLauncherFactory": "0x3c0afd1549a023cececa58baa30816907aa558f7"
+  },
+  "transactions": [
+    {
+      "action": "CoinVaultInfo",
+      "hash": "0xf54279afbc207d1086659e773738a45faa501b9c5da6e036958890c9c8e2ad9e",
+      "block": 150072443
+    },
+    {
+      "action": "PoolSwapLib",
+      "hash": "0x540467dafe05a62f4c35758c507b9596054dcea8984f8a179fd4c788e542679d",
+      "block": 150072449
+    },
+    {
+      "action": "LeverageMath",
+      "hash": "0x96cbe43badd288c7c8da509bcb461f255a972c28ddc93dc38425edeff4693052",
+      "block": 150072454
+    },
+    {
+      "action": "CoinVaultSchema",
+      "hash": "0xab8dbe9aaaf91f996fccd3d46426a4c52f2e03a861e42871f3de7378bb57fa7f",
+      "block": 150072459
+    },
+    {
+      "action": "TimelockController",
+      "hash": "0x2de911d6ab689304d79c6921571d541ea86eeb65b49b732f3e9bcc536e51442f",
+      "block": 150072463
+    },
+    {
+      "action": "Treasury",
+      "hash": "0x39cd5f3dd60c326bcf284e69d4151a60380cb08de19b6057ed6e63a0a2b8b99f",
+      "block": 150072467
+    },
+    {
+      "action": "MockBStock",
+      "hash": "0x11920d9462d4ad5536adf3de4baf95049c28a6d638e36a0526d2fd7ca8c8f352",
+      "block": 150072472
+    },
+    {
+      "action": "MockFeed",
+      "hash": "0x490f59d989c33f8a2c72d3add07fac81b71d447ef9c7d86f372c25e1dbe57d74",
+      "block": 150072476
+    },
+    {
+      "action": "MockSwapRouter",
+      "hash": "0x4fe1c86d1f9006b108d811eb3d3f258a0c24e463fff76ed46ce242e5f645800c",
+      "block": 150072480
+    },
+    {
+      "action": "setStock(address,address,uint16)",
+      "hash": "0xd36eb30a5e14d47466441ba048f267838fce4e21afa1fcc4b0cc22119ec4886e",
+      "block": 150072485
+    },
+    {
+      "action": "mint(address,uint256)",
+      "hash": "0x5e89801e446e3b3ecfd4b5b29b526d5113ce7c889f698c569958215d3f3cc545",
+      "block": 150072489
+    },
+    {
+      "action": "RiskConfig",
+      "hash": "0x443377c6d783b5227deebf0f5dc8c54754467be9ddf80a15cce17be3192718c2",
+      "block": 150072493
+    },
+    {
+      "action": "LeveragePool",
+      "hash": "0xe9500a47e13c838a3669683ec0b2b6a9b1eaad5b325b5e443c1bd0c9a7705d9d",
+      "block": 150072498
+    },
+    {
+      "action": "StabilityPool",
+      "hash": "0x17f2bddd6acd6b5309210be260c6b58ac61b97bc7d762cd58ec89dfa0700746c",
+      "block": 150072502
+    },
+    {
+      "action": "DollarToken",
+      "hash": "0x182a15d13ebaec45a2e8e3f3d8a9178819efe07a43579ddb3c3fa818353714b2",
+      "block": 150072506
+    },
+    {
+      "action": "LeverageToken",
+      "hash": "0x3176ef45907d80ab66a611848c67c053ad1ef1ee2ba4c6a85c08f3bef6105961",
+      "block": 150072510
+    },
+    {
+      "action": "MarketRegistry",
+      "hash": "0xc010f61de388f28cf4dc2bb45b50e0fefd402e95d850bbd8b963be2c00c7b617",
+      "block": 150072515
+    },
+    {
+      "action": "MarketLens",
+      "hash": "0x8bc0086b7d2943b12b1b99361dad3fe5cf271eca85c4be5c2c4ea7c29e7b7838",
+      "block": 150072519
+    },
+    {
+      "action": "MoreGateway",
+      "hash": "0x9ffb4d466bc2822e70a032a79f6cbf89bffbe02f04d62d9cc8c3f86f93df2ca3",
+      "block": 150072523
+    },
+    {
+      "action": "SettlementVault",
+      "hash": "0x3fcec60270c8f1fd5f28e2c75843dace0307e9e4802cad2f64ea099375f55d1e",
+      "block": 150072528
+    },
+    {
+      "action": "CreatorDirectory",
+      "hash": "0xd88e1336c9a58f3dde2350c8a87457e0466a174686b71778340cdcff78be03d6",
+      "block": 150072532
+    },
+    {
+      "action": "CoinVault",
+      "hash": "0xed9670cd20a64ce388d93be2c77bd9ecb0f72f7536e2836fefdfbde516452df4",
+      "block": 150072536
+    },
+    {
+      "action": "CoinLauncher",
+      "hash": "0x1179194f59a44ea448698ade4a99bc4bb0a0ca0df4b60d3ee975560d5f04d84d",
+      "block": 150072540
+    },
+    {
+      "action": "CoinVaultFactory",
+      "hash": "0xe9e3fdd1dc9734f5561b645fb0827b2edf96add7fd7767dd91411ee94a620caf",
+      "block": 150072546
+    },
+    {
+      "action": "CoinLauncherFactory",
+      "hash": "0xe0aa933a75feb5850e05007a0cb683a1a00e1b9f6f882ad82eaf5b63d72078a0",
+      "block": 150072550
+    }
+  ]
+}

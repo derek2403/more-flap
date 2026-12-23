@@ -1,11 +1,32 @@
 # MORE
 
-**[Founder review before testnet](docs/founders/README.md)** — launch decisions, creator controls and a $10,000 trade breakdown.
+**[Founder settings and economics](docs/founders/README.md)** — launch decisions, creator controls and a $10,000 trade breakdown.
 
 MORE is a leveraged-stock product on [Flap](https://flap.sh), the token launchpad on BNB Smart Chain. Each
 market takes a whitelisted tokenized stock (a "bStock", for example NVDAB) and splits it into two tokens:
 **sUSD**, a stock-backed dollar that is staked in the market's StabilityPool, and **xSTOCK**, the leveraged
 side. Actual leverage floats and can cross either rebalance trigger.
+
+## Test the V2 core on BSC testnet
+
+**[Open the testing guide](deployments/97-v2-test.md)** · [Addresses and 25 transaction hashes](deployments/97-v2-core.json) · [Read-only script](deployments/check-v2-testnet.sh)
+
+On 23 December 2026 the core deployment confirmed 25 transactions on chain 97 for 0.0052002721 tBNB.
+The gateway lists mock NVIDIA stock. The two Flap factories are deployed but were disabled at the last check.
+The presale, MORE token, markets, trading, staking and revenue distribution are still pending.
+
+> **Use this deployment for read-only testing.** Treat administrator access as compromised.
+> Do not deposit assets, approve spending or rely on this deployment for a launch.
+
+From the repository root with [Foundry](https://getfoundry.sh/) installed, both testers can run the same check.
+
+```bash
+bash deployments/check-v2-testnet.sh
+```
+
+No wallet, private key, gas or deployment step is needed. Expect `mNVDAB`, listing status `true`, a delay of
+`86400` seconds and **Both simulations completed.** The faucet and profile calls leave no persistent state.
+Record the starting block and output so the other tester can compare results.
 
 ## Version 2 (branch `main`, developed on `v2-platform-coin`)
 
@@ -71,8 +92,8 @@ and `npm test` in `keeper/` and in `indexer/` (after `npm ci --ignore-scripts`).
 - The Mini App build passes all 13 steps, including 1,030 of 1,030 state checks on a mock host.
 
 The Mini App, launcher and vault sources target V2 and still use placeholder addresses. The revenue
-extension has local mock-router coverage. Nothing in V2 is deployed. Live integration and an audit are
-pending. The testnet scripts default to dry runs. What is done, what is open and what the owners must decide:
+extension has local mock-router coverage. Only the V2 core is deployed. Full integration and an audit are
+pending. The Foundry deployment scripts default to dry runs. What is done, what is open and what the owners must decide:
 [TO DO.md](TO%20DO.md).
 
 **Version 1** (one Flap token per market, two-sided escrow) is on `main` and deployed on BSC testnet; its
@@ -120,11 +141,11 @@ keeper (mints need a price under 120 s old).
 | `contracts/test/invariant/` | Invariant tests (`CoreInvariant`, `LeverageOpenInvariant`, `RevenueInvariant`) and their handlers. |
 | `contracts/test/fork/` | Fork tests: `PlatformCoin.fork.t.sol` (BSC testnet, live Flap Portal) and `Oracles.BSC.fork.t.sol` (BSC mainnet price sources). |
 | `contracts/test/utils/` | Fixtures, the stub Portal, mock routers and tokens used by the tests. |
-| `contracts/script/` | `DeployTestnetV2.s.sol` and `DeployRevenue.s.sol` (dry run by default), `standard-input.sh` (verification inputs). |
+| `contracts/script/` | `DeployTestnetV2.s.sol`, `DeployMarketFactory.s.sol` and `DeployRevenue.s.sol` (dry run by default), `standard-input.sh` (verification inputs). |
 | `contracts/lib/` | Git submodules: forge-std, OpenZeppelin Contracts, Solady. |
 | `keeper/` | Keeper for permissionless rebalances, reward drips and tax cycles (Node). See [keeper/README.md](keeper/README.md). |
 | `indexer/` | Indexer for creator and market statistics, `leaderboard.json` and reports to `CreatorDirectory` (Node). See [indexer/README.md](indexer/README.md). |
-| `deployments/` | Version 1 testnet deployment record (`97.json`). |
+| `deployments/` | V2 testing guide and deployment record. The separate `97.json` is V1 only. |
 | `flap-ui/miniapp/more/` | Flap Mini App (slug `more`): markets, trading, staking, closing, membership, the strategy backtest, branding, creator profiles and rankings. |
 | `flap-ui/launcher/` | Launcher UI package `more-launcher/` (shown on a launch's page) and `LauncherABI.json`. |
 | `flap-ui/vault/more-market/` | Vault UI. |
@@ -175,7 +196,7 @@ All commands run in `contracts/`.
   when the fork cannot be created, so check the skipped count. Public nodes reset connections under
   parallel load: use few threads. The oracle fork tests depend on live chain state (see
   [docs/ORACLES.md](docs/ORACLES.md)).
-- Both deploy scripts refuse `--broadcast` unless `MORE_ALLOW_BROADCAST=true` is set.
+- All three Solidity deployment scripts refuse `--broadcast` unless `MORE_ALLOW_BROADCAST=true` is set.
   `DeployTestnetV2.s.sol` always needs `MORE_FOUNDER_A` and `MORE_FOUNDER_B`; a broadcast also needs
   `MORE_MULTISIG` and `MORE_FEE_RECIPIENT` set explicitly (a dry run falls back to the sender and warns).
 - `test/unit/Build.t.sol` fails if a deployable contract's runtime goes above 24,576 bytes, or

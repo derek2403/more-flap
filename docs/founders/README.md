@@ -1,6 +1,6 @@
-# MORE V2 | Founder review before testnet
+# MORE V2 | Founder settings and economics
 
-**Jing Yuan and Derek** — use this page to agree on the BSC testnet settings. The figures below are launch proposals and code defaults at `d5f9296`. V2 has yet to be deployed or audited. Agreement here does not configure a contract.
+**Jing Yuan and Derek** — use this page to agree on the BSC testnet settings. The figures below are launch proposals and code defaults at `d5f9296`. The [V2 testnet core](../../deployments/97-v2-test.md) is deployed. The coin launch and audit are pending. Agreement here does not configure a contract.
 
 ## Decisions to make together
 
@@ -161,7 +161,7 @@ Assume an eligible standalone transaction, active distribution, an independent c
 1. Exchange **public addresses only** for both founders. Verify each independently. Keep private keys and recovery phrases out of chat, Git and this checklist.
 2. Record the test administrator (`MORE_MULTISIG`), fee recipient (`MORE_FEE_RECIPIENT`), and both founder addresses (`MORE_FOUNDER_A`, `MORE_FOUNDER_B`) in local deployment configuration. A single test administrator can act alone. Test multisig approvals separately before production.
 3. Fund the deployer with testnet gas separately from the sale. Verify Flap factory approvals, minimum raise and the required token address suffix `7777`.
-4. Follow the [deployment handoff](../../TO%20DO.md). The current scripts still need a MarketFactory deployment step after coin launch. Activate revenue distribution and reward weights before checking payouts.
+4. Follow the [deployment handoff](../../TO%20DO.md). Run `DeployMarketFactory.s.sol` after coin launch. Activate revenue distribution and reward weights before checking payouts.
 5. Test one standard and one custom market. Compare a trade with the table above, repeat with no founder budget, then with a rebate. Test a blocked buy with zero cash and a sell that replenishes cash. The testnet stock, feed and swap router are mocks.
 
 ### Check the implementation
