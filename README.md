@@ -11,6 +11,12 @@ side. Actual leverage floats and can cross either rebalance trigger.
 
 **[Open the testing guide](deployments/97-v2-test.md)** · [Addresses and 25 transaction hashes](deployments/97-v2-core.json) · [Read-only script](deployments/check-v2-testnet.sh)
 
+**[Presale rehearsal and test results](deployments/qa-2026-12-23/README.md)** · [19 fork checks](deployments/qa-2026-12-23/fork-results.txt) · [Searchable QA report](deployments/qa-2026-12-23/MORE-test-results.html)
+
+The local replay confirmed the public launch gate. A simulated Flap approval allowed the presale and
+refund tests to proceed. Market creation needed a fresh mock price, and stock buybacks needed a liquid
+conversion route. No public sale was created.
+
 On 23 December 2026 the core deployment confirmed 25 transactions on chain 97 for 0.0052002721 tBNB.
 The gateway lists mock NVIDIA stock. The two Flap factories are deployed but were disabled at the last check.
 The presale, MORE token, markets, trading, staking and revenue distribution are still pending.
@@ -186,14 +192,14 @@ All commands run in `contracts/`.
 | Build, with runtime sizes (limit 24,576 bytes) | `forge build --sizes` |
 | Unit, fuzz and invariant tests (1,005 tests in 78 suites on 2026-12-22) | `forge test --offline --no-match-path 'test/fork/*'` |
 | Stricter fuzz and invariant runs (5,000 fuzz runs, 256 x 64 invariant) | `FOUNDRY_PROFILE=ci forge test --no-match-path 'test/fork/*'` |
-| Fork tests (17 tests in 2 suites: the platform coin on the live BSC testnet Portal, price sources on BSC mainnet) | `FOUNDRY_PROFILE=fork forge test --match-path 'test/fork/*'` |
+| Fork tests (36 tests across four suites, including two pinned to the V2 testnet snapshot) | `FOUNDRY_PROFILE=fork forge test --match-path 'test/fork/*'` |
 | Deployment dry run (simulation only, nothing is sent) | `forge script script/DeployTestnetV2.s.sol --rpc-url bsc_testnet --sender <address>` |
 | Revenue distributor and branding, after the coin launch and the factory (dry run) | `forge script script/DeployRevenue.s.sol --rpc-url bsc_testnet --sender <address>` |
 | Verification inputs from a deployment run | `./script/standard-input.sh 97` |
 
 - The fork suites read `BSC_TESTNET_RPC_URL` (default: `https://bsc-testnet-rpc.publicnode.com`) and
-  `BSC_RPC_URL` (default: `https://bsc-rpc.publicnode.com`). They are skipped when `SKIP_FORK=true` or
-  when the fork cannot be created, so check the skipped count. Public nodes reset connections under
+  `BSC_RPC_URL` (default: `https://bsc-rpc.publicnode.com`). Set `SKIP_FORK=true` to skip fork tests. The pinned suites require historical state.
+  The other two suites may skip when the RPC is unavailable, so check the skipped count. Public nodes reset connections under
   parallel load: use few threads. The oracle fork tests depend on live chain state (see
   [docs/ORACLES.md](docs/ORACLES.md)).
 - All three Solidity deployment scripts refuse `--broadcast` unless `MORE_ALLOW_BROADCAST=true` is set.

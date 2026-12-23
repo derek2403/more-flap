@@ -1,0 +1,18 @@
+Compiling 129 files with Solc 0.8.26
+Solc 0.8.26 finished in 1.31s
+Compiler run successful with warnings:
+Warning (2018): Function state mutability can be restricted to view
+  --> test/CoreSmoke.t.sol:11:5:
+   |
+11 |     function setUp() public { assertEq(block.chainid,97); }
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+Ran 4 tests for test/CoreSmoke.t.sol:CoreSmoke
+[PASS] test_badProfile() (gas: 33999)
+[PASS] test_faucetCooldownAndSecondWallet() (gas: 253808)
+[PASS] test_profileLifecycle() (gas: 469733)
+[PASS] test_unprivilegedCallsFail() (gas: 64736)
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 3.78s (4.11s CPU time)
+
+Ran 1 test suite in 3.78s (3.78s CPU time): 4 tests passed, 0 failed, 0 skipped (4 total tests)

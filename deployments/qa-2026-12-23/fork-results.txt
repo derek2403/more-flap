@@ -1,0 +1,80 @@
+Compiling 18 files with Solc 0.8.26
+Solc 0.8.26 finished in 5.03s
+Compiler run successful!
+
+Ran 15 tests for test/fork/DeployedSale97.t.sol:DeployedSale97Test
+[PASS] test_cancelRefund() (gas: 57929580)
+Logs:
+  fork block: 150076073
+
+[PASS] test_currentGate() (gas: 56861153)
+Logs:
+  fork block: 150076073
+  required BNB wei: 12500000000000000000
+
+[PASS] test_customMarketRevenueAndBurn() (gas: 80636869)
+Logs:
+  fork block: 150076073
+  No working stock/BNB route. Adding fork-only liquidity.
+  burn in MORE wei: 29291388821581258228673
+
+[PASS] test_expiredSoldOutRefund() (gas: 57993419)
+Logs:
+  fork block: 150076073
+
+[PASS] test_fork_launchAtMultiplierOne_defaultRaisePasses() (gas: 64684778)
+Logs:
+  fork block: 150076073
+  floor at multiplier 1 (wei of BNB): 12500000000000000000
+
+[PASS] test_fork_launchOneLotShortOfFloor_refused() (gas: 73128960)
+Logs:
+  fork block: 150076073
+
+[PASS] test_fork_marketBuybackRetiresWithoutChangingSupply() (gas: 63728152)
+Logs:
+  fork block: 150076073
+
+[PASS] test_fork_marketDripAndClaim() (gas: 74189828)
+Logs:
+  fork block: 150076073
+
+[PASS] test_fork_saleLaunchAndClaim() (gas: 63835702)
+Logs:
+  fork block: 150076073
+
+[PASS] test_fork_stakeCoinCloseSettleAndClaim() (gas: 73337499)
+Logs:
+  fork block: 150076073
+
+[PASS] test_fork_taxCycleAndBuyback() (gas: 64900585)
+Logs:
+  fork block: 150076073
+
+[PASS] test_optionalReducedFloorOnlyWithFlapApproval() (gas: 63421425)
+Logs:
+  fork block: 150076073
+
+[PASS] test_partialSaleRefund() (gas: 58279682)
+Logs:
+  fork block: 150076073
+
+[PASS] test_staleFeedAndRecovery() (gas: 73077293)
+Logs:
+  fork block: 150076073
+  0x2730eb4800000000000000000000000000000000000000000000000000000000000006540000000000000000000000000000000000000000000000000000000000000078
+
+[PASS] test_vesting() (gas: 63909071)
+Logs:
+  fork block: 150076073
+
+Suite result: ok. 15 passed; 0 failed; 0 skipped; finished in 1.69s (832.15ms CPU time)
+
+Ran 4 tests for test/fork/CoreSmoke97.t.sol:CoreSmoke97Test
+[PASS] test_badProfile() (gas: 33999)
+[PASS] test_faucetCooldownAndSecondWallet() (gas: 253808)
+[PASS] test_profileLifecycle() (gas: 469733)
+[PASS] test_unprivilegedCallsFail() (gas: 64736)
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 3.73s (3.11s CPU time)
+
+Ran 2 test suites in 3.73s (5.42s CPU time): 19 tests passed, 0 failed, 0 skipped (19 total tests)

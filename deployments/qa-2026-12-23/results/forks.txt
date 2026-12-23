@@ -1,0 +1,28 @@
+Compiling 1 files with Solc 0.8.26
+Solc 0.8.26 finished in 636.17ms
+Compiler run successful!
+
+Ran 10 tests for test/fork/Oracles.BSC.fork.t.sol:OraclesBSCForkTest
+[PASS] test_fork_atlasPlusApro_needsAllowlist() (gas: 1344077)
+[PASS] test_fork_atlasPlusStalePyth_refuses() (gas: 1369909)
+[PASS] test_fork_chainlinkSource() (gas: 34556)
+[PASS] test_fork_full_atlasDown_rule2() (gas: 947238)
+[PASS] test_fork_full_today_atlasCheckedByChainlink() (gas: 951535)
+[PASS] test_fork_full_withApro_rule1() (gas: 936230)
+[PASS] test_fork_liveSources() (gas: 40947)
+[PASS] test_fork_resilient_refusesUntilAproAllowlists() (gas: 885668)
+[PASS] test_fork_resilient_withAllowlist_returnsAtlas() (gas: 970861)
+[PASS] test_fork_threeSources_skipsStalePyth() (gas: 2232366)
+Suite result: ok. 10 passed; 0 failed; 0 skipped; finished in 5.60s (4.25s CPU time)
+
+Ran 7 tests for test/fork/PlatformCoin.fork.t.sol:PlatformCoinForkTest
+[PASS] test_fork_launchAtMultiplierOne_defaultRaisePasses() (gas: 37457026)
+[PASS] test_fork_launchOneLotShortOfFloor_refused() (gas: 45045923)
+[PASS] test_fork_marketBuybackRetiresWithoutChangingSupply() (gas: 30352917)
+[PASS] test_fork_marketDripAndClaim() (gas: 47444858)
+[PASS] test_fork_saleLaunchAndClaim() (gas: 30460719)
+[PASS] test_fork_stakeCoinCloseSettleAndClaim() (gas: 46602666)
+[PASS] test_fork_taxCycleAndBuyback() (gas: 31548210)
+Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 15.96s (20.98s CPU time)
+
+Ran 2 test suites in 15.96s (21.56s CPU time): 17 tests passed, 0 failed, 0 skipped (17 total tests)

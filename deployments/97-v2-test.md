@@ -6,6 +6,8 @@ BSC testnet, chain 97 · 23 December 2026 · core only
 
 **Disposable test environment.** Treat administrator access as compromised. Treat the state as untrusted. Do not use real assets or grant production permissions. Replace privileged accounts and redeploy before relying on results.
 
+[Replay the presale, refunds and market flows locally](qa-2026-12-23/README.md) or use the public read-only checks below.
+
 ## Try this first
 
 Install [Foundry](https://getfoundry.sh/) for `cast`. From an existing checkout on `main`, run the following.

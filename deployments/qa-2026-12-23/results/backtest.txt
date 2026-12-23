@@ -1,0 +1,30 @@
+✔ flat prices: nothing trades, funding is the only cost and matches the closed form (2.190791ms)
+✔ exact band edges: the sell line itself is inside the band, one wei of leverage above it trades (0.609417ms)
+✔ matches LeveragePool's stakers' offset numbers (PoolRebalance.t.sol test_rebalanceSp_2x_minus10) (0.198167ms)
+✔ price jump: a move above 15% within an hour waits for the 15-minute confirmation (0.242709ms)
+✔ zero equity: a fall that wipes the leverage side stops the run at -100% (0.085125ms)
+✔ depleted reserves: buys need cash; with cash they stop when it runs out (0.414ms)
+✔ partial fills: the DEX chunk limit splits a large sale, and the cooldown spaces the chunks (0.182542ms)
+✔ delayed execution and no look-ahead (2.084458ms)
+✔ weekends: with the feed paused nothing happens on Saturday or Sunday, and the pending action waits for Monday (0.836083ms)
+✔ missing prices: gaps are counted, never filled, and funding for the gap is charged at the next price (0.533125ms)
+✔ K-line rows: prices parse exactly, bad rows are dropped, duplicates kept once, big moves flagged (0.114125ms)
+✔ paging: reads go backwards with endTime only and cover each window in 3, 3, 2 and 3 reads (2.841584ms)
+✔ the bar still in progress is never used as a price at a future time (0.073375ms)
+✔ real candles close when the next opens: one price point per bar boundary (0.227416ms)
+✔ strategies: preset targets as /create sends them, the chosen one marked, and the opening rule (0.102959ms)
+✔ DEX output below the slippage limit fails the whole rebalance (0.10875ms)
+✔ holding the stock and the pool without rebalancing (0.124334ms)
+✔ buy cooldown: a buy within dexCooldown of a DEX sale is blocked, then runs once the cooldown has passed (0.122375ms)
+✔ directional strength: the buy target is clamped to 2.00x (band 1.80-2.10 at 80% would aim at 2.04x) (0.117292ms)
+✔ funding is capped at the equity: a long gap at a high rate ends the leverage side at zero, never below (0.029084ms)
+✔ exit: a redeem pays the stakers' discount on the debt it retires (half the xSTOCK at the opening) (0.047917ms)
+✔ exit result: the largest redeem at the end and its return after every exit cost (0.174042ms)
+ℹ tests 22
+ℹ suites 0
+ℹ pass 22
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 125.323875

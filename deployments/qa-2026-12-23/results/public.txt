@@ -1,0 +1,18 @@
+BSC testnet, chain 97, starting block 150074477
+Mock stock symbol and listing status
+symbol()(string) → "mNVDAB"
+stockListed(address)(bool) → true
+Timelock in seconds
+getMinDelay()(uint256) → 86400
+Launcher and vault approvals (enabled, multiplier in basis points)
+false
+10000 [1e4]
+false
+10000 [1e4]
+Coin address and market count
+0x0000000000000000000000000000000000000000
+0
+Simulating faucet and profile edits. No changes will persist.
+faucet() → 0x
+setProfile(string,string,string) → 0x
+Both simulations completed.

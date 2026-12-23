@@ -1,0 +1,43 @@
+npm notice run test
+npm notice run node --test
+✔ simulation is the default and needs no key (0.814625ms)
+✔ live needs KEEPER_LIVE=yes, a well-formed key and a gas price cap (0.271708ms)
+✔ configuration errors never echo a key or the RPC URL (0.086167ms)
+✔ gas cap, concurrency and receipt timeout are bounded (1.114958ms)
+✔ only executable routes outside the band (0.569291ms)
+✔ backup waits and resets independently per pool (0.123917ms)
+✔ emission thresholds (0.091125ms)
+✔ tax thresholds (0.556875ms)
+✔ dispatch guard backs off only after a cycle that moved nothing (0.0855ms)
+✔ mapLimit keeps order and its bound (2.458791ms)
+✔ error descriptions carry names only (0.243208ms)
+✔ fail closed on simulation errors, gas price and gas cap; never wait for a receipt (0.4225ms)
+✔ markets are scanned with bounded concurrency (6.131042ms)
+✔ a send does not wait for its receipt and a target in flight is not sent again (2.089125ms)
+✔ a reverted receipt is logged as an error and frees the target (0.625625ms)
+✔ an unconfirmed transaction past the timeout holds new sends until it is mined or dropped (0.881542ms)
+✔ settled markets are read once, then skipped; closing markets are still read (0.939625ms)
+✔ the drip is skipped when it would move nothing (2.271959ms)
+✔ a skip reason is logged when it changes, not on every pass (0.456709ms)
+✔ a call whose gas estimate is over the cap is skipped with a log line (0.52175ms)
+✔ tax held by the processor triggers a cycle, which dispatches it (0.354458ms)
+✔ the processor is not counted when it pays elsewhere, cannot be read, or dispatch would fail (1.246834ms)
+✔ vault BNB alone still triggers a cycle without reading the processor (0.276875ms)
+✔ a dispatch cycle that moves nothing backs off for an hour (0.740875ms)
+✔ errors log the class and decoded revert name, never messages or URLs (0.390042ms)
+✔ a backup still waits for 60 seconds of observed eligibility (0.393667ms)
+✔ chain, clock and vault checks still stop a pass (0.43525ms)
+✔ simulation mode never reaches a signing method, whatever is due (1.953125ms)
+rebalance 0x0000000000000000000000000000000000000004 simulated
+drip 0x0000000000000000000000000000000000000003 simulated
+cycle 0x0000000000000000000000000000000000000003 simulated
+heartbeat 1 1 simulation scanned 1 settled 0 in-flight 0 ms 47
+✔ one scan simulates an eligible pool and both vault operations without a signer (207.239375ms)
+ℹ tests 29
+ℹ suites 0
+ℹ pass 29
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 409.243083

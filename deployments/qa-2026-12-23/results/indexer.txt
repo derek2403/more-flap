@@ -1,0 +1,59 @@
+added 13 packages in 2s
+npm notice run abi:check
+npm notice run node abi.mjs --check
+npm notice run test
+npm notice run node --test
+✔ mirror: every report from 300 random histories passes the directory rules (35.223625ms)
+✔ the real CreatorDirectory accepts every report the indexer produces, edge cases included (416.330458ms)
+ℹ gas for 25 new entries: reportPools 2653513, reportCreators 3173029
+✔ structs encode with the real directory ABI, sentinels included (4.226375ms)
+✔ selects changed, stale and never-reported entries; never one older than the stored report (0.900375ms)
+✔ execution fails closed: simulation only without a wallet, caps on gas, nothing else reaches the signer (0.536708ms)
+✔ prepare checks the definitions version and the reporter (7.115709ms)
+✔ reportAll simulates batched reports against the directory (14.974291ms)
+✔ a filled gap gives the same store and statistics as a read that succeeded the first time (99.257042ms)
+✔ re-reads are bounded per pass and per gap, and spaced out in chain time (181.16275ms)
+✔ a reorg while gaps are re-read commits nothing; the next pass recovers and matches a fresh run (53.91825ms)
+✔ a gap recorded above a reorg point is discarded with the blocks it belongs to (48.477083ms)
+✔ gap re-read settings: defaults and bounds (0.400333ms)
+✔ hand-computed v1 statistics match the code (3.266375ms)
+✔ hand-computed creator window returns: the tenure must already run at the window start (0.431334ms)
+✔ ingests the factory, registry and pool events and samples hourly (43.981666ms)
+✔ duplicate logs from the provider are stored once (51.571ms)
+✔ resumes from the stored cursor and ends where a single run ends (27.468625ms)
+✔ a reorg rolls back to the common ancestor and replays the new fork (46.204167ms)
+✔ a log whose block hash differs from its header aborts the range without moving the cursor (24.108875ms)
+✔ ranges the provider refuses are split (293.058458ms)
+✔ an unreadable price is a gap, not a NAV of zero; a dead provider does not advance the cursor (49.587459ms)
+✔ refuses another chain or a store built for another deployment (0.774167ms)
+✔ settlement adds a final sample from the pool event and stops sampling (34.157458ms)
+✔ a reorg below the cursor during a pass is caught before the next range commits (37.444375ms)
+✔ a reorg to a shorter chain below the cursor is recovered (23.343458ms)
+✔ return and drawdown arithmetic (0.668834ms)
+✔ window returns: available windows, the first-sample rule, exact boundaries and missing samples (0.589333ms)
+✔ settled markets: returns end at settlement and stay in lifetime figures (1.167666ms)
+✔ survival rule (0.144708ms)
+✔ takeover mid-window: tenure attribution, original creator and operator kept apart (0.288333ms)
+✔ creator return weights markets by their time-averaged value (0.143542ms)
+✔ trader identity: the gateway resolves to the account it acted for (0.164084ms)
+✔ 30-day figures (0.084542ms)
+✔ empty history is unavailable, never zero (0.742833ms)
+✔ more than 50 markets, and markets outside the factory (2.119208ms)
+✔ a report batch above the directory limit (100) is refused at startup and never sent (29.315167ms)
+✔ an unusable INDEXER_KEY stops the start without printing its value (244.170333ms)
+✔ one --once pass indexes, writes the leaderboard and simulates the reports (261.425542ms)
+✔ configuration: simulation by default, live needs directory, key and gas cap (2.383917ms)
+✔ error names never carry provider messages (0.166167ms)
+✔ retry with backoff, then the last error (3.300333ms)
+✔ store: duplicate logs are kept once, bigints round-trip, rollback removes everything above the ancestor (7.627875ms)
+✔ the committed ABIs match the built contracts (run `npm run abi` after a contract change) (3.18625ms)
+✔ execute estimates gas and applies the cap before the simulation-only return (1.313542ms)
+✔ a simulated report over the gas cap is skipped and logged as in live mode (16.639875ms)
+ℹ tests 45
+ℹ suites 0
+ℹ pass 45
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4703.30375

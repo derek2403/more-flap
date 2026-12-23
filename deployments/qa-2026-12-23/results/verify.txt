@@ -1,0 +1,14 @@
+Receipts 25 150072443 150072550 52002721 0.0052002721
+Wiring passed
+CoinLauncherFactory coin() view returns (address) 0x0000000000000000000000000000000000000000
+CoinLauncherFactory launcher() view returns (address) 0x0000000000000000000000000000000000000000
+MarketRegistry marketCount() view returns (uint256) 0n
+MockBStock symbol() view returns (string) mNVDAB
+MoreGateway stockListed(address) view returns (bool) true
+TimelockController getMinDelay() view returns (uint256) 86400n
+MockBStock balanceOf(address) view returns (uint256) 1000000000000000000000000n
+CreatorDirectory creatorCount() view returns (uint256) 0n
+launcherFactoryMultiplier [ false, 10000 ]
+vaultFactoryMultiplier [ false, 10000 ]
+Simulation passed faucet()
+Simulation passed setProfile(string,string,string)

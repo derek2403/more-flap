@@ -1,0 +1,1463 @@
+No files changed, compilation skipped
+
+Ran 5 tests for test/unit/periphery/CreatorDirectoryReview.t.sol:CreatorDirectoryReviewTest
+[PASS] test_review_cheapest_list_entry_gas() (gas: 371511)
+[PASS] test_review_creator_edge_reports_are_accepted() (gas: 235625)
+[PASS] test_review_guardian_and_pauser_zero_every_role_but_cannot_appoint() (gas: 601670)
+[PASS] test_review_pool_edge_reports_are_accepted() (gas: 392755)
+[PASS] test_review_unset_moderator_zero_caller_cannot_hide() (gas: 311746)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 888.12µs (286.33µs CPU time)
+
+Ran 1 test for test/unit/script/DeployRoles.t.sol:DeployRolesTest
+[PASS] test_R8_roles() (gas: 168757)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 1.35ms (189.96µs CPU time)
+
+Ran 3 tests for test/unit/Build.t.sol:BuildTest
+[PASS] test_deployableContractsFitTheSizeLimit() (gas: 518933)
+[PASS] test_flapBasesUnmodified() (gas: 150532)
+[PASS] test_poolStaysUnderSpecLimit() (gas: 17234)
+Suite result: ok. 3 passed; 0 failed; 0 skipped; finished in 1.80ms (1.59ms CPU time)
+
+Ran 1 test for test/unit/oracles/OracleReadModesPool.t.sol:MedianBrokenCloseTest
+[PASS] test_quietSources_doNotMakeTheMarketBroken() (gas: 810453)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 2.39ms (314.38µs CPU time)
+
+Ran 5 tests for test/unit/oracles/MedianFeedPool.t.sol:MedianFeedPoolTest
+[PASS] test_jumpGuard_stillWorksOnTheMedian() (gas: 506020)
+[PASS] test_mint_coreAgeCheckStillApplies() (gas: 929041)
+[PASS] test_mint_oneManipulatedFeedChangesNothing() (gas: 488475)
+[PASS] test_mint_stopsWhenTwoFeedsAreDown() (gas: 234646)
+[PASS] test_mint_usesTheMedian() (gas: 407752)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 2.38ms (684.79µs CPU time)
+
+Ran 38 tests for test/unit/coin/Launcher.t.sol:LauncherTest
+[PASS] test_buyLot_one() (gas: 226164)
+[PASS] test_buyLots_badValue() (gas: 180420)
+[PASS] test_buyLots_exact() (gas: 191429)
+[PASS] test_buyLots_moreThanLeft() (gas: 435205)
+[PASS] test_buyLots_zero() (gas: 46503)
+[PASS] test_buy_afterCancelOrFail() (gas: 101115)
+[PASS] test_buy_atDeadlineReverts_oneSecondBeforeWorks() (gas: 307428)
+[PASS] test_cancel_byCreator_thenRefund() (gas: 347443)
+[PASS] test_cancel_byGuardian() (gas: 63056)
+[PASS] test_cancel_byStranger() (gas: 98022)
+[PASS] test_cancel_oneLotShortCreatorStillAllowed() (gas: 190743)
+[PASS] test_cancel_onlyInSale() (gas: 108879)
+[PASS] test_cancel_soldOutCreatorRefused() (gas: 551905)
+[PASS] test_cancel_soldOutGuardianStillAllowed() (gas: 633584)
+[PASS] test_cancel_twice() (gas: 94086)
+[PASS] test_config_view() (gas: 50176)
+[PASS] test_description_json() (gas: 98279)
+[PASS] test_description_shortEnoughForThePortal() (gas: 947184)
+[PASS] test_fail_afterDeadlineUnsold_byAnyone() (gas: 258811)
+[PASS] test_fail_beforeDeadline() (gas: 237968)
+[PASS] test_fail_soldOutAfterGrace() (gas: 606979)
+[PASS] test_fail_soldOutBeforeGrace() (gas: 615327)
+[PASS] test_fail_twiceOrAfterCancel() (gas: 104102)
+[PASS] test_initialize_implementationIsLocked() (gas: 48789)
+[PASS] test_initialize_onlyOnce() (gas: 58574)
+[PASS] test_launchTerms_onlyInsideLaunch() (gas: 21925)
+[PASS] test_lotArithmetic() (gas: 122702)
+[PASS] test_plainBnbRefused() (gas: 48566)
+[PASS] test_refund_afterFail_exactAmountsOnce() (gas: 627872)
+[PASS] test_refund_duringSale() (gas: 214615)
+[PASS] test_refund_nonBuyer() (gas: 280815)
+[PASS] test_refund_toContractThatRefusesBnb_doesNotBlock() (gas: 462090)
+[PASS] test_rescue_guardianOnly() (gas: 43407)
+[PASS] test_rescue_neverBelowOwedBnb() (gas: 414600)
+[PASS] test_rescue_strayToken() (gas: 801029)
+[PASS] test_rescue_zeroRecipient() (gas: 42711)
+[PASS] test_walletLimit() (gas: 1464203)
+[PASS] test_walletLimit_zeroMeansNone() (gas: 192185)
+Suite result: ok. 38 passed; 0 failed; 0 skipped; finished in 2.67ms (1.65ms CPU time)
+
+Ran 2 tests for test/unit/core/Mocks.t.sol:MocksTest
+[PASS] test_bstock_faucet_and_owner() (gas: 1288683)
+[PASS] test_feed_rounds_and_pushers() (gas: 1120061)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 288.08µs (166.67µs CPU time)
+
+Ran 8 tests for test/unit/periphery/CloserRotation.t.sol:CloserRotationTest
+[PASS] test_closer_is_recorded_at_creation() (gas: 21932)
+[PASS] test_new_closer_cannot_touch_the_old_factory_pools() (gas: 94260)
+[PASS] test_old_factory_cannot_open_after_rotation() (gas: 115638)
+[PASS] test_old_factory_still_closes_and_settles_its_pool() (gas: 759999)
+[PASS] test_old_factory_takeover_and_emergency_paths_still_work() (gas: 920476)
+[PASS] test_old_pools_count_for_the_new_factory() (gas: 2155408)
+[PASS] test_pool_of_another_creator_follows_the_current_closer() (gas: 1949553)
+[PASS] test_pool_of_another_creator_holds_a_slot_and_can_be_removed() (gas: 2876347)
+Suite result: ok. 8 passed; 0 failed; 0 skipped; finished in 3.25ms (1.42ms CPU time)
+
+Ran 3 tests for test/unit/script/DeployPeriphery.t.sol:DeployPeripheryTest
+[PASS] test_coreDeploysTheCreatorDirectory() (gas: 83130831)
+[PASS] test_deployRevenueDeploysMarketBranding() (gas: 13063492)
+[PASS] test_factoryScriptChecksChainAndCoinAndWiresRoles() (gas: 12025878)
+Suite result: ok. 3 passed; 0 failed; 0 skipped; finished in 4.53ms (1.37ms CPU time)
+
+Ran 5 tests for test/unit/oracles/OracleReadModesPool.t.sol:MedianReadModesPoolTest
+[PASS] test_anyAgeMode_stateAndAccrualKeepWorking() (gas: 495211)
+[PASS] test_mintMode_maxAgeDecidesWhetherALaggingSourceCounts() (gas: 3601508)
+[PASS] test_mintMode_oneDownOneLiar_noPrice() (gas: 324513)
+[PASS] test_redeemMode_quietSources_redeemWorks_mintRefused() (gas: 628410)
+[PASS] test_setFeed_continuityStillChecked_whenSourcesAreQuiet() (gas: 899592)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 2.62ms (1.09ms CPU time)
+
+Ran 1 test for test/unit/oracles/OracleReadModesPool.t.sol:ResilientReadModesPoolTest
+[PASS] test_pivotPastMaxAge_mintRefused_redeemWorks() (gas: 677554)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 1.56ms (192.17µs CPU time)
+
+Ran 63 tests for test/unit/coin/LauncherFactory.t.sol:LauncherFactoryTest
+[PASS] test_alreadyLaunched() (gas: 2900219)
+[PASS] test_badValue_tooLittle_tooMuch() (gas: 294470)
+[PASS] test_bound_factoryEnabledAtPortal() (gas: 125243)
+[PASS] test_bound_lotPrice_zero() (gas: 87011)
+[PASS] test_bound_lotsDivideExactly() (gas: 88134)
+[PASS] test_bound_lots_high() (gas: 87096)
+[PASS] test_bound_lots_low() (gas: 87072)
+[PASS] test_bound_meta_tooLong() (gas: 86652)
+[PASS] test_bound_name_empty() (gas: 85480)
+[PASS] test_bound_name_tooLong() (gas: 86209)
+[PASS] test_bound_poolBps_high() (gas: 86933)
+[PASS] test_bound_poolBps_low() (gas: 86968)
+[PASS] test_bound_presaleBps_notEqualToPoolBps() (gas: 162916)
+[PASS] test_bound_rewardDuration_high() (gas: 87369)
+[PASS] test_bound_rewardDuration_low() (gas: 87334)
+[PASS] test_bound_salt_lockedBySomeoneElseFirst() (gas: 1032216)
+[PASS] test_bound_salt_notEndingIn7777() (gas: 94279)
+[PASS] test_bound_salt_usedByEarlierLauncher() (gas: 994372)
+[PASS] test_bound_salt_zero() (gas: 87648)
+[PASS] test_bound_supply_high() (gas: 86821)
+[PASS] test_bound_supply_low() (gas: 86876)
+[PASS] test_bound_symbol_badChar() (gas: 86580)
+[PASS] test_bound_symbol_empty() (gas: 85560)
+[PASS] test_bound_symbol_lowercase() (gas: 86380)
+[PASS] test_bound_symbol_tooLong() (gas: 85986)
+[PASS] test_bound_tax_high() (gas: 87261)
+[PASS] test_bound_tax_low() (gas: 87173)
+[PASS] test_bound_window_high() (gas: 87186)
+[PASS] test_bound_window_low() (gas: 87134)
+[PASS] test_bounds_highestAccepted() (gas: 1007102)
+[PASS] test_bounds_lowestAccepted() (gas: 927294)
+[PASS] test_constructor_hubAndGuardianMustBeFlaps() (gas: 604139)
+[PASS] test_constructor_vaultFactoryMustPairWithThisFactory() (gas: 311721)
+[PASS] test_constructor_zeroAddresses() (gas: 2075281)
+[PASS] test_create_launcherIsBeaconProxyOfFactoryBeacon() (gas: 882637)
+[PASS] test_create_ok() (gas: 1033774)
+[PASS] test_create_portalDescriptionIsRead() (gas: 908877)
+[PASS] test_floorFor_view() (gas: 252225)
+[PASS] test_floor_belowAtTenth() (gas: 958372)
+[PASS] test_floor_exactBoundary_atFullMultiplier() (gas: 886620)
+[PASS] test_floor_followsPortalPrice() (gas: 982761)
+[PASS] test_floor_oneWeiShort_atFullMultiplier() (gas: 136863)
+[PASS] test_floor_quoteDisabledAtPortal() (gas: 133497)
+[PASS] test_floor_scalesWithPoolShare() (gas: 980900)
+[PASS] test_floor_vaultFactoryMultiplierWinsWhenEnabled() (gas: 1050837)
+[PASS] test_invalidData_dirtyUint16HighBits() (gas: 101858)
+[PASS] test_invalidData_garbage() (gas: 76824)
+[PASS] test_invalidData_nonCanonicalEncoding() (gas: 85988)
+[PASS] test_invalidData_trailingBytes() (gas: 85790)
+[PASS] test_launchActive_stillActiveAfterDeadlineUntilFailed() (gas: 948190)
+[PASS] test_launchActive_whileSaleOpen() (gas: 924296)
+[PASS] test_newLauncher_afterCancelled_withNewSalt() (gas: 1720581)
+[PASS] test_newLauncher_afterFailed_sameSaltIsBadSalt() (gas: 1003129)
+[PASS] test_newLauncher_afterFailed_withNewSalt() (gas: 1762130)
+[PASS] test_newLauncher_onlyHub() (gas: 45529)
+[PASS] test_notCreator() (gas: 80605)
+[PASS] test_notCreator_guardianIsNotCreatorEither() (gas: 78221)
+[PASS] test_schema() (gas: 54969)
+[PASS] test_upgrade_beaconHasNoOtherPath() (gas: 3363791)
+[PASS] test_upgrade_existingLauncherFollowsBeacon() (gas: 4420800)
+[PASS] test_upgrade_guardianOnly() (gas: 6866234)
+[PASS] test_upgrade_zeroAddress() (gas: 30206)
+[PASS] test_views() (gas: 97052)
+Suite result: ok. 63 passed; 0 failed; 0 skipped; finished in 4.28ms (3.50ms CPU time)
+
+Ran 24 tests for test/unit/core/LeverageOpenMarket.t.sol:LeverageOpenMarketTest
+[PASS] test_dollarMint_atMaxStaysUnderSellLine() (gas: 3436448)
+[PASS] test_dollarMint_fromOnePointZero_upToSellLine() (gas: 3240084)
+[PASS] test_flow_anyoneMintsAndRedeemsLeverage() (gas: 3319257)
+[PASS] test_flow_mintRedeem_deadSharesStay() (gas: 3654092)
+[PASS] test_flow_pairExit_openMarket() (gas: 2989828)
+[PASS] test_flow_redeemBelowDeadShares_reverts() (gas: 2722473)
+[PASS] test_funding_atLowLeverage_flatBuyRate() (gas: 3359983)
+[PASS] test_funding_belowBuyLineEqualsAtBuyLine() (gas: 2971080)
+[PASS] test_leverageMint_inSellZone_stillAllowed() (gas: 3380125)
+[PASS] test_mintLeverage_atOnePointZero_exact() (gas: 3104943)
+[PASS] test_mintLeverage_belowOldBuyLine_succeeds() (gas: 3234962)
+[PASS] test_mintLeverage_doesNotLowerNav() (gas: 3239486)
+[PASS] test_mintLeverage_quoteMatchesBelowBuyLine() (gas: 3165740)
+[PASS] test_mintLeverage_valueCapStillApplies() (gas: 3330196)
+[PASS] test_open_aboveTarget_reverts() (gas: 2818144)
+[PASS] test_open_atTarget_1_5x() (gas: 2731424)
+[PASS] test_open_atTarget_2x_and_1_5x() (gas: 2751327)
+[PASS] test_open_bindRejectsLeverageMinter() (gas: 2052082)
+[PASS] test_open_deadSharesNeedLargerSeed() (gas: 2610091)
+[PASS] test_open_leverageOnly_at1x() (gas: 2789172)
+[PASS] test_open_partialDollarSide() (gas: 2760863)
+[PASS] test_operator_redeemsDollarForAccount() (gas: 2938143)
+[PASS] test_platformCoin_streamsToStakers() (gas: 3807711)
+[PASS] test_sellZone_rebalanceThroughStabilityPool() (gas: 4036759)
+Suite result: ok. 24 passed; 0 failed; 0 skipped; finished in 8.58ms (7.29ms CPU time)
+
+Ran 30 tests for test/unit/coin/LauncherLaunch.t.sol:LauncherLaunchTest
+[PASS] test_afterLaunch_saleActionsClosed() (gas: 2031252)
+[PASS] test_check_failedLaunchLeavesSaleIntact_thenRetry() (gas: 3344962)
+[PASS] test_check_presaleBalance_long() (gas: 1924740)
+[PASS] test_check_presaleBalance_short() (gas: 1937929)
+[PASS] test_check_tokenAddress() (gas: 2710992)
+[PASS] test_check_vaultAddress() (gas: 1968232)
+[PASS] test_claimAll_leavesNothingInTheLauncher() (gas: 2282168)
+[PASS] test_claimFor_paysTheBuyerNotTheCaller() (gas: 2058628)
+[PASS] test_claim_afterFail() (gas: 596416)
+[PASS] test_claim_beforeLaunch() (gas: 567313)
+[PASS] test_claim_exactAmounts_once() (gas: 2162596)
+[PASS] test_claim_manyWallets_noRoundingLoss() (gas: 8786524)
+[PASS] test_claim_nonBuyer() (gas: 1953228)
+[PASS] test_endToEnd_failThenRefundEverything() (gas: 790238)
+[PASS] test_endToEnd_launchThenClaimEverything() (gas: 2203523)
+[PASS] test_floor_failsAtLaunch_butPassesAgainWhenFlapRestoresIt() (gas: 2927907)
+[PASS] test_floor_failsAtLaunch_whenPortalPriceDrops() (gas: 1566971)
+[PASS] test_floor_failsAtLaunch_whenQuoteDisabled() (gas: 1499366)
+[PASS] test_floor_passedAtCreation_failsAtLaunch_thenFailAndRefund() (gas: 2147889)
+[PASS] test_launch_afterCancel() (gas: 572229)
+[PASS] test_launch_afterDeadlineWithinGrace() (gas: 1909827)
+[PASS] test_launch_afterFailOrCancel() (gas: 593858)
+[PASS] test_launch_atAndAfterTheWindowEndReverts() (gas: 712086)
+[PASS] test_launch_happyPath() (gas: 2463224)
+[PASS] test_launch_notSoldOut() (gas: 215943)
+[PASS] test_launch_oneSecondBeforeTheWindowEndsWorks() (gas: 1974803)
+[PASS] test_launch_portalRevertsAtEachStep_stateAndBnbIntact() (gas: 4451233)
+[PASS] test_launch_twice() (gas: 1911843)
+[PASS] test_rescue_afterLaunch_bnbAllowedBecauseNothingIsOwed() (gas: 1953829)
+[PASS] test_rescue_afterLaunch_neverTakesCoinOwedToBuyers() (gas: 2299876)
+Suite result: ok. 30 passed; 0 failed; 0 skipped; finished in 8.56ms (7.60ms CPU time)
+
+Ran 40 tests for test/unit/periphery/MoreGateway.t.sol:MoreGatewayTest
+[PASS] test_blockedOperator() (gas: 2470843)
+[PASS] test_claim_matchesPool() (gas: 2460670)
+[PASS] test_constructor_zeroRegistry() (gas: 200973)
+[PASS] test_depositDollar_aboveSellLineReverts() (gas: 295738)
+[PASS] test_depositDollar_matchesPool() (gas: 1061118)
+[PASS] test_depositDollar_slippage() (gas: 662255)
+[PASS] test_depositLeverage_belowOldBuyLine() (gas: 512553)
+[PASS] test_depositLeverage_matchesPool() (gas: 679117)
+[PASS] test_depositLeverage_noApproval() (gas: 91676)
+[PASS] test_depositLeverage_slippage() (gas: 535580)
+[PASS] test_depositLeverage_zeroAmount() (gas: 45399)
+[PASS] test_pairExit_fullyFromStake() (gas: 1950903)
+[PASS] test_pairExit_notEnoughDollarReverts() (gas: 575602)
+[PASS] test_pairExit_slippage() (gas: 1680212)
+[PASS] test_pairExit_stakeThenWallet() (gas: 1950868)
+[PASS] test_pairExit_walletOnly() (gas: 1159916)
+[PASS] test_pairExit_zeroAmount() (gas: 45647)
+[PASS] test_redeemDollar_matchesPool() (gas: 711285)
+[PASS] test_redeemDollar_slippage() (gas: 584742)
+[PASS] test_redeemDollar_zeroAmount() (gas: 45554)
+[PASS] test_redeemLeverage_matchesPool() (gas: 894372)
+[PASS] test_redeemLeverage_slippage() (gas: 764565)
+[PASS] test_redeemLeverage_zeroAmount() (gas: 45444)
+[PASS] test_reentrancy_guardedDuringClaim() (gas: 4248545)
+[PASS] test_secondMarketIsKnown() (gas: 2453238)
+[PASS] test_setup_v2Market() (gas: 150877)
+[PASS] test_stake_movesWalletSusdIntoStake() (gas: 664518)
+[PASS] test_stake_zeroAmount() (gas: 45173)
+[PASS] test_stockAt_outOfRangeReverts() (gas: 30530)
+[PASS] test_stockViews_passRiskConfigThrough() (gas: 196352)
+[PASS] test_strayBalanceGoesToCaller() (gas: 430940)
+[PASS] test_tokenViews_returnTheMarketTokens() (gas: 84062)
+[PASS] test_tokenViews_unknownMarket() (gas: 228257)
+[PASS] test_unknownMarket_everyFunction() (gas: 1348988)
+[PASS] test_unknownMarket_zeroAddress() (gas: 38584)
+[PASS] test_unstakeAndRedeem_matchesPool() (gas: 1207111)
+[PASS] test_unstakeAndRedeem_slippage() (gas: 1143668)
+[PASS] test_unstake_cappedAtDeposit() (gas: 661040)
+[PASS] test_unstake_matchesPool() (gas: 957866)
+[PASS] test_unstake_zeroAmount() (gas: 45178)
+Suite result: ok. 40 passed; 0 failed; 0 skipped; finished in 9.74ms (7.92ms CPU time)
+
+Ran 10 tests for test/unit/core/LeverageMath.t.sol:LeverageMathTest
+[PASS] testFuzz_effectiveBandNeverLoosens(uint64,bool) (runs: 256, μ: 8610, ~: 8465)
+[PASS] test_bandFor() (gas: 6796)
+[PASS] test_effectiveBand_shiftsOnlyDown() (gas: 17793)
+[PASS] test_fundingAmount_oneDay() (gas: 3889)
+[PASS] test_fundingRate_curve15x() (gas: 17456)
+[PASS] test_fundingRate_curve2x() (gas: 36282)
+[PASS] test_leverage_rounding_and_negativeEquity() (gas: 7569)
+[PASS] test_redeemDeleverDebt() (gas: 5203)
+[PASS] test_sellSizeSp() (gas: 7993)
+[PASS] test_zoneOf_boundaries() (gas: 11126)
+Suite result: ok. 10 passed; 0 failed; 0 skipped; finished in 2.80ms (2.66ms CPU time)
+
+Ran 12 tests for test/unit/oracles/ResilientFeed.t.sol:ResilientFeedTest
+[PASS] testFuzz_returnedPriceIsChecked(uint64,uint64,uint64,bool,bool,bool) (runs: 256, μ: 278498, ~: 280593)
+[PASS] test_agrees_boundsAreInclusive() (gas: 22983)
+[PASS] test_allDisagree_reverts() (gas: 207035)
+[PASS] test_config_rejectsBadSettings() (gas: 2729916)
+[PASS] test_noFallback_disagreement_reverts() (gas: 114214)
+[PASS] test_noFallback_mainDown_reverts() (gas: 28823)
+[PASS] test_noFallback_pivotDown_reverts() (gas: 28674)
+[PASS] test_noFallback_pivotStale_reportsThePivotTime() (gas: 114150)
+[PASS] test_rule1_mainAgreesWithPivot_returnsMain() (gas: 144067)
+[PASS] test_rule2_mainDown_fallbackAgreesWithPivot() (gas: 119957)
+[PASS] test_rule2_mainWrong_fallbackAgreesWithPivot() (gas: 122587)
+[PASS] test_rule3_pivotDown_mainAgreesWithFallback() (gas: 39754)
+Suite result: ok. 12 passed; 0 failed; 0 skipped; finished in 12.03ms (11.58ms CPU time)
+
+Ran 9 tests for test/unit/periphery/MoreGatewayFixes.t.sol:MoreGatewayFixesTest
+[PASS] test_pairExit_allStaked_afterFunding_leavesNoDust() (gas: 2027901)
+[PASS] test_pairExit_allStaked_longGap() (gas: 2231659)
+[PASS] test_pairExit_withDelay_afterRequest() (gas: 2383152)
+[PASS] test_requestUnstake_blockedOperator() (gas: 560789)
+[PASS] test_requestUnstake_recordsTheRequestForTheCaller() (gas: 719114)
+[PASS] test_requestUnstake_unknownMarket() (gas: 45636)
+[PASS] test_requestUnstake_zeroAmount() (gas: 45131)
+[PASS] test_unstakeAndRedeem_withDelay() (gas: 1386339)
+[PASS] test_unstake_withDelay_requestWaitUnstake() (gas: 1952358)
+Suite result: ok. 9 passed; 0 failed; 0 skipped; finished in 4.41ms (2.93ms CPU time)
+
+Ran 26 tests for test/unit/core/PoolMintRedeem.t.sol:PoolMintRedeemTest
+[PASS] test_donateCollateral() (gas: 293583)
+[PASS] test_feeOnTransferStock_reverts() (gas: 2538266)
+[PASS] test_lens_maxMintDollar_matchesGate() (gas: 945295)
+[PASS] test_lens_maxMintDollar_matchesGate_noFee() (gas: 724103)
+[PASS] test_mintDollar_headroomToSellLine() (gas: 559400)
+[PASS] test_mintDollar_headroomToSellLine_withFee() (gas: 587179)
+[PASS] test_mintDollar_oneWeiPastSellLine_reverts() (gas: 364314)
+[PASS] test_mintLeverage_emptySp_allFeeToTreasury() (gas: 400970)
+[PASS] test_mintLeverage_fee_split() (gas: 1014409)
+[PASS] test_mintLeverage_headroomToValueCap() (gas: 1151522)
+[PASS] test_mint_reverts() (gas: 930989)
+[PASS] test_mint_undercollateralized() (gas: 689713)
+[PASS] test_operator_actsOnlyForUnblocked_andPaysAccount() (gas: 691519)
+[PASS] test_plainTransferIsIgnored() (gas: 161953)
+[PASS] test_redeemDollar_fresh() (gas: 327357)
+[PASS] test_redeemDollar_haircut() (gas: 366113)
+[PASS] test_redeemDollar_reverts() (gas: 334824)
+[PASS] test_redeemDollar_withReserve() (gas: 2542844)
+[PASS] test_redeemLeverage_noDeleverUnderSellLine() (gas: 285525)
+[PASS] test_redeemLeverage_noEquity() (gas: 289584)
+[PASS] test_redeemLeverage_reverts() (gas: 361672)
+[PASS] test_redeemLeverage_spTooSmall_reverts() (gas: 500058)
+[PASS] test_redeemLeverage_withDelever() (gas: 898505)
+[PASS] test_redeemPair_reverts() (gas: 184177)
+[PASS] test_redeemPair_withRevertingFeed() (gas: 430102)
+[PASS] test_retireDollar() (gas: 295203)
+Suite result: ok. 26 passed; 0 failed; 0 skipped; finished in 4.40ms (3.23ms CPU time)
+
+Ran 16 tests for test/unit/oracles/MedianFeed.t.sol:MedianFeedTest
+[PASS] testFuzz_oneLiarOfThree(uint256,uint256,uint256,uint8) (runs: 256, μ: 297648, ~: 297704)
+[PASS] test_brokenSourcesAreSkipped() (gas: 1588532)
+[PASS] test_config_rejectsBadSettings() (gas: 4041573)
+[PASS] test_config_views() (gas: 35102)
+[PASS] test_futureTimestamp_isSkipped() (gas: 288428)
+[PASS] test_gasBurningSourceIsSkipped() (gas: 1645799)
+[PASS] test_median_evenCount() (gas: 2121266)
+[PASS] test_median_ofThree_mixedDecimals() (gas: 52065)
+[PASS] test_median_oneBadFeedCannotMoveIt() (gas: 184630)
+[PASS] test_median_oneLowFeedCannotMoveIt() (gas: 132648)
+[PASS] test_pythAdapter_insideMedian_andUpdate() (gas: 2609798)
+[PASS] test_pythAdapter_scalesAndChecks() (gas: 1622100)
+[PASS] test_sourcesThatDisagree_revert() (gas: 213260)
+[PASS] test_staleSourceIsSkipped() (gas: 1501489)
+[PASS] test_twoStaleSources_returnTheOldAnswerHonestly() (gas: 1413943)
+[PASS] test_updatedAt_isTheOldestUsed() (gas: 215675)
+Suite result: ok. 16 passed; 0 failed; 0 skipped; finished in 15.76ms (15.24ms CPU time)
+
+Ran 2 tests for test/unit/oracles/OracleGasEstimatePool.t.sol:OracleGasEstimatePoolTest
+[PASS] test_median_estimatedLimitSilentlySkipsTheObservation() (gas: 2047382)
+[PASS] test_plainFeed_estimatedLimitRecordsTheJump() (gas: 531568)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 1.70ms (366.67µs CPU time)
+
+Ran 5 tests for test/unit/core/ReviewFixesCore.t.sol:ReviewFixesCoreTest
+[PASS] test_R04_dustTopUpsCannotStallStream() (gas: 9154771)
+[PASS] test_R04_largeTopUpStillStreamsOverAboutAPeriod() (gas: 804648)
+[PASS] test_R13_guardianVetoRemovedStopsLoosening() (gas: 352848)
+[PASS] test_R13_timelockWithOutsideAdminRejected() (gas: 3954245)
+[PASS] test_R13_twoWayLooseningNeedsGuardianVeto() (gas: 545691)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 2.97ms (1.75ms CPU time)
+
+Ran 15 tests for test/unit/core/PoolOracleFunding.t.sol:PoolOracleFundingTest
+[PASS] test_badPrice() (gas: 424126)
+[PASS] test_funding_cappedAtEquity() (gas: 966669)
+[PASS] test_funding_noAccrualWhileSpEmpty() (gas: 976639)
+[PASS] test_funding_oneDayAtTarget() (gas: 1071566)
+[PASS] test_funding_rateFollowsLeverage() (gas: 470545)
+[PASS] test_funding_stopsWhenUndercollateralized() (gas: 637269)
+[PASS] test_guard_jumpBlocksGuardedOps_pairStillWorks() (gas: 2907900)
+[PASS] test_guard_movedPendingJumpRestartsDelay() (gas: 424183)
+[PASS] test_guard_smallStepAccepted() (gas: 464424)
+[PASS] test_guard_stepAfterWindowAccepted() (gas: 464032)
+[PASS] test_guard_uiMultiplierChangeTrips() (gas: 731138)
+[PASS] test_priceAge_mint() (gas: 705521)
+[PASS] test_priceAge_redeemDollar_and_pair() (gas: 702765)
+[PASS] test_staleSpread_boundsGapLoss() (gas: 2148958)
+[PASS] test_staleSpread_example() (gas: 312049)
+Suite result: ok. 15 passed; 0 failed; 0 skipped; finished in 3.79ms (2.75ms CPU time)
+
+Ran 3 tests for test/unit/coin/VaultFounderDisclosure.t.sol:VaultFounderDisclosureTest
+[PASS] test_R1_fundBuybackIsOpen() (gas: 170008)
+[PASS] test_R9_descriptionBeforeLaunchNamesTheGrants() (gas: 1278408)
+[PASS] test_R9_disclosedNumbersMatchTheCode() (gas: 906154)
+Suite result: ok. 3 passed; 0 failed; 0 skipped; finished in 2.86ms (1.26ms CPU time)
+
+Ran 16 tests for test/unit/core/PoolRebalance.t.sol:PoolRebalanceTest
+[PASS] test_buyZone_withReserve() (gas: 3488830)
+[PASS] test_buyZone_withoutReserve_reverts() (gas: 2268782)
+[PASS] test_dexV2_sellChunk() (gas: 2946720)
+[PASS] test_dexV3_directPath() (gas: 2912546)
+[PASS] test_dexV3_paths() (gas: 3460518)
+[PASS] test_dex_chunkCap_and_cooldown() (gas: 3531098)
+[PASS] test_dex_outputBelowMin() (gas: 3602424)
+[PASS] test_moves_15x() (gas: 2489600)
+[PASS] test_moves_2x() (gas: 2509448)
+[PASS] test_rebalanceSp_15x_minus30() (gas: 2661502)
+[PASS] test_rebalanceSp_2x_minus10() (gas: 2773724)
+[PASS] test_rebalanceSp_2x_minus30() (gas: 2781689)
+[PASS] test_rebalance_inBand_reverts() (gas: 2073914)
+[PASS] test_rebalance_noEquity_reverts() (gas: 2200867)
+[PASS] test_sellZone_noRoute_reverts() (gas: 2170345)
+[PASS] test_zoneTriggers() (gas: 2683737)
+Suite result: ok. 16 passed; 0 failed; 0 skipped; finished in 7.14ms (5.72ms CPU time)
+
+Ran 15 tests for test/unit/core/PoolSettle.t.sol:PoolSettleTest
+[PASS] test_accrue_and_pokePrice_doNothing() (gas: 524967)
+[PASS] test_blocked_everyFunction() (gas: 821980)
+[PASS] test_blocked_rebalanceAfterPriceMove() (gas: 691514)
+[PASS] test_settle_accruesFundingLastTime() (gas: 752966)
+[PASS] test_settle_movesEverythingAndRecordsState() (gas: 772750)
+[PASS] test_settle_movesReserveAsset() (gas: 3294971)
+[PASS] test_settle_onlyOnce() (gas: 468738)
+[PASS] test_settle_onlyRegistry() (gas: 114266)
+[PASS] test_settle_priceOverride() (gas: 621736)
+[PASS] test_settle_priceOverrideIgnoresDeadFeed() (gas: 509175)
+[PASS] test_settle_receiverRevertRollsBack() (gas: 198885)
+[PASS] test_settle_stalePriceRevertsWithoutOverride() (gas: 297030)
+[PASS] test_settledFlag_startsFalse() (gas: 10379)
+[PASS] test_stabilityPool_withdrawAndClaim_afterSettlement() (gas: 1242850)
+[PASS] test_tokensAndViews_stillWork() (gas: 557146)
+Suite result: ok. 15 passed; 0 failed; 0 skipped; finished in 3.05ms (1.62ms CPU time)
+
+Ran 2 tests for test/unit/oracles/PythDirectFeed.t.sol:PythDirectFeedTest
+[PASS] test_adapterAsThePoolFeed_quietPythMakesTheMarketBroken() (gas: 3822287)
+[PASS] test_medianWhoseQuorumNeedsPyth_quietPythMakesTheMarketBroken() (gas: 5099053)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 2.26ms (933.08µs CPU time)
+
+Ran 4 tests for test/unit/periphery/RegistryChecks.t.sol:RegistryChecksTest
+[PASS] test_createConfigured_rejects_strength_or_target_on_fixed_tiers() (gas: 1403790)
+[PASS] test_gas_of_the_shared_cap_with_sixteen_pools() (gas: 35643839)
+[PASS] test_range_pool_follows_a_ceiling_cut() (gas: 5937991)
+[PASS] test_shared_cap_uses_the_price_the_mint_accepts() (gas: 4786549)
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 8.27ms (7.16ms CPU time)
+
+Ran 16 tests for test/unit/core/RegistryClosing.t.sol:RegistryClosingTest
+[PASS] test_closer_isSetByTheFixture() (gas: 9969)
+[PASS] test_closing_blocksEveryMint() (gas: 200822)
+[PASS] test_closing_doesNotTouchOtherFlagsOrMarkets() (gas: 1344741)
+[PASS] test_closing_leavesExitsWorking() (gas: 1814704)
+[PASS] test_independence_closerCannotClearThePausers() (gas: 601035)
+[PASS] test_independence_pauserCannotClearTheClosing() (gas: 379645)
+[PASS] test_setCloser_swapsAndEmits() (gas: 154117)
+[PASS] test_setCloser_timelockOnly() (gas: 114097)
+[PASS] test_setCloser_zeroDisablesTheRole() (gas: 112520)
+[PASS] test_setClosing_closerOnly() (gas: 163739)
+[PASS] test_setClosing_setsAndClearsWithEvents() (gas: 164621)
+[PASS] test_setClosing_unknownPool() (gas: 141730)
+[PASS] test_settleMarket_closerOnly() (gas: 142586)
+[PASS] test_settleMarket_settlesOnlyThatMarket() (gas: 2253701)
+[PASS] test_settleMarket_unknownPool() (gas: 79061)
+[PASS] test_settleMarket_worksWithClosingFlagSet() (gas: 445947)
+Suite result: ok. 16 passed; 0 failed; 0 skipped; finished in 2.62ms (1.36ms CPU time)
+
+Ran 5 tests for test/unit/coin/VaultSettled.t.sol:VaultSettledTest
+[PASS] test_Drip_KeptShareIsSpreadAndPaidToTheLiveMarket() (gas: 182805802)
+[PASS] test_Drip_PoolSettledAfterListingStopsBeingPaidMidStream() (gas: 2748049)
+[PASS] test_Drip_SkipsASettledPoolAndKeepsItsShare() (gas: 2232985)
+[PASS] test_SetMarkets_CanDropASettledPoolFromTheList() (gas: 2047701)
+[PASS] test_SetMarkets_RejectsASettledPool() (gas: 1485257)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 31.66ms (30.07ms CPU time)
+
+Ran 13 tests for test/unit/periphery/FeeNotices.t.sol:FeeNoticesTest
+[PASS] testFuzz_platform_fee_adjustment(uint8,uint8,uint8) (runs: 256, μ: 1985412, ~: 1985767)
+[PASS] test_creator_settings_no_longer_block_the_timelock() (gas: 3871085)
+[PASS] test_notice_cleared_by_an_emergency_close() (gas: 2102853)
+[PASS] test_notice_cleared_on_close_and_absent_after_takeover() (gas: 2293068)
+[PASS] test_notice_expires_and_can_be_filed_again() (gas: 2351405)
+[PASS] test_notice_invalidated_by_a_platform_change() (gas: 2271538)
+[PASS] test_notice_status_view_reports_rates_and_window() (gas: 2056391)
+[PASS] test_notice_still_applies_when_the_platform_change_keeps_it_valid() (gas: 2133670)
+[PASS] test_notice_window_boundaries() (gas: 2257579)
+[PASS] test_platform_cut_raises_the_staker_share_to_the_floor() (gas: 1984163)
+[PASS] test_platform_fee_bounds_and_states() (gas: 4176339)
+[PASS] test_platform_fee_reverts_only_without_a_valid_combination() (gas: 2050843)
+[PASS] test_platform_raise_cuts_the_creator_fee_not_the_stakers() (gas: 1984258)
+Suite result: ok. 13 passed; 0 failed; 0 skipped; finished in 74.54ms (73.00ms CPU time)
+
+Ran 14 tests for test/unit/core/Governance.t.sol:GovernanceTest
+[PASS] test_auth_requiresDayDelayAndGuardianRoles() (gas: 4324652)
+[PASS] test_auth_setPauser() (gas: 115292)
+[PASS] test_registry_authorities() (gas: 2423311)
+[PASS] test_registry_createAndResolve() (gas: 1040505962)
+[PASS] test_registry_createReverts() (gas: 399249)
+[PASS] test_registry_marketPauseUnknownPool() (gas: 39206)
+[PASS] test_risk_addStock() (gas: 1959896)
+[PASS] test_risk_bounds() (gas: 1020049)
+[PASS] test_risk_feedContinuity() (gas: 1917124)
+[PASS] test_risk_onlyTimelockRejectsGuardianAndPauser() (gas: 564430)
+[PASS] test_risk_pauserTightens() (gas: 197932)
+[PASS] test_risk_routerAllowlist() (gas: 108170)
+[PASS] test_treasury_defaults_and_maxima() (gas: 400992)
+[PASS] test_treasury_onlyTimelock() (gas: 62817)
+Suite result: ok. 14 passed; 0 failed; 0 skipped; finished in 2.91ms (1.76ms CPU time)
+
+Ran 5 tests for test/unit/core/Integration.t.sol:IntegrationTest
+[PASS] test_jit_lateDeposit_earnsNoneOfThePastDay() (gas: 1073328)
+[PASS] test_jit_sameBlock_earnsNothing() (gas: 925361)
+[PASS] test_mintDollarAndStake() (gas: 533423)
+[PASS] test_supplies_match() (gas: 980058)
+[PASS] test_tokens_onlyPool() (gas: 169201)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 2.10ms (820.54µs CPU time)
+
+Ran 6 tests for test/unit/oracles/OracleRules.t.sol:PythAdapterRulesTest
+[PASS] test_config_maxAge() (gas: 1110312)
+[PASS] test_futurePublishTime_isRefusedByTheReader() (gas: 2924714)
+[PASS] test_maxAge_refusesAnOldPrice() (gas: 116003)
+[PASS] test_oldSignedUpdate_cannotBeShownAsFresh() (gas: 211505)
+[PASS] test_olderUpdate_cannotReplaceAFreshPrice() (gas: 159680)
+[PASS] test_update_feeAndRefund() (gas: 424803)
+Suite result: ok. 6 passed; 0 failed; 0 skipped; finished in 684.54µs (461.12µs CPU time)
+
+Ran 27 tests for test/unit/coin/VaultTax.t.sol:VaultTaxTest
+[PASS] test_Buyback_Access() (gas: 441586)
+[PASS] test_Buyback_AfterTheEndStartsARefillPeriod() (gas: 164907447)
+[PASS] test_Buyback_BuysAndAddsToTheReserve() (gas: 825506)
+[PASS] test_Buyback_Cooldown() (gas: 857647)
+[PASS] test_Buyback_CreditsOnlyWhatArrivedWhenTheCoinTaxesTheBuy() (gas: 757421)
+[PASS] test_Buyback_FollowsATreasuryPauserChange() (gas: 670957)
+[PASS] test_Buyback_GuardianMayAlso() (gas: 575502)
+[PASS] test_Buyback_LimitedByMaxBuybackWei() (gas: 713352)
+[PASS] test_Buyback_LimitedByTheBudget() (gas: 288207)
+[PASS] test_Buyback_MinCoinOutIsEnforcedByTheVaultToo() (gas: 694446)
+[PASS] test_Buyback_RouterFailureRevertsWithoutSpending() (gas: 441360)
+[PASS] test_Buyback_RouterMinimumRevertsToo() (gas: 361953)
+[PASS] test_Buyback_UnbookedBnbIsNotSpendable() (gas: 90926)
+[PASS] test_Buyback_WhileStreamingSettlesFirstAndKeepsTheEnd() (gas: 28021228)
+[PASS] test_Buyback_ZeroArgumentsRevert() (gas: 323963)
+[PASS] test_Cycle_AsksTheTaxProcessorToDispatch() (gas: 252754)
+[PASS] test_Cycle_BalanceAlwaysCoversWhatIsOwed() (gas: 370544)
+[PASS] test_Cycle_GasBurningRecipientIsParkedAndCannotBlock() (gas: 484535)
+[PASS] test_Cycle_NothingToDoIsHarmless() (gas: 94001)
+[PASS] test_Cycle_OddAmountRoundsInTheBudgetsFavour() (gas: 237898)
+[PASS] test_Cycle_RecipientCannotReenter() (gas: 434173)
+[PASS] test_Cycle_RevertingRecipientIsParkedThenRetried() (gas: 878976)
+[PASS] test_Cycle_SplitsHalfToMoreAndHalfToTheBudget() (gas: 260221)
+[PASS] test_Cycle_UsesTheCurrentMoreBps() (gas: 288706)
+[PASS] test_Cycle_ZeroMoreBpsKeepsAllForBuybacks() (gas: 224417)
+[PASS] test_Receive_IsLightAndBooksNothing() (gas: 99996)
+[PASS] test_Sync_BooksTheBalanceChangeOnceOnly() (gas: 401534)
+Suite result: ok. 27 passed; 0 failed; 0 skipped; finished in 38.67ms (36.53ms CPU time)
+
+Ran 22 tests for test/unit/coin/VaultFactory.t.sol:VaultFactoryTest
+[PASS] test_Constructor_RejectsZeroAddresses() (gas: 504890)
+[PASS] test_NewVault_AcceptsVaultDataNamingTheLauncher() (gas: 410900)
+[PASS] test_NewVault_CreatesTheVaultAtThePredictedAddress() (gas: 528840)
+[PASS] test_NewVault_LauncherMustBeFromThePairedFactory() (gas: 95121)
+[PASS] test_NewVault_LauncherMustBeInsideLaunch() (gas: 101038)
+[PASS] test_NewVault_LauncherMustBeRecordedByTheLauncherFactory() (gas: 98726)
+[PASS] test_NewVault_LauncherMustBeTheCurrentOne() (gas: 101483)
+[PASS] test_NewVault_MissingVaultSlotReverts() (gas: 62315)
+[PASS] test_NewVault_OnlyOncePerToken() (gas: 1040472982)
+[PASS] test_NewVault_OnlyTheHub() (gas: 53152)
+[PASS] test_NewVault_VaultDataNamingAnotherAddressReverts() (gas: 133939)
+[PASS] test_NewVault_VaultThenTakesTheHubsDistribution() (gas: 1051564)
+[PASS] test_Shape_DistributionTargetAndAmount() (gas: 178389)
+[PASS] test_Shape_LaunchSettings() (gas: 667034)
+[PASS] test_Shape_LauncherSplitMustAddUpToTheDistribution() (gas: 151992)
+[PASS] test_Shape_OnlyTheDirectV2PoolLaunchKind() (gas: 52271)
+[PASS] test_Shape_SlotMustTakeAllOfTheRemainder() (gas: 179978)
+[PASS] test_Shape_SupplyMustMatchTheLauncher() (gas: 177632)
+[PASS] test_Shape_TokenMustBeTheLaunchersToken() (gas: 153465)
+[PASS] test_Shape_VaultAddressMustBeThePredictedOne() (gas: 172855)
+[PASS] test_Surface_VersionQuotesAndSchema() (gas: 80227)
+[PASS] test_Upgrade_OnlyTheFlapGuardianMovesTheBeacon() (gas: 4837123)
+Suite result: ok. 22 passed; 0 failed; 0 skipped; finished in 2.11ms (1.54ms CPU time)
+
+Ran 1 test for test/unit/core/Sizes.t.sol:SizesTest
+[PASS] test_runtimeSizes() (gas: 180754)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 555.62µs (416.00µs CPU time)
+
+Ran 10 tests for test/unit/oracles/OracleRules.t.sol:ResilientFeedRulesTest
+[PASS] testFuzz_ageIsNeverHidden(uint32[3],uint64[3],bool,bool,bool) (runs: 256, μ: 289566, ~: 286885)
+[PASS] test_config_rejectsItselfAndALongPivotAge() (gas: 359025)
+[PASS] test_decimalsChange_mainIsRefused() (gas: 1216384)
+[PASS] test_gas_lowGasFailsTheWholeRead() (gas: 22099658)
+[PASS] test_liveTier_reportsTheReturnedSourceTime() (gas: 125261)
+[PASS] test_mainPastMaxAge_answerCarriesTheMainTime() (gas: 120667)
+[PASS] test_noRuleAtAnyAge_reverts() (gas: 35215)
+[PASS] test_pivotPastMaxAge_answerCarriesThePivotTime() (gas: 120898)
+[PASS] test_rule2_anyAge_fallbackPastMaxAge() (gas: 121069)
+[PASS] test_rule3_anyAge_staleFallbackChecksMain() (gas: 120981)
+Suite result: ok. 10 passed; 0 failed; 0 skipped; finished in 17.15ms (16.80ms CPU time)
+
+Ran 2 tests for test/unit/oracles/OracleSourceChoice.t.sol:OracleSourceChoiceTest
+[PASS] test_anyoneCanTakeAPythSourceOut_moveIsBoundedByHalfTheDegradedBound() (gas: 242807)
+[PASS] test_takingPythOut_pairTooFarApart_noPrice() (gas: 237457)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 450.50µs (110.79µs CPU time)
+
+Ran 20 tests for test/unit/oracles/OracleRules.t.sol:MedianFeedRulesTest
+[PASS] testFuzz_age_isTheOldestOfTheTierUsed(uint32,uint32,uint32,uint32) (runs: 256, μ: 1573681, ~: 1573058)
+[PASS] testFuzz_degraded_oneDownOneLiar_isBounded(uint256,uint256,uint8) (runs: 256, μ: 2314912, ~: 2314971)
+[PASS] test_age_allSourcesPastMaxAge_answerWithTheOldestTime() (gas: 1460382)
+[PASS] test_age_droppedOutlierTimeDoesNotCount() (gas: 1562824)
+[PASS] test_age_liveTierIsPreferred() (gas: 1485814)
+[PASS] test_age_noUsableValue_reverts() (gas: 1305607)
+[PASS] test_age_oldSourcesThatDisagree_revert() (gas: 1484358)
+[PASS] test_config_degradedBound() (gas: 1697445)
+[PASS] test_config_rejectsItselfAsASource() (gas: 220514)
+[PASS] test_decimalsChange_sourceIsRefused() (gas: 1715756)
+[PASS] test_degraded_oneDownOneLiar_reverts() (gas: 1403065)
+[PASS] test_degraded_oneStaleOneLiar_liarCannotMoveTheAnswer() (gas: 1494558)
+[PASS] test_degraded_pairLeftByTheFilter_usesTheTighterBound() (gas: 1486215)
+[PASS] test_degraded_pairWithinTheBound_isAccepted() (gas: 1524609)
+[PASS] test_gas_failedReadLeavesTheCallerNoGas() (gas: 20901633)
+[PASS] test_gas_lowGasFailsTheWholeRead_neverDropsASource() (gas: 20509723)
+[PASS] test_gas_returnedDataIsNotCopied() (gas: 2940593)
+[PASS] test_nestedMedian_neverCountsAsASource() (gas: 2826218)
+[PASS] test_readSource_reportsUsableAndLive() (gas: 1332991)
+[PASS] test_twoSourceFeed_alwaysUsesTheTighterBound() (gas: 1506574)
+Suite result: ok. 20 passed; 0 failed; 0 skipped; finished in 95.71ms (95.40ms CPU time)
+
+Ran 7 tests for test/unit/core/PauseCeiling.t.sol:PauseCeilingTest
+[PASS] test_ceiling_cutDuringRampStartsFromCurrent() (gas: 308928)
+[PASS] test_ceiling_raise_and_bounds() (gas: 1576101)
+[PASS] test_ceiling_ramp() (gas: 1074591)
+[PASS] test_pause_global() (gas: 1795025)
+[PASS] test_pause_market_byTimelock() (gas: 2082782)
+[PASS] test_pause_onlyPauser() (gas: 90187)
+[PASS] test_pause_stock_byGuardian() (gas: 1829519)
+Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 2.82ms (1.73ms CPU time)
+
+Ran 7 tests for test/unit/periphery/MarketsReview.t.sol:MarketsReviewTest
+[PASS] testFuzz_notice_status_matches_applyFee(uint8,uint8,uint8,uint32) (runs: 256, μ: 2089719, ~: 2100785)
+[PASS] test_lens_campaign_rate_ignores_dust_deposits() (gas: 3575981)
+[PASS] test_notice_status_shows_invalid_while_pending() (gas: 2097889)
+[PASS] test_other_creator_fills_slots_for_free_and_the_timelock_clears_them() (gas: 22755138)
+[PASS] test_takeover_bond_follows_the_slot_count_now() (gas: 7401434)
+[PASS] test_takeover_bond_of_a_lone_pool_is_the_plain_stake() (gas: 2118033)
+[PASS] test_takeover_cannot_shrink_the_growing_bond() (gas: 38976884)
+Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 105.00ms (114.17ms CPU time)
+
+Ran 11 tests for test/unit/core/PoolLifecycle.t.sol:PoolLifecycleTest
+[PASS] test_bind_leverageOpenRejectsMinter() (gas: 1378092)
+[PASS] test_deadShares() (gas: 2401629)
+[PASS] test_initialize_onlyOnce_and_implLocked() (gas: 7443670)
+[PASS] test_initialize_rejectsWrongCaller() (gas: 5529702)
+[PASS] test_marketClosed_whenXZero() (gas: 2773472)
+[PASS] test_seed_15x_opening() (gas: 2022581)
+[PASS] test_seed_2x_opening() (gas: 2105615)
+[PASS] test_seed_access_and_order() (gas: 2129545)
+[PASS] test_seed_badRatio() (gas: 2618772)
+[PASS] test_seed_capacity() (gas: 1749527)
+[PASS] test_seed_stalePrice_and_pause() (gas: 1793795)
+Suite result: ok. 11 passed; 0 failed; 0 skipped; finished in 4.69ms (3.82ms CPU time)
+
+Ran 2 tests for test/unit/core/StabilityPoolDust.t.sol:StabilityPoolDustTest
+[PASS] test_belowThresholdQueues() (gas: 1042524)
+[PASS] test_phantomDustDoesNotAbsorbStreams() (gas: 3787590)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 1.79ms (480.92µs CPU time)
+
+Ran 13 tests for test/unit/core/StabilityPool.t.sol:StabilityPoolTest
+[PASS] testFuzz_equalDepositsEqualOutcomes(uint96,uint96,uint96) (runs: 256, μ: 1291795, ~: 1296579)
+[PASS] test_depositFor_and_operator() (gas: 1400799)
+[PASS] test_moveDeposit() (gas: 2166099)
+[PASS] test_notifyReward_immediate() (gas: 909600)
+[PASS] test_offset_reverts() (gas: 795118)
+[PASS] test_reverts_misc() (gas: 8656322)
+[PASS] test_scaleChange() (gas: 1672092)
+[PASS] test_streams_linear_and_roll() (gas: 1039790)
+[PASS] test_streams_queuedWithoutDeposits() (gas: 1270683)
+[PASS] test_streams_stockFee_and_extra() (gas: 1166437)
+[PASS] test_withdrawAll_and_neverBlockedBelowMinTotal() (gas: 594351)
+[PASS] test_withdrawDelay() (gas: 1865885)
+[PASS] test_worked_example() (gas: 2064156)
+Suite result: ok. 13 passed; 0 failed; 0 skipped; finished in 47.47ms (46.20ms CPU time)
+
+Ran 1 test for test/unit/periphery/CreatorDirectory.t.sol:CreatorDirectoryInvariantTest
+[PASS] invariant_namesAndProfilesAgree() (runs: 64, calls: 2048, reverts: 0)
+
+╭------------------+--------------+-------+---------+----------╮
+| Contract         | Selector     | Calls | Reverts | Discards |
++==============================================================+
+| DirectoryHandler | clearProfile | 694   | 0       | 0        |
+|------------------+--------------+-------+---------+----------|
+| DirectoryHandler | setProfile   | 674   | 0       | 0        |
+|------------------+--------------+-------+---------+----------|
+| DirectoryHandler | verify       | 680   | 0       | 0        |
+╰------------------+--------------+-------+---------+----------╯
+
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 160.43ms (158.70ms CPU time)
+
+Ran 22 tests for test/unit/periphery/ReserveDraw.t.sol:ReserveDrawTest
+[PASS] testFuzz_drawRunsOnlyAfterTheDelay(uint256) (runs: 256, μ: 708028, ~: 772242)
+[PASS] testFuzz_scheduledDraw(uint256,uint256,uint256,bool) (runs: 256, μ: 970569, ~: 970590)
+[PASS] test_ageFollowsTheTimelockDelay() (gas: 1059698)
+[PASS] test_capture_closingFlagCanBeLiftedByAStranger() (gas: 924738)
+[PASS] test_capture_drawRefusedWhileMintsOpen() (gas: 993874)
+[PASS] test_capture_newcomerCannotEnterAfterScheduling() (gas: 1039425)
+[PASS] test_capture_takeOverDoesNotLiftTheMarkedPause() (gas: 1361890)
+[PASS] test_clearMarkRules() (gas: 326087)
+[PASS] test_clearedMarkReverts() (gas: 1400052)
+[PASS] test_drawConsumesTheMark() (gas: 1030656)
+[PASS] test_holdersMayRedeemWhilePaused() (gas: 1532432)
+[PASS] test_liftedPauseRevertsEvenIfNotCleared() (gas: 697955)
+[PASS] test_markIdIsUnpredictable() (gas: 516813)
+[PASS] test_markPausedRules() (gas: 327617)
+[PASS] test_missingMarkReverts() (gas: 604092)
+[PASS] test_releaseAfterEveryPoolSettled() (gas: 3894031)
+[PASS] test_releaseFailsIfAMarketOpensBeforeItRuns() (gas: 2995671)
+[PASS] test_releaseRefusedWhileAPoolIsOpen() (gas: 540511)
+[PASS] test_releaseThroughTheTimelock() (gas: 1201484)
+[PASS] test_stockAndGlobalPausesCount() (gas: 1254451)
+[PASS] test_tooYoungMarkReverts() (gas: 853383)
+[PASS] test_wrongMarkReverts() (gas: 3015986)
+Suite result: ok. 22 passed; 0 failed; 0 skipped; finished in 116.84ms (114.27ms CPU time)
+
+Ran 1 test for test/unit/oracles/ResilientCheckerAge.t.sol:ResilientCheckerAgeTest
+[PASS] test_liveRule3_fallbackDaysOldChecksMain_answerLooksFresh() (gas: 3331636)
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 445.42µs (284.38µs CPU time)
+
+Ran 5 tests for test/unit/oracles/ResilientFeed.t.sol:ResilientFeedPoolTest
+[PASS] test_mint_mainFresh_pivotHourOld_works() (gas: 481132)
+[PASS] test_mint_mainStale_stopsAtTheCore() (gas: 309715)
+[PASS] test_mint_mainWrong_stops() (gas: 308631)
+[PASS] test_mint_pivotDown_stops() (gas: 222869)
+[PASS] test_redeemPair_worksWhenTheFeedRefuses() (gas: 340719)
+Suite result: ok. 5 passed; 0 failed; 0 skipped; finished in 1.93ms (418.38µs CPU time)
+
+Ran 29 tests for test/unit/periphery/SettlementVault.t.sol:SettlementVaultTest
+[PASS] testFuzz_everything_claimed_plus_what_is_left_equals_what_arrived(uint96,uint96,uint96,uint96,uint64,bool,uint8,bytes32) (runs: 256, μ: 4003316, ~: 3728823)
+[PASS] testFuzz_splitting_a_claim_never_pays_more_than_the_whole(uint96,uint96,uint96,uint64,uint96,uint96) (runs: 256, μ: 2732872, ~: 2749427)
+[PASS] test_a_second_market_cannot_borrow_the_first_markets_stock() (gas: 3511699)
+[PASS] test_backed_split_pays_a_sub_unit_remainder_in_reserve_when_there_is_no_stock() (gas: 2016722)
+[PASS] test_backed_split_pays_the_reserve_asset_first() (gas: 2135919)
+[PASS] test_backed_split_rounds_the_dollar_side_up() (gas: 1934957)
+[PASS] test_backed_split_stock_only() (gas: 1981811)
+[PASS] test_backed_split_when_the_reserve_covers_the_dollar_side() (gas: 2116216)
+[PASS] test_claim_cannot_exceed_the_supply() (gas: 2442573)
+[PASS] test_claim_in_pieces_in_any_order() (gas: 2559237)
+[PASS] test_claim_needs_the_tokens_and_the_approval() (gas: 2360252)
+[PASS] test_claim_of_zero_reverts() (gas: 1927462)
+[PASS] test_claim_one_side_only() (gas: 2598180)
+[PASS] test_claim_pays_pro_rata_and_keeps_the_tokens() (gas: 3252397)
+[PASS] test_claim_rounds_down_so_dust_stays() (gas: 2621248)
+[PASS] test_claim_works_after_other_markets_empty_their_books() (gas: 4753397)
+[PASS] test_donations_are_not_part_of_a_book() (gas: 1955088)
+[PASS] test_exactly_backed_is_backed() (gas: 1915027)
+[PASS] test_no_dollar_supply_gives_the_leverage_side_everything() (gas: 2076236)
+[PASS] test_no_leverage_supply_gives_the_dollar_side_everything() (gas: 1889870)
+[PASS] test_onSettle_checks_price_and_assets() (gas: 3231481)
+[PASS] test_onSettle_checks_that_the_assets_arrived() (gas: 1845424)
+[PASS] test_onSettle_only_from_a_registry_pool() (gas: 1588759)
+[PASS] test_onSettle_only_once() (gas: 1961995)
+[PASS] test_onSettle_rejects_a_contract_the_registry_maps_to_another_pool() (gas: 1532111)
+[PASS] test_one_wei_underbacked_is_underbacked() (gas: 1909799)
+[PASS] test_two_markets_sharing_a_stock_keep_separate_books() (gas: 4902372)
+[PASS] test_underbacked_split_gives_the_dollar_side_everything() (gas: 2091229)
+[PASS] test_unsettled_pool_reads() (gas: 1583507)
+Suite result: ok. 29 passed; 0 failed; 0 skipped; finished in 146.32ms (145.13ms CPU time)
+
+Ran 55 tests for test/unit/periphery/MarketBranding.t.sol:MarketBrandingTest
+[PASS] testFuzz_cid_byte_filter(uint8,uint8,uint8) (runs: 256, μ: 16829, ~: 14658)
+[PASS] testFuzz_cid_length(uint8) (runs: 256, μ: 21674, ~: 12338)
+[PASS] testFuzz_link_byte_filter(uint8,uint8) (runs: 256, μ: 14274, ~: 14208)
+[PASS] testFuzz_link_length(uint8) (runs: 256, μ: 28072, ~: 26123)
+[PASS] testFuzz_link_scheme(uint8,uint8) (runs: 256, μ: 10659, ~: 10659)
+[PASS] testFuzz_name_code_point(uint256) (runs: 256, μ: 22089, ~: 22922)
+[PASS] testFuzz_name_fragments(uint8[12],uint8) (runs: 256, μ: 16237, ~: 15744)
+[PASS] testFuzz_name_random_bytes_never_pass_a_forbidden_sequence(bytes) (runs: 256, μ: 16847, ~: 8445)
+[PASS] testFuzz_republish_links_read_back_exactly(uint8[6],uint8) (runs: 256, μ: 1673785, ~: 1654432)
+[PASS] testFuzz_risk(uint8) (runs: 256, μ: 9177, ~: 9183)
+[PASS] test_brandingOf_unknown_pool_is_empty() (gas: 106482)
+[PASS] test_brandingsOf_batch() (gas: 3192619)
+[PASS] test_cid_length_boundaries_on_every_field() (gas: 890929)
+[PASS] test_clear_any_single_field_counts_as_content() (gas: 1432943)
+[PASS] test_clear_needs_content() (gas: 915196)
+[PASS] test_clear_removes_everything_and_counts_a_version() (gas: 733801)
+[PASS] test_clear_rights() (gas: 810966)
+[PASS] test_constructor_rejects_a_missing_factory() (gas: 893442)
+[PASS] test_constructor_wires_roles_and_limits() (gas: 66686)
+[PASS] test_gas_of_a_maximal_publication() (gas: 1699833)
+[PASS] test_gas_of_a_typical_publication() (gas: 881516)
+[PASS] test_guardian_veto_removed_blocks_loosening_only() (gas: 222429)
+[PASS] test_hidden_survives_republish_clear_and_takeover() (gas: 2072643)
+[PASS] test_hide_before_publication_and_unknown_market() (gas: 156435)
+[PASS] test_hide_is_idempotent_and_records_a_new_reason() (gas: 158715)
+[PASS] test_hide_rights() (gas: 1534678)
+[PASS] test_link_count_boundary() (gas: 38211)
+[PASS] test_link_each_is_checked() (gas: 18704)
+[PASS] test_link_forbidden_characters() (gas: 121578)
+[PASS] test_link_length_and_scheme() (gas: 213646)
+[PASS] test_name_control_bytes() (gas: 439954)
+[PASS] test_name_every_brief_listed_character_and_its_neighbours() (gas: 453927)
+[PASS] test_name_extra_invisible_characters() (gas: 228560)
+[PASS] test_name_length_boundary() (gas: 132903)
+[PASS] test_name_malformed_utf8() (gas: 213424)
+[PASS] test_removed_moderator_loses_its_rights() (gas: 239108)
+[PASS] test_risk_boundary() (gas: 75198)
+[PASS] test_runtime_size_is_within_the_limit() (gas: 5033)
+[PASS] test_setBranding_allowed_while_closing() (gas: 822210)
+[PASS] test_setBranding_allowed_while_mints_are_paused() (gas: 695674)
+[PASS] test_setBranding_only_the_creator() (gas: 393749)
+[PASS] test_setBranding_registry_pool_outside_the_factory_is_unknown() (gas: 1294041)
+[PASS] test_setBranding_replaces_every_field_and_drops_old_links() (gas: 756952)
+[PASS] test_setBranding_stores_the_record_and_binds_chain_and_pool() (gas: 666546)
+[PASS] test_setBranding_unknown_market() (gas: 158243)
+[PASS] test_setBranding_validation_errors_reach_the_writer() (gas: 569809)
+[PASS] test_setModerator_timelock_only() (gas: 212264)
+[PASS] test_settled_market_can_still_be_hidden() (gas: 1412673)
+[PASS] test_settled_market_cannot_publish_but_can_clear() (gas: 1699313)
+[PASS] test_takeover_back_by_the_old_creator_makes_its_record_current_again() (gas: 1112758)
+[PASS] test_takeover_flips_current_and_moves_the_right_to_publish() (gas: 1212253)
+[PASS] test_takeover_new_creator_may_clear_the_old_record() (gas: 923029)
+[PASS] test_typical_and_empty_are_valid() (gas: 111977)
+[PASS] test_unhide_rights() (gas: 1296394)
+[PASS] test_without_a_moderator_only_the_timelock_unhides() (gas: 198380)
+Suite result: ok. 55 passed; 0 failed; 0 skipped; finished in 159.82ms (157.77ms CPU time)
+
+Ran 12 tests for test/unit/backtest/BacktestTrace.t.sol:BacktestTraceTest
+[PASS] test_traceCount() (gas: 4665728)
+[PASS] test_trace_advancedStrength() (gas: 58144574)
+[PASS] test_trace_balanced() (gas: 60207227)
+[PASS] test_trace_buyNoCash() (gas: 49454235)
+[PASS] test_trace_conservativeTarget() (gas: 68127128)
+[PASS] test_trace_dexLowRevertsOffset() (gas: 40861634)
+[PASS] test_trace_exitAtOpen() (gas: 46745457)
+[PASS] test_trace_fundingCap() (gas: 25727383)
+[PASS] test_trace_jumpAcrossBand() (gas: 49172727)
+[PASS] test_trace_spPartialThenDex() (gas: 40912155)
+[PASS] test_trace_strengthCooldown() (gas: 41742003)
+[PASS] test_trace_zeroEquity() (gas: 27872943)
+Suite result: ok. 12 passed; 0 failed; 0 skipped; finished in 169.68ms (1.01s CPU time)
+
+Ran 4 tests for test/unit/core/RevertPaths.t.sol:RevertPathsTest
+[PASS] test_initialize_badNav_and_zeroAddresses() (gas: 5551403)
+[PASS] test_insufficientStock() (gas: 2451703)
+[PASS] test_notSeeded() (gas: 2166915)
+[PASS] test_tokenAndSpInitZeroAddress() (gas: 4292740)
+Suite result: ok. 4 passed; 0 failed; 0 skipped; finished in 1.91ms (795.04µs CPU time)
+
+Ran 7 tests for test/unit/periphery/MarketBrandingReview.t.sol:MarketBrandingReviewTest
+[PASS] test_review_authorization_in_every_state() (gas: 554854)
+[PASS] test_review_link_filter_edges() (gas: 147652)
+[PASS] test_review_name_boundaries_accept_valid_text() (gas: 104735)
+[PASS] test_review_name_limit_does_not_split_a_character() (gas: 88671)
+[PASS] test_review_name_smuggling_is_rejected() (gas: 368876)
+[PASS] test_review_repeated_publication_does_not_grow_storage() (gas: 3951126)
+[PASS] test_review_zero_address_is_never_the_moderator() (gas: 315110)
+Suite result: ok. 7 passed; 0 failed; 0 skipped; finished in 3.40ms (1.44ms CPU time)
+
+Ran 18 tests for test/unit/periphery/MarketFactorySettle.t.sol:MarketFactorySettleTest
+[PASS] test_blocked_refund_does_not_stop_a_takeover() (gas: 9110499)
+[PASS] test_blocked_refund_does_not_stop_settlement_and_is_withdrawable_later() (gas: 9477992)
+[PASS] test_end_to_end_stake_use_close_exit_settle_claim_reopen() (gas: 5875887)
+[PASS] test_peerSurvivesSettlement() (gas: 2528506)
+[PASS] test_settleWithPrice_authority() (gas: 189781)
+[PASS] test_settleWithPrice_by_the_timelock_underbacked_gives_the_dollar_side_everything() (gas: 595406)
+[PASS] test_settleWithPrice_for_a_dead_feed_by_the_guardian() (gas: 895268)
+[PASS] test_settleWithPrice_waits_for_the_notice() (gas: 165652)
+[PASS] test_settleWithPrice_works_for_an_emergency_in_the_same_block() (gas: 558904)
+[PASS] test_settle_moves_the_market_into_the_vault_and_returns_the_stake() (gas: 1000991)
+[PASS] test_settle_needs_a_closing_market() (gas: 64460)
+[PASS] test_settle_needs_a_fresh_price() (gas: 273940)
+[PASS] test_settle_pool_is_dead_afterwards() (gas: 909173)
+[PASS] test_settle_twice_reverts() (gas: 721684)
+[PASS] test_settle_waits_for_the_notice() (gas: 1148205)
+[PASS] test_slot_reopens_after_settlement() (gas: 2654594)
+[PASS] test_two_markets_hold_separate_stakes() (gas: 2720368)
+[PASS] test_vault_accepts_only_the_real_pool_once() (gas: 873073)
+Suite result: ok. 18 passed; 0 failed; 0 skipped; finished in 6.08ms (4.35ms CPU time)
+
+Ran 6 tests for test/unit/core/MarketLens.t.sol:MarketLensTest
+[PASS] test_quoteMintDollar() (gas: 872717)
+[PASS] test_quoteMintLeverage() (gas: 783968)
+[PASS] test_quoteRedeemDollar_staleSpread() (gas: 547615)
+[PASS] test_quoteRedeemLeverage_withDelever() (gas: 737170)
+[PASS] test_quoteRedeemPair() (gas: 715601)
+[PASS] test_quote_disallowedWhenPausedOrStale() (gas: 690538)
+Suite result: ok. 6 passed; 0 failed; 0 skipped; finished in 2.64ms (1.29ms CPU time)
+
+Ran 23 tests for test/unit/core/MarketLensFixes.t.sol:MarketLensFixesTest
+[PASS] test_accountView_includesFundingTheNextCallPays() (gas: 1609474)
+[PASS] test_accountView_leverageValueUsesSimulatedNav() (gas: 1099096)
+[PASS] test_accountView_noFundingAddedWhenAccruedThisBlock() (gas: 705149)
+[PASS] test_accountView_noFundingWithoutStakers() (gas: 452069)
+[PASS] test_depositStatus_closing() (gas: 588797)
+[PASS] test_depositStatus_closingWinsOverPause() (gas: 295969)
+[PASS] test_depositStatus_noRoom() (gas: 1982126)
+[PASS] test_depositStatus_noRoom_sellLine() (gas: 1252824)
+[PASS] test_depositStatus_notSeeded() (gas: 2017054)
+[PASS] test_depositStatus_open_andTheMintsPass() (gas: 1125155)
+[PASS] test_depositStatus_paused() (gas: 598096)
+[PASS] test_depositStatus_priceJumpPending() (gas: 1043224)
+[PASS] test_depositStatus_priceTooOld() (gas: 821585)
+[PASS] test_depositStatus_settled() (gas: 1201342)
+[PASS] test_marketView_settled() (gas: 1205880)
+[PASS] test_quoteLeverageAfterMintDollar_matchesPool() (gas: 1166539)
+[PASS] test_quoteLeverageAfterMintLeverage_matchesPool() (gas: 1115896)
+[PASS] test_quoteLeverageAfter_zeroStockIsTheCurrentLeverage() (gas: 755262)
+[PASS] test_rebalanceable_buyZoneWithoutReserve() (gas: 704199)
+[PASS] test_rebalanceable_falseInBand() (gas: 269039)
+[PASS] test_rebalanceable_falseWhenPriceStale() (gas: 761659)
+[PASS] test_rebalanceable_sellZoneNoRoute() (gas: 720561)
+[PASS] test_rebalanceable_sellZoneWithStabilityPool() (gas: 1096151)
+Suite result: ok. 23 passed; 0 failed; 0 skipped; finished in 7.46ms (6.10ms CPU time)
+
+Ran 2 tests for test/unit/core/MarketLensFixes.t.sol:MarketLensRebalanceDexTest
+[PASS] test_rebalanceable_buyZoneWithReserve() (gas: 1350428)
+[PASS] test_rebalanceable_dexRouteAndCooldown() (gas: 2168606)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 2.35ms (1.02ms CPU time)
+
+Ran 9 tests for test/unit/core/MarketLensV2.t.sol:MarketLensV2Test
+[PASS] test_accountView() (gas: 1922865)
+[PASS] test_marketView_atOpening() (gas: 274938)
+[PASS] test_marketView_includesPendingFunding() (gas: 660901)
+[PASS] test_marketView_rooms_matchTheGates() (gas: 1401473)
+[PASS] test_marketView_sellZoneAndStalePrice() (gas: 1068567)
+[PASS] test_marketView_streamRatesAndPause() (gas: 832618)
+[PASS] test_maxMintLeverage_zeroWhenCapReached() (gas: 861211)
+[PASS] test_quoteMintLeverage_belowOldBuyLine_allowed() (gas: 787957)
+[PASS] test_quoteMintLeverage_overCapNotAllowed() (gas: 186696)
+Suite result: ok. 9 passed; 0 failed; 0 skipped; finished in 3.63ms (2.31ms CPU time)
+
+Ran 26 tests for test/unit/coin/VaultAdmin.t.sol:VaultAdminTest
+[PASS] test_Constructor_RejectsZeroAddresses() (gas: 1195378)
+[PASS] test_Description_BeforeTheClockStarts() (gas: 111780)
+[PASS] test_Description_NamesTheFeesRecipientsAndTotals() (gas: 1434862)
+[PASS] test_Initialize_ImplementationIsLocked() (gas: 40556)
+[PASS] test_Initialize_OnlyOnce() (gas: 50270)
+[PASS] test_Initialize_RejectsBadValues() (gas: 699359)
+[PASS] test_Rescue_BnbOnlyAboveTheBookedBalance() (gas: 590913)
+[PASS] test_Rescue_NeverTheCoin() (gas: 87828)
+[PASS] test_Rescue_StrayTokenByTheGuardianOnly() (gas: 1014239)
+[PASS] test_Rescue_ZeroRecipientAndAmount() (gas: 797426)
+[PASS] test_Schema_ListsTheKeeperActions() (gas: 331108)
+[PASS] test_SetMarkets_Access() (gas: 622580)
+[PASS] test_SetMarkets_Duplicate() (gas: 161457)
+[PASS] test_SetMarkets_EmitsTheList() (gas: 303584)
+[PASS] test_SetMarkets_LengthMismatchAndZeroWeight() (gas: 230235)
+[PASS] test_SetMarkets_MarketWithNoExtraTokenIsRejected() (gas: 1290071)
+[PASS] test_SetMarkets_MoreThanSixteen() (gas: 68099)
+[PASS] test_SetMarkets_ReplacesTheListAndPaysTheOldOneFirst() (gas: 1497284)
+[PASS] test_SetMarkets_SixteenIsAllowed() (gas: 18350815)
+[PASS] test_SetMarkets_UnknownPool() (gas: 134929)
+[PASS] test_SetMarkets_WeightsMustSumTo10000() (gas: 445991)
+[PASS] test_SetMarkets_WrongExtraToken() (gas: 1950185)
+[PASS] test_SetMaxBuybackWei_BoundsAndAccess() (gas: 322598)
+[PASS] test_SetMoreBps_Access() (gas: 173402)
+[PASS] test_SetMoreBps_Bounds() (gas: 270793)
+[PASS] test_Timelock_LosesPowerWhenTheGuardianVetoIsRemoved() (gas: 222822)
+Suite result: ok. 26 passed; 0 failed; 0 skipped; finished in 5.82ms (3.87ms CPU time)
+
+Ran 2 tests for test/unit/coin/VaultDust.t.sol:VaultDustTest
+[PASS] test_DustOnlyMarketIsSkipped() (gas: 1932329)
+[PASS] test_MarketAtTheDustLineIsPaid() (gas: 2030277)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 2.19ms (372.46µs CPU time)
+
+Ran 1 test for test/unit/periphery/CreatorDirectoryReview.t.sol:CreatorDirectoryReviewInvariantTest
+[PASS] invariant_review_uniqueness_and_badge_binding() (runs: 64, calls: 2048, reverts: 0)
+
+╭------------------------+--------------+-------+---------+----------╮
+| Contract               | Selector     | Calls | Reverts | Discards |
++====================================================================+
+| DirectoryReviewHandler | clearProfile | 340   | 0       | 0        |
+|------------------------+--------------+-------+---------+----------|
+| DirectoryReviewHandler | hide         | 326   | 0       | 0        |
+|------------------------+--------------+-------+---------+----------|
+| DirectoryReviewHandler | reserve      | 339   | 0       | 0        |
+|------------------------+--------------+-------+---------+----------|
+| DirectoryReviewHandler | revoke       | 362   | 0       | 0        |
+|------------------------+--------------+-------+---------+----------|
+| DirectoryReviewHandler | setProfile   | 358   | 0       | 0        |
+|------------------------+--------------+-------+---------+----------|
+| DirectoryReviewHandler | verify       | 323   | 0       | 0        |
+╰------------------------+--------------+-------+---------+----------╯
+
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 217.33ms (216.35ms CPU time)
+
+Ran 13 tests for test/unit/periphery/RevenueFixes.t.sol:RevenueFixesTest
+[PASS] testFuzz_R10_rebateFloorsAndPull(uint8,uint8,uint8,uint256,uint256) (runs: 256, μ: 2498744, ~: 3054397)
+[PASS] testFuzz_R6_sweepNeverTouchesStake(uint96,uint96) (runs: 256, μ: 431959, ~: 432431)
+[PASS] test_R1_anyoneMayFundTheMarketBudget() (gas: 583821)
+[PASS] test_R1_disabledDistributorStillConverts() (gas: 796435)
+[PASS] test_R1_retiredDistributorStillConverts() (gas: 4729301)
+[PASS] test_R2_closeForCauseSendsCreatorPartToReserve() (gas: 1130549)
+[PASS] test_R2_configuredMarketCloseForCause() (gas: 3230684)
+[PASS] test_R2_creatorCloseKeepsCreditingTheCreator() (gas: 1103887)
+[PASS] test_R2_takeoverAfterCreatorCloseCreditsSuccessor() (gas: 1183722)
+[PASS] test_R3_blockedFounderDoesNotBlockTheOther() (gas: 1670313)
+[PASS] test_R5_drawReserveOnlyIntoAPoolOfTheStock() (gas: 1501636)
+[PASS] test_R5_settledPoolCannotReceive() (gas: 1273746)
+[PASS] test_R6_sweepOnlyTakesCoinAboveTheStake() (gas: 596061)
+Suite result: ok. 13 passed; 0 failed; 0 skipped; finished in 148.19ms (146.07ms CPU time)
+
+Ran 39 tests for test/unit/periphery/MarketFactoryClose.t.sol:MarketFactoryCloseTest
+[PASS] test_closeBroken_needs_a_broken_market() (gas: 279001)
+[PASS] test_closeBroken_never_lengthens_a_notice() (gas: 392925)
+[PASS] test_closeBroken_not_from_a_broken_or_emergency_close() (gas: 2358249)
+[PASS] test_closeBroken_shortens_a_pending_creator_close() (gas: 453380)
+[PASS] test_closeBroken_underbacked_fails_after_recovery() (gas: 1136114)
+[PASS] test_closeBroken_uses_the_stale_setting() (gas: 420367)
+[PASS] test_closeBroken_uses_the_underbacked_setting() (gas: 725099)
+[PASS] test_closeBroken_when_delisted() (gas: 430433)
+[PASS] test_closeBroken_when_the_price_is_stale() (gas: 668431)
+[PASS] test_closeBroken_when_underbacked_needs_the_flag_and_the_period() (gas: 1490220)
+[PASS] test_closeInactive_fails_once_the_value_recovers() (gas: 1171272)
+[PASS] test_closeInactive_needs_the_condition() (gas: 102627)
+[PASS] test_closeInactive_uses_the_inactive_period_setting() (gas: 463017)
+[PASS] test_closeInactive_waits_the_full_period() (gas: 874651)
+[PASS] test_closeInactive_works_with_a_dead_price() (gas: 427303)
+[PASS] test_emergencyClose_after_an_elapsed_notice_still_blocks_takeover() (gas: 200736)
+[PASS] test_emergencyClose_authority() (gas: 60737)
+[PASS] test_emergencyClose_by_guardian_is_settleable_at_once() (gas: 753388)
+[PASS] test_emergencyClose_by_timelock() (gas: 130223)
+[PASS] test_emergencyClose_not_after_settlement() (gas: 601094)
+[PASS] test_emergencyClose_overrides_a_pending_close() (gas: 203096)
+[PASS] test_flag_and_unflag_need_a_live_market() (gas: 165357)
+[PASS] test_flag_does_nothing_when_healthy() (gas: 308043)
+[PASS] test_flag_records_both_at_once_then_each_clears_alone() (gas: 886265)
+[PASS] test_flag_records_inactive_once() (gas: 550866)
+[PASS] test_flag_records_underbacked_once() (gas: 575759)
+[PASS] test_requestClose_keeps_exits_open_and_fixes_the_notice() (gas: 503375)
+[PASS] test_requestClose_only_the_creator() (gas: 77992)
+[PASS] test_requestClose_starts_the_notice_and_stops_deposits() (gas: 406959)
+[PASS] test_requestClose_twice_and_after_settle_revert() (gas: 139894)
+[PASS] test_takeOver_after_a_creator_close_swaps_the_stake() (gas: 996890)
+[PASS] test_takeOver_after_an_inactive_close_clears_the_flags() (gas: 674352)
+[PASS] test_takeOver_by_the_old_creator_is_neutral() (gas: 266046)
+[PASS] test_takeOver_needs_a_closing_market() (gas: 37930)
+[PASS] test_takeOver_needs_the_stake() (gas: 196211)
+[PASS] test_takeOver_not_after_a_broken_close() (gas: 430634)
+[PASS] test_takeOver_not_after_an_emergency_close() (gas: 275529)
+[PASS] test_takeOver_not_after_settlement() (gas: 724305)
+[PASS] test_takeOver_then_a_second_close_runs_a_fresh_notice() (gas: 320777)
+Suite result: ok. 39 passed; 0 failed; 0 skipped; finished in 6.48ms (4.74ms CPU time)
+
+Ran 26 tests for test/unit/periphery/RevenueDistributor.t.sol:RevenueDistributorTest
+[PASS] testFuzz_combinedLimits(uint8,uint8,uint8) (runs: 256, μ: 2255766, ~: 2225673)
+[PASS] testFuzz_configuredMintMatchesLens(uint8) (runs: 256, μ: 2963625, ~: 2973024)
+[PASS] testFuzz_conservationWithStakers(uint256) (runs: 256, μ: 1068696, ~: 1068764)
+[PASS] test_access_and_split_limits() (gas: 760797)
+[PASS] test_bad_swap_reverts_and_preserves_claims() (gas: 920640)
+[PASS] test_boundariesAndMinimum() (gas: 5656453)
+[PASS] test_campaignBoundsOwnershipAndOverlap() (gas: 1063393)
+[PASS] test_campaignNoRetroactiveRewardsAndConservation() (gas: 2587700)
+[PASS] test_compensationCapAndExpiry() (gas: 1961931)
+[PASS] test_configuredBandAndRevenue() (gas: 4145141)
+[PASS] test_conversion_and_buyback_no_double_split() (gas: 1715875)
+[PASS] test_customSellTriggerMovesBackToTarget() (gas: 2632971)
+[PASS] test_distribution_failure_preserves_exit_and_clears_approval() (gas: 891290)
+[PASS] test_factoryCampaignPreservesBondsAndSponsor() (gas: 414473)
+[PASS] test_feeChangeNoticeAndSuccessor() (gas: 2724221)
+[PASS] test_lensIncludesCampaignAlongsideVaultOnlyWhileActive() (gas: 1992794)
+[PASS] test_membershipMaturityFloorsAndWithdrawal() (gas: 3863732)
+[PASS] test_membershipStandardAndCombinedFloor() (gas: 2831719)
+[PASS] test_noStakers_extraGoesDirectToTreasury() (gas: 624347)
+[PASS] test_pair_exit_and_funding_excluded() (gas: 1294064)
+[PASS] test_platform_and_disabled() (gas: 951835)
+[PASS] test_reserve_cannot_spend_other_balances() (gas: 1154922)
+[PASS] test_stakerCutDelayedAndPendingRevalidated() (gas: 2418705)
+[PASS] test_standardFeeBounds() (gas: 91240)
+[PASS] test_takeover_closing_and_claim_after_settlement() (gas: 2697338)
+[PASS] test_variableRatesAndPlatformRevenue() (gas: 3334374)
+Suite result: ok. 26 passed; 0 failed; 0 skipped; finished in 268.63ms (318.57ms CPU time)
+
+Ran 28 tests for test/unit/periphery/MarketFactory.t.sol:MarketFactoryTest
+[PASS] testFuzz_rangeLimits(uint8,uint8) (runs: 256, μ: 83441, ~: 37831)
+[PASS] testFuzz_strengthTargetsInsideRange(uint8,uint8,uint8) (runs: 256, μ: 2404385, ~: 2404338)
+[PASS] test_closeStatus_of_a_live_market() (gas: 2176069)
+[PASS] test_constants_and_defaults() (gas: 97596)
+[PASS] test_constructor_rejects_zero_addresses() (gas: 4319656)
+[PASS] test_createMarket_competingPools() (gas: 5833664)
+[PASS] test_createMarket_emits() (gas: 1902552)
+[PASS] test_createMarket_label_capacity_salt_and_registry_wiring() (gas: 4181370)
+[PASS] test_createMarket_leaves_nothing_but_the_stake() (gas: 2094264)
+[PASS] test_createMarket_leverage_only_opens_at_one() (gas: 2119521)
+[PASS] test_createMarket_minXOut() (gas: 3791450)
+[PASS] test_createMarket_pulls_stake_stock_and_seeds() (gas: 2262809)
+[PASS] test_createMarket_records_market() (gas: 2067029)
+[PASS] test_createMarket_rejects_a_taxed_stake_token() (gas: 6707035)
+[PASS] test_createMarket_requires_creator_role_at_registry() (gas: 173530)
+[PASS] test_createMarket_reverts_on_bad_inputs() (gas: 3626578)
+[PASS] test_createMarket_takes_the_stake_at_the_current_setting() (gas: 2133561)
+[PASS] test_fixedTargetPresetsAndNoInsideTrade() (gas: 8015794)
+[PASS] test_pushStake_is_internal_only() (gas: 32711)
+[PASS] test_rangeBuyWithReserveRestoresExposure() (gas: 3749862)
+[PASS] test_rangeNoActionInsideSellBackToMidpoint() (gas: 3109134)
+[PASS] test_rangesShareStockCap() (gas: 5775036)
+[PASS] test_settings_accept_both_bounds() (gas: 519957)
+[PASS] test_settings_apply_and_emit() (gas: 307045)
+[PASS] test_settings_only_timelock() (gas: 490101)
+[PASS] test_settings_reject_values_outside_bounds() (gas: 399974)
+[PASS] test_strengthControlsBothDestinations() (gas: 3583579)
+[PASS] test_views_for_unknown_pool() (gas: 136867)
+Suite result: ok. 28 passed; 0 failed; 0 skipped; finished in 130.56ms (137.74ms CPU time)
+
+Ran 3 tests for test/unit/oracles/OracleGasLeverPool.t.sol:OracleGasLeverAccrueTest
+[PASS] test_accrueGasSweep_heavySources_neverSkipsTheClamp() (gas: 291394896)
+[PASS] test_accrueGasSweep_median3_neverSkipsTheClamp() (gas: 508464922)
+[PASS] test_accrueGasSweep_resilient_neverSkipsTheClamp() (gas: 498287441)
+Suite result: ok. 3 passed; 0 failed; 0 skipped; finished in 287.79ms (277.18ms CPU time)
+
+Ran 10 tests for test/unit/core/SusdMintFee.t.sol:SusdMintFeeTest
+[PASS] testFuzz_F20_lensQuoteMatchesPool(uint16,uint256) (runs: 256, μ: 619595, ~: 619823)
+[PASS] testFuzz_F20_maxMintDollarPassesGate(uint16,uint256) (runs: 256, μ: 946660, ~: 946971)
+[PASS] testFuzz_F20_noProfitUpToBound(uint256,uint256) (runs: 256, μ: 640580, ~: 640776)
+[PASS] test_F20_changeNeedsTimelock() (gas: 531524)
+[PASS] test_F20_feeCannotExceedHardMax() (gas: 818504)
+[PASS] test_F20_feeStaysInPoolAndRaisesNav() (gas: 1003346)
+[PASS] test_F20_freeMintLeavesNavUnchanged() (gas: 534590)
+[PASS] test_F20_largerStepKeepsStepLessFees() (gas: 1352503)
+[PASS] test_F20_stakeAndUnstakeFree() (gas: 1327285)
+[PASS] test_F20_staleMintRoundTripUnprofitableWithinBound() (gas: 1367675)
+Suite result: ok. 10 passed; 0 failed; 0 skipped; finished in 266.20ms (266.85ms CPU time)
+
+Ran 10 tests for test/unit/periphery/MarketSlots.t.sol:MarketSlotsTest
+[PASS] testFuzz_bond_and_refund_are_exact(uint16,uint8,uint256) (runs: 256, μ: 10862638, ~: 11098625)
+[PASS] test_bond_counts_pools_made_outside_the_factory() (gas: 1364272)
+[PASS] test_bond_grows_with_open_pools_of_any_creator() (gas: 8374484)
+[PASS] test_bond_ignores_other_stocks_and_settled_pools() (gas: 5530197)
+[PASS] test_defaults_and_minimum_stake() (gas: 30762)
+[PASS] test_launchStake_cannot_go_below_the_new_minimum() (gas: 75411)
+[PASS] test_refund_is_the_exact_bond_taken() (gas: 8263344)
+[PASS] test_sixteen_pool_limit_counts_every_creator_and_frees_on_settle() (gas: 36763499)
+[PASS] test_slotStep_setting() (gas: 2255869)
+[PASS] test_takeover_locks_the_current_slot_bond() (gas: 4503266)
+Suite result: ok. 10 passed; 0 failed; 0 skipped; finished in 373.27ms (380.93ms CPU time)
+
+Ran 44 tests for test/unit/periphery/CreatorDirectory.t.sol:CreatorDirectoryTest
+[PASS] testFuzz_cidFilter(bytes) (runs: 256, μ: 40099, ~: 37487)
+[PASS] testFuzz_paging(uint8,uint256,uint256) (runs: 256, μ: 11048166, ~: 5038258)
+[PASS] testFuzz_report_monotonic(uint64,uint64,uint32) (runs: 256, μ: 611284, ~: 629522)
+[PASS] testFuzz_usernameCharacters(uint256,uint8,uint8,uint8) (runs: 256, μ: 284219, ~: 263578)
+[PASS] testFuzz_usernameFilter(bytes) (runs: 256, μ: 35512, ~: 35533)
+[PASS] test_badge_disabledWhileNoVerifier() (gas: 530293)
+[PASS] test_badge_grantRules() (gas: 1660776)
+[PASS] test_badge_leakedVerifierStoppedByPauser() (gas: 974745)
+[PASS] test_badge_revokeRights() (gas: 1235365)
+[PASS] test_batchViews() (gas: 1320860)
+[PASS] test_cid_boundaries() (gas: 578134)
+[PASS] test_clearProfile() (gas: 1362396)
+[PASS] test_constantsAndInitialRoles() (gas: 79366)
+[PASS] test_constructorRejectsZeroAndBadTimelock() (gas: 1416161)
+[PASS] test_gas_typicalProfile() (gas: 346380)
+[PASS] test_hidden_rights() (gas: 1452408)
+[PASS] test_hidden_survivesRename() (gas: 637916)
+[PASS] test_hidden_unhideByTimelockNeedsGuardianVeto() (gas: 139566)
+[PASS] test_hidden_unhideWithoutModerator_timelockOnly() (gas: 164242)
+[PASS] test_list_noDuplicates_profileThenReport() (gas: 1426301)
+[PASS] test_paging_beyond50() (gas: 20503403)
+[PASS] test_rename_freesOldName_andRemovesBadge() (gas: 1112886)
+[PASS] test_reportPools_doesNotListCreators() (gas: 309316)
+[PASS] test_report_asOfRules() (gas: 948944)
+[PASS] test_report_batchIsAtomic() (gas: 512519)
+[PASS] test_report_creatorConsistencyRules() (gas: 788081)
+[PASS] test_report_extremeValuesStored() (gas: 508459)
+[PASS] test_report_lengthAndBatchBounds() (gas: 25004308)
+[PASS] test_report_poolConsistencyRules() (gas: 1304949)
+[PASS] test_report_reporterOnly() (gas: 1112680)
+[PASS] test_report_storedExactly() (gas: 567425)
+[PASS] test_report_zeroKeyRejected() (gas: 238216)
+[PASS] test_reserved_cannotRegister() (gas: 614851)
+[PASS] test_reserved_holderKeepsName_untilChanged() (gas: 861890)
+[PASS] test_reserved_rights() (gas: 511159)
+[PASS] test_roles_appointNeedsGuardianVeto() (gas: 169681)
+[PASS] test_roles_appointOnlyTimelock() (gas: 418836)
+[PASS] test_roles_holderCannotReappoint() (gas: 245174)
+[PASS] test_roles_removalByTighteningRoles() (gas: 1288105)
+[PASS] test_runtimeSize() (gas: 11166)
+[PASS] test_sameName_keepsBadge() (gas: 640478)
+[PASS] test_setProfile_storesAndLists() (gas: 500106)
+[PASS] test_username_boundaries() (gas: 730291)
+[PASS] test_username_unique() (gas: 419650)
+Suite result: ok. 44 passed; 0 failed; 0 skipped; finished in 425.70ms (479.98ms CPU time)
+
+Ran 32 tests for test/unit/coin/VaultEmission.t.sol:VaultEmissionTest
+[PASS] testFuzz_Conservation(uint256) (runs: 256, μ: 4825433, ~: 4851172)
+[PASS] test_Cap_ExactlyOneDayAndLessAreUnchanged() (gas: 1670410)
+[PASS] test_Cap_GapPastTheEndReleasesADayThenRestartsThePeriod() (gas: 25902026)
+[PASS] test_Cap_LateStakerCannotCaptureTheBacklog() (gas: 1437334)
+[PASS] test_Cap_LongGapReleasesOneDayAndKeepsTheRest() (gas: 2255853)
+[PASS] test_Cap_LongGapThenSeveralDripsSpreadsTheBacklog() (gas: 4044486)
+[PASS] test_Clock_EmptyingTheListKeepsTheClock() (gas: 2152109)
+[PASS] test_Clock_StartsAtFirstNonEmptySetMarkets() (gas: 1772047)
+[PASS] test_Emission_EndsWithAllPaid() (gas: 257990262)
+[PASS] test_Emission_RateIsReserveOverTimeLeft() (gas: 66351500)
+[PASS] test_Emission_ReleasableAtSeveralTimes() (gas: 1788596)
+[PASS] test_Emission_RepeatedDripsMatchTheLinearAmount() (gas: 4239370)
+[PASS] test_Emission_SecondDripInTheSameBlockReleasesNothing() (gas: 2006290)
+[PASS] test_Fund_AfterEndWithNothingStakedKeepsTheOldReserveForTheNewPeriod() (gas: 1295518)
+[PASS] test_Fund_AfterTheEndStartsARefillPeriod() (gas: 258555118)
+[PASS] test_Fund_BeforeIntakeReverts() (gas: 164644)
+[PASS] test_Fund_BeforeTheClockStartsJoinsTheFirstRate() (gas: 1494318)
+[PASS] test_Fund_WhileRunningRaisesTheRateFromNow() (gas: 104972388)
+[PASS] test_Fund_ZeroAmountAndMissingAllowance() (gas: 758640)
+[PASS] test_Intake_BeforeFactoryInitializeReverts() (gas: 224356)
+[PASS] test_Intake_KeepsReserveAndSendsPresaleToLauncher() (gas: 822078)
+[PASS] test_Intake_OnlyHub() (gas: 165211)
+[PASS] test_Intake_OnlyOnce() (gas: 773923)
+[PASS] test_Intake_RevertsIfTheHubSendsLess() (gas: 187254)
+[PASS] test_Intake_WrongTokenAndAmount() (gas: 268514)
+[PASS] test_Skip_AllMarketsEmptyKeepsEverything() (gas: 1113146)
+[PASS] test_Skip_EndedWithLeftoverFlushesLater() (gas: 212280233)
+[PASS] test_Skip_FailingAddExtraRewardIsSkipped() (gas: 1940918)
+[PASS] test_Skip_MarketWithNoStakeIsSkippedAndPaidLater() (gas: 268693976)
+[PASS] test_Split_ByWeightIntoTwoPools() (gas: 2054949)
+[PASS] test_Split_RoundingDustStaysInTheReserve() (gas: 2067653)
+[PASS] test_Split_StakersClaimTheCoinThroughTheStream() (gas: 2975371)
+Suite result: ok. 32 passed; 0 failed; 0 skipped; finished in 413.81ms (439.67ms CPU time)
+
+Ran 11 tests for test/unit/core/StabilityPoolCampaign.t.sol:StabilityPoolCampaignTest
+[PASS] testFuzz_offsetsThenRefundConserves(uint96[3],uint96,uint32,uint64[3],uint32[3],bool) (runs: 256, μ: 4211477, ~: 4133067)
+[PASS] testFuzz_replaceAcceptsOnlyBetter(uint96,uint32,uint32,uint96,uint32) (runs: 256, μ: 1123555, ~: 909940)
+[PASS] test_creatorTopsUp() (gas: 1611153)
+[PASS] test_dustAfterOffsetRefundsSponsor() (gas: 3040839)
+[PASS] test_dustThresholdBoundary() (gas: 1980230)
+[PASS] test_noFactoryRevertsCleanly() (gas: 4374649)
+[PASS] test_replaceKeepsLimits() (gas: 578388)
+[PASS] test_replaceRules() (gas: 2143479)
+[PASS] test_replaceWithoutStakersRefundsEverything() (gas: 664823)
+[PASS] test_settledMidCampaign() (gas: 2426225)
+[PASS] test_successorReplacesBlockingCampaign() (gas: 2304360)
+Suite result: ok. 11 passed; 0 failed; 0 skipped; finished in 280.26ms (367.48ms CPU time)
+
+Ran 8 tests for test/unit/core/StabilityPoolCampaignReview.t.sol:StabilityPoolCampaignReviewTest
+[PASS] testFuzz_statefulConservation(uint256) (runs: 256, μ: 10948717, ~: 10794090)
+[PASS] test_flashDepositGetsNoQueuedRewards() (gas: 2929108)
+[PASS] test_phantomBoundManyStakersManyOffsets() (gas: 128561677)
+[PASS] test_phantomShareNearThreshold() (gas: 2540277)
+[PASS] test_replaceAtExactEnd() (gas: 1653821)
+[PASS] test_replaceAtMaxValues() (gas: 1390415)
+[PASS] test_replaceNeverClawsBackVested() (gas: 1110908)
+[PASS] test_wideJunkCreatorRevertsCleanly() (gas: 1569682)
+Suite result: ok. 8 passed; 0 failed; 0 skipped; finished in 418.89ms (450.06ms CPU time)
+
+Ran 9 tests for test/unit/coin/EndToEnd.t.sol:EndToEndTest
+[PASS] test_dripWithNoStakeKeepsTheShareInTheReserve() (gas: 2411147)
+[PASS] test_founderGrants() (gas: 372406)
+[PASS] test_launch_coinPoolVaultAndBuyers() (gas: 242775)
+[PASS] test_lifecycle_stakeUseCloseSettleClaimAndReopen() (gas: 10844053)
+[PASS] test_lifecycle_thirdPartyTakesOverDuringTheNotice() (gas: 4035731)
+[PASS] test_openStakeSetMarketsDripClaimThroughGateway() (gas: 5248830)
+[PASS] test_sharedMultisigGrantsRemainIndependent() (gas: 719312)
+[PASS] test_taxBnbIsSplitBetweenMoreAndBuybackBudget() (gas: 212381)
+[PASS] test_userRoundTripThroughGateway() (gas: 5520548)
+Suite result: ok. 9 passed; 0 failed; 0 skipped; finished in 424.18ms (5.50ms CPU time)
+
+Ran 1 test for test/invariant/CoreInvariant.t.sol:CoreInvariantTest
+[PASS]
+CoreInvariantTest invariants:
+[PASS] invariant_balancesCoverAccounting
+[PASS] invariant_ceilingBounds
+[PASS] invariant_perActionProperties
+[PASS] invariant_productPositive
+[PASS] invariant_seededOnce
+[PASS] invariant_stabilityPoolSolvent
+[PASS] invariant_streamsBounded
+[PASS] invariant_suppliesMatchState
+ CoreInvariantTest invariants (runs: 64, calls: 2048, reverts: 0)
+
+╭-------------+---------------------+-------+---------+----------╮
+| Contract    | Selector            | Calls | Reverts | Discards |
++================================================================+
+| CoreHandler | accrue              | 90    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | actorMintLeverage   | 79    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | actorRedeemLeverage | 85    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | addExtraReward      | 93    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | addReward           | 96    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | claim               | 91    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | cutCeiling          | 70    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | deposit             | 101   | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | donate              | 108   | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | jit                 | 94    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | mintDollar          | 86    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | mintLeverage        | 100   | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | moveDeposit         | 96    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | movePrice           | 96    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | pokePrice           | 80    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | rebalance           | 96    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | redeemDollar        | 81    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | redeemLeverage      | 89    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | redeemPair          | 84    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | retire              | 89    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | togglePause         | 71    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | warp                | 76    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | withdraw            | 97    | 0       | 0        |
+╰-------------+---------------------+-------+---------+----------╯
+
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 475.04ms (470.26ms CPU time)
+
+Ran 1 test for test/invariant/LeverageOpenInvariant.t.sol:LeverageOpenInvariantTest
+[PASS]
+LeverageOpenInvariantTest invariants:
+[PASS] invariant_balancesCoverAccounting
+[PASS] invariant_balancesSumToSupply
+[PASS] invariant_ceilingBounds
+[PASS] invariant_deadSharesLocked
+[PASS] invariant_noMinterNoOperator
+[PASS] invariant_perActionProperties
+[PASS] invariant_productPositive
+[PASS] invariant_seededOnce
+[PASS] invariant_stabilityPoolSolvent
+[PASS] invariant_streamsBounded
+[PASS] invariant_suppliesMatchState
+ LeverageOpenInvariantTest invariants (runs: 64, calls: 2048, reverts: 0)
+
+╭-------------+---------------------+-------+---------+----------╮
+| Contract    | Selector            | Calls | Reverts | Discards |
++================================================================+
+| CoreHandler | accrue              | 90    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | actorMintLeverage   | 79    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | actorRedeemLeverage | 85    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | addExtraReward      | 93    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | addReward           | 96    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | claim               | 91    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | cutCeiling          | 70    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | deposit             | 101   | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | donate              | 108   | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | jit                 | 94    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | mintDollar          | 86    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | mintLeverage        | 100   | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | moveDeposit         | 96    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | movePrice           | 96    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | pokePrice           | 80    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | rebalance           | 96    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | redeemDollar        | 81    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | redeemLeverage      | 89    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | redeemPair          | 84    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | retire              | 89    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | togglePause         | 71    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | warp                | 76    | 0       | 0        |
+|-------------+---------------------+-------+---------+----------|
+| CoreHandler | withdraw            | 97    | 0       | 0        |
+╰-------------+---------------------+-------+---------+----------╯
+
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 548.60ms (545.61ms CPU time)
+
+Ran 2 tests for test/unit/oracles/OracleGasLeverPool.t.sol:OracleGasLeverCloseTest
+[PASS] test_closeBrokenGasSweep_heavySources() (gas: 425364044)
+[PASS] test_closeBrokenGasSweep_median3() (gas: 1034232002)
+Suite result: ok. 2 passed; 0 failed; 0 skipped; finished in 402.09ms (464.24ms CPU time)
+
+Ran 1 test for test/invariant/RevenueInvariant.t.sol:RevenueInvariantTest
+[PASS]
+RevenueInvariantTest invariants:
+[PASS] invariant_conversionsAndAllowances
+[PASS] invariant_creditsAreBacked
+[PASS] invariant_donationsAreNotTax
+[PASS] invariant_perTradeProperties
+[PASS] invariant_stakedCoinOnlyLeavesByUnstake
+[PASS] invariant_stockBooksBalance
+ RevenueInvariantTest invariants (runs: 128, calls: 16384, reverts: 0)
+
+╭----------------+--------------------+-------+---------+----------╮
+| Contract       | Selector           | Calls | Reverts | Discards |
++==================================================================+
+| RevenueHandler | burst              | 586   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | buybackMarket      | 608   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | claim              | 599   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | close              | 617   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | convert            | 649   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | cycle              | 621   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | donate             | 624   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | drawReserve        | 633   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | drawWhileOpen      | 623   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | mint               | 603   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | payFounder         | 655   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | redeem             | 615   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | reopen             | 607   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | rotate             | 643   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | roundTrip          | 544   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | setBudget          | 560   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | setPlatformCreator | 606   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | setPlatformFee     | 585   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | setSplit           | 592   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | settle             | 602   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | stakeMore          | 601   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | strayCoin          | 592   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | sweep              | 645   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | takeOver           | 605   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | tax                | 548   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | unstakeMore        | 586   | 0       | 0        |
+|----------------+--------------------+-------+---------+----------|
+| RevenueHandler | warp               | 635   | 0       | 0        |
+╰----------------+--------------------+-------+---------+----------╯
+
+Suite result: ok. 1 passed; 0 failed; 0 skipped; finished in 1.94s (1.93s CPU time)
+
+Ran 78 test suites in 2.10s (8.37s CPU time): 1006 tests passed, 0 failed, 0 skipped (1006 total tests)
